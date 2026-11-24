@@ -1,5 +1,36 @@
+# 本机文件和凭据
 .DS_Store
+/.env
+/.env.*
+!/.env.example
+/.ssh/
+
+# 项目根目录的 AI 助手指令和工作目录
+/.ai/
+/.claude/
+/.codex/
+/.cursor/
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+
+# Python 开发环境和缓存
 /.venv/
-/data/
 __pycache__/
+*.pyc
+*.pyo
 *.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# init.sh 下载的连接组、生成的参考图和本地训练输出
+/data/
+/runs/
+/checkpoints/
+
+# 项目根目录的 Python 打包和 ROS 2 colcon 产物
+/build/
+/dist/
+/install/
+/log/
