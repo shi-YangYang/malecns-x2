@@ -75,16 +75,16 @@ function project(m,pose){
 }
 function somaBody(g,x,y,rad,ink){
   const f=g.createRadialGradient(x-rad*.31,y-rad*.32,rad*.07,x,y,rad);
-  f.addColorStop(0,rgb(mix(ink,[250,247,255],.85)));f.addColorStop(.33,rgb(mix(ink,[235,210,255],.42)));
-  f.addColorStop(.80,rgb(mix(ink,[44,52,99],.56)));f.addColorStop(1,rgb(ink));
+  f.addColorStop(0,rgb(mix(ink,[247,253,252],.85)));f.addColorStop(.33,rgb(mix(ink,[223,240,236],.42)));
+  f.addColorStop(.80,rgb(mix(ink,[45,75,66],.56)));f.addColorStop(1,rgb(ink));
   g.fillStyle=f;g.beginPath();g.arc(x,y,rad,0,TAU);g.fill();
 }
 function somaTag(g,x,y,rad,box,ink){
   const right=x-box.x<box.w*.55,dx=right?1:-1,dy=y-box.y<box.h*.48?1:-1;
   const X=clamp(x+dx*(rad+25),box.x+26,box.x+box.w-26),Y=clamp(y+dy*(rad+22),box.y+12,box.y+box.h-12);
-  g.lineWidth=.85;g.strokeStyle=rgb(mix(ink,[115,140,174],.60));g.beginPath();g.moveTo(x+dx*rad*.74,y+dy*rad*.74);g.lineTo(X,Y);g.stroke();
+  g.lineWidth=.85;g.strokeStyle=rgb(mix(ink,[128,151,137],.60));g.beginPath();g.moveTo(x+dx*rad*.74,y+dy*rad*.74);g.lineTo(X,Y);g.stroke();
   g.font='500 12px system-ui,sans-serif';g.textAlign='center';g.textBaseline='middle';
-  g.fillStyle='#0b182bee';g.fillRect(X-16,Y-8,32,16);g.fillStyle='#dbe8fa';g.fillText('胞体',X,Y);
+  g.fillStyle='#101a16ee';g.fillRect(X-16,Y-8,32,16);g.fillStyle='#dfebde';g.fillText('胞体',X,Y);
 }
 // A projected conical strip with rounded section ends. The two end radii
 // remain independent: a thick branch tapering into a twig is not a capsule
@@ -136,26 +136,26 @@ export function drawNeuron(g,m,box,pose,tint,small=false,turning=false){
   }
   g.save();g.beginPath();g.rect(box.x,box.y,box.w,box.h);g.clip();
   g.lineCap='round';g.lineJoin='round';
-  const inkFar=mix(tint,[116,115,206],.65),inkNear=mix(tint,[228,221,255],.38);
+  const inkFar=mix(tint,[99,151,138],.65),inkNear=mix(tint,[226,241,243],.38);
   if(!small){
     // Subtle optical bloom on existing segments only (no synthetic branches).
-    g.strokeStyle='rgba(137,159,249,.075)';
+    g.strokeStyle='rgba(151,200,173,.075)';
     for(let i=0;i<total;i++)if(paths[i]){g.lineWidth=widths[i%levels]+4;g.stroke(paths[i]);}
   }
   for(let depth=0;depth<bins;depth++){
     const z=depth/(bins-1),tone=mix(inkFar,inkNear,.13+.85*z);
     if(sides){
-      const paint=[mix(tone,[32,48,85],.57-.16*z),mix(tone,[194,204,251],.11+.26*z),mix(tone,[246,241,255],.46+.24*z)];
+      const paint=[mix(tone,[34,62,52],.57-.16*z),mix(tone,[198,223,198],.11+.26*z),mix(tone,[242,250,251],.46+.24*z)];
       sides[depth].forEach((path,i)=>{g.fillStyle=rgb(paint[i]);g.fill(path);});
       continue;
     }
     for(let level=0;level<levels;level++){
       const path=paths[depth*levels+level];if(!path)continue;
-      const w=widths[level];g.lineWidth=w;g.strokeStyle=rgb(mix(tone,[19,39,69],(w>2.5?.57:.29)-.16*z));g.stroke(path);
+      const w=widths[level];g.lineWidth=w;g.strokeStyle=rgb(mix(tone,[30,54,45],(w>2.5?.57:.29)-.16*z));g.stroke(path);
       if(w>=1.4||!small){
-        g.lineWidth=Math.max(small?.52:.63,w*.63);g.strokeStyle=rgb(mix(tone,[236,242,254],.08+.23*z));g.stroke(path);
+        g.lineWidth=Math.max(small?.52:.63,w*.63);g.strokeStyle=rgb(mix(tone,[234,246,247],.08+.23*z));g.stroke(path);
       }
-      if(!small&&w>3.5){g.lineWidth=Math.max(.65,w*.14);g.strokeStyle=rgb(mix(tone,[245,245,255],.59));g.stroke(path);}
+      if(!small&&w>3.5){g.lineWidth=Math.max(.65,w*.14);g.strokeStyle=rgb(mix(tone,[244,249,250],.59));g.stroke(path);}
     }
   }
   if(m.soma!==-1){

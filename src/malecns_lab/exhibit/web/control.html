@@ -21,7 +21,26 @@
     <div class="stage-cap"><h2 id="robotTitle">机器人现场</h2><span class="sim-tag">仿真画面</span></div>
     <div class="camera-stage"><div class="camera-frame">
       <img id="camera" alt="灵犀 X2 的实时仿真画面" hidden>
-      <div id="cameraOff" class="standby"><span class="robot-emblem"><svg class="icon " viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-robot"></use></svg></span><span id="cameraNote">等待画面</span></div>
+      <div id="cameraOff" class="standby"><svg class="standby-specimen" viewBox="0 0 240 204" focusable="false" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <defs><linearGradient id="standby-alloy" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#48595f"/><stop offset=".53" stop-color="#323e43"/><stop offset="1" stop-color="#293236"/></linearGradient></defs>
+        <g class="fixture" stroke-width="1">
+          <path d="M27 21h12m-6-6v12m174-6h6m-3-3v6M30 177h7m-3.5-3.5v7m166-6h12m-6-6v12"/>
+          <path d="M30 108h22m136 0h22m-90-96v10m0 161v10" stroke-dasharray="2 4"/>
+          <ellipse cx="120" cy="160" rx="74" ry="12"/><path d="M61 169c28 10 91 10 119 0"/>
+        </g>
+        <g class="robot-outline" stroke-width="1.6">
+          <path class="rear-shell" d="m101 106 1-13h36l1 13 24 10 9 11-6 20-17 13h-58l-17-13-6-20 9-11z"/>
+          <path class="shell-plate" d="m83 119 22-12 15 7 15-7 22 12-6 15-10 15H99l-10-15z"/>
+          <path d="m101 145 5 10h28l6-10m-42-21 14 6h16l14-6" opacity=".43"/>
+          <path class="rear-shell" d="m80 117-10 1-9 10-4 22 7 6 11-3 9-24zm80 0 10 1 9 10 4 22-7 6-11-3-9-24z"/>
+          <path class="shell-plate" d="m64 126 10-5 5 3-8 19-11 2zm112 0-10-5-5 3 8 19 11 2z"/>
+          <path d="m108 93 1 13 11 4 11-4 1-13" class="neck"/>
+          <path class="shell-plate" d="M89 58q1-22 17-26 14-3 28 0 16 4 17 26l-2 20-10 15-13 6h-12l-13-6-10-15z"/>
+          <path class="visor" d="M94 56q26-9 52 0l-3 14q-1 7-9 9l-14 2-14-2q-8-2-9-9z"/>
+          <path class="sensor" d="m101 61 12-2m14 0 12 2"/>
+          <path d="m105 87 8 4h14l8-4M91 58l-4 4 2 14 5 3m55-21 4 4-2 14-5 3" opacity=".72"/>
+        </g>
+      </svg><span id="cameraNote">等待画面</span></div>
     </div></div>
     <ol class="journey" aria-label="这次互动">
       <li><span class="step-label"><i></i>你选的</span><strong id="requested">—</strong></li>

@@ -4,8 +4,8 @@ import {mountLensMap} from "./lens-map.js";
 import {guideFor} from "./atlas-guide.js";
 
 const regions={
-  left:{name:"左视叶",accent:"#85d8ff"},central:{name:"中央脑",accent:"#beaaff"},
-  right:{name:"右视叶",accent:"#abaeff"},projection:{name:"视觉通路",accent:"#9bcbff"}
+  left:{name:"左视叶",accent:"#85d5c4"},central:{name:"中央脑",accent:"#d2e5e7"},
+  right:{name:"右视叶",accent:"#a5cfdf"},projection:{name:"视觉通路",accent:"#afcfc1"}
 };
 const cellNames=["中央脑神经元","视叶神经元","视觉通路神经元","感光细胞","感光细胞","视觉中继细胞","视觉中继细胞"];
 const norm=(x,lo=0,hi=1)=>Math.max(lo,Math.min(hi,x));
@@ -133,7 +133,7 @@ export function createExplorer(canvas,atlas,positions,project,forms){
       else if(to)partners="它把消息传给其他细胞，其中就有 "+to+"。";
     }
     return {kind:cell?"cell":entry?"region":"whole",region:k,group:cell?positions[i][3]:null,
-      type:meta?.type,cellClass:meta?.class,superclass:meta?.superclass,partners,accent:regions[k]?.accent||"#98cbff"};
+      type:meta?.type,cellClass:meta?.class,superclass:meta?.superclass,partners,accent:regions[k]?.accent||"#b3d5c4"};
   }
   const tmp=new Float64Array(3);
   function update(view){
@@ -179,7 +179,7 @@ export function createExplorer(canvas,atlas,positions,project,forms){
   }
   function focusFrames(el,at){
     const r=el.getBoundingClientRect(),o=client(at,r),dx=o.x-r.left-r.width/2,dy=o.y-r.top-r.height/2;
-    return [{transform:'translate('+dx+'px,'+dy+'px) scale('+Math.min(1,26/r.width)+','+Math.min(1,26/r.height)+')',opacity:.38,borderRadius:"22px"},
+    return [{transform:'translate('+dx+'px,'+dy+'px) scale('+Math.min(1,26/r.width)+','+Math.min(1,26/r.height)+')',opacity:.38,borderRadius:"5px"},
       {transform:"translate(0,0) scale(1,1)",opacity:1,borderRadius:getComputedStyle(el).borderRadius}];
   }
   function reveal(el,at,ms){

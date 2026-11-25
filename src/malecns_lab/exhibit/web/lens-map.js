@@ -6,10 +6,10 @@ const TAU=2*Math.PI;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const rgba=(rgb,a)=>'rgba('+rgb.join(',')+','+a+')';
 const mix=(c,d,t)=>c.map((v,i)=>Math.round(v+(d[i]-v)*t));
-const ice=[223,241,255],violet=[161,147,249];
+const ice=[229,242,245],shadow=[95,145,137];
 function color(value){
   const h=(value||'').replace(/^#/,'');
-  if(!/^[\da-f]{6}$/i.test(h))return [126,192,255];
+  if(!/^[\da-f]{6}$/i.test(h))return [165,216,196];
   return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16));
 }
 function line(g,x,y,X,Y){g.moveTo(x,y);g.lineTo(X,Y);}
@@ -22,7 +22,7 @@ function glow(g,x,y,r,c,a){
 }
 function plate(g,w,h,tint){
   const bg=g.createLinearGradient(0,0,w,h);
-  bg.addColorStop(0,'#0a1629');bg.addColorStop(.5,'#111e37');bg.addColorStop(1,'#0c1429');
+  bg.addColorStop(0,'#101719');bg.addColorStop(.5,'#172125');bg.addColorStop(1,'#0e1518');
   g.fillStyle=bg;g.fillRect(0,0,w,h);
   glow(g,w*.42,h*.60,Math.max(w*.49,h*.72),tint,.11);
   const tick=clamp(Math.round(w/13),24,45);
@@ -39,7 +39,7 @@ function plate(g,w,h,tint){
 function targeting(g,p,tint){
   const {x,y}=p, r=11;
   glow(g,x,y,25,tint,.30);
-  circle(g,x,y,9,'rgba(11,23,43,.90)');g.lineWidth=1.3;g.strokeStyle=rgba(tint,.95);
+  circle(g,x,y,9,'rgba(16,25,22,.94)');g.lineWidth=1.3;g.strokeStyle=rgba(tint,.95);
   for(let n=0;n<3;n++)arc(g,x,y,r,-.25+n*TAU/3,1.25+n*TAU/3);
   g.strokeStyle=rgba(ice,.65);g.lineWidth=.8;g.beginPath();
   for(let n=0;n<4;n++){const a=Math.PI/4+n*Math.PI/2;line(g,x+Math.cos(a)*13,y+Math.sin(a)*13,x+Math.cos(a)*16.5,y+Math.sin(a)*16.5);}
@@ -119,7 +119,7 @@ function drawRegion(g,layout,w,h,tint,model){
   for(const {a,b} of segments){const u=lookup.get(a),v=lookup.get(b);line(g,u.x,u.y,v.x,v.y);}g.stroke();
   // Every density mark is centered on a real projected cell. Depth controls
   // pigment and diameter; nothing flickers or travels along these connections.
-  const near=mix(tint,ice,.56),far=mix(tint,violet,.48);
+  const near=mix(tint,ice,.56),far=mix(tint,shadow,.48);
   const stamp=document.createElement('canvas');stamp.width=stamp.height=36;
   glow(stamp.getContext('2d'),18,18,18,tint,.15);
   const batches=Array.from({length:12},()=>[]);
@@ -147,7 +147,7 @@ const visiblePin=(p,w,h)=>p.x>=20&&p.x<=w-20&&p.y>=20&&p.y<=h-20;
 function portrait(g,p,model,tint,size){
   if(!model)return false;
   const {x,y}=p,r=size/2;
-  g.lineWidth=1;circle(g,x,y,r+1,'#0b182c');g.strokeStyle=rgba(tint,.51);arc(g,x,y,r,0,TAU);
+  g.lineWidth=1;circle(g,x,y,r+1,'#121d19');g.strokeStyle=rgba(tint,.51);arc(g,x,y,r,0,TAU);
   g.save();g.beginPath();g.arc(x,y,r-.6,0,TAU);g.clip();
   drawNeuron(g,model,{x:x-r*.81,y:y-r*.79,w:r*1.62,h:r*1.58},restingPose(),mix(tint,ice,.24),true);g.restore();
   g.strokeStyle=rgba(ice,.85);for(let i=0;i<2;i++)arc(g,x,y,r+.75,i*Math.PI+.35,i*Math.PI+.88);
@@ -169,7 +169,7 @@ function cellLayout(ids,w,h,page){
 const direction=flags=>flags===3?'双向':flags===1?'传出':'传入';
 function drawRail(g,layout,tint){
   const {vertical:v,main,width:w,height:h}=layout;
-  g.fillStyle='rgba(10,21,39,.89)';if(v)g.fillRect(main.w,0,w-main.w,h);else g.fillRect(0,main.h,w,h-main.h);
+  g.fillStyle='rgba(20,27,30,.96)';if(v)g.fillRect(main.w,0,w-main.w,h);else g.fillRect(0,main.h,w,h-main.h);
   g.beginPath();g.strokeStyle=rgba(tint,.30);g.lineWidth=.85;
   if(v)line(g,main.w,0,main.w,h);else line(g,0,main.h,w,main.h);g.stroke();
   g.fillStyle=rgba(ice,.92);g.font='600 13px system-ui,sans-serif';g.textBaseline='middle';g.textAlign=v?'left':'center';

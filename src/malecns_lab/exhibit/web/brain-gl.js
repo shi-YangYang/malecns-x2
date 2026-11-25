@@ -25,8 +25,8 @@ void main() {
                 normal.y * camera.w + nz * camera.z);
   float rim = length(n) - abs(n.z);
   float key = max(0.0, dot(n, vec3(-.48,.76,.43)));
-  tint = mix(ink.rgb * vec3(.57, .68, .91), ink.rgb, .33 + .67 * front);
-  tint = mix(tint, vec3(.72,.86,1.), .15 * rim);
+  tint = mix(ink.rgb * vec3(.50, .64, .62), ink.rgb, .33 + .67 * front);
+  tint = mix(tint, vec3(.80,.95,.96), .15 * rim);
   light = min(.99, (.47 + front * .44) * ink.a * (1.0 + .24 * rim + .24 * key));
   float diameter = pass == 0 ? (22.0 + 9.0 * front)
                              : (4.0 + 2.1 * front) * ink.a;
@@ -53,20 +53,24 @@ void main() {
       alpha = soft * (.055 + .10 * light);
     } else {
       float core = 1.0 - smoothstep(.018, .19, r2);
-      rgb = mix(rgb, vec3(.90, .94, 1.0), .34 * core);
+      rgb = mix(rgb, vec3(.94, .99, 1.0), .34 * core);
       alpha = light * (.20 * soft + .80 * core);
     }
   }
   gl_FragColor = vec4(rgb * alpha, alpha);
 }`;
 
-// Anatomical (not screen-space) pigments: they travel with the specimen.
-const PALETTE = [
-  [[.53,.77,1], [.74,.64,1]], [[.26,.78,.99], [.59,.54,.99]],
-  [[.65,.81,1], [.79,.68,1]], [[.36,.83,1], [.36,.83,1]],
-  [[.70,.63,1], [.70,.63,1]], [[.29,.70,.99], [.29,.70,.99]],
-  [[.54,.53,.98], [.54,.53,.98]],
-];
+// Pigments stay with the anatomical group in both rendering paths. These
+// are unlit structural colors, separate from the measured activity overlay.
+export const ANATOMY_INK = {
+  core:[212,229,232], left:[76,211,187], right:[137,196,225], tract:[170,213,203]
+};
+export function anatomyPigment(x, group) {
+  if (group === 0) return ANATOMY_INK.core;
+  if (group === 2) return ANATOMY_INK.tract;
+  const left = group === 1 ? x < 0 : group === 3 || group === 5;
+  return left ? ANATOMY_INK.left : ANATOMY_INK.right;
+}
 
 // The density gradient gives the cloud a soft rim as the viewer moves. It
 // changes illumination only: no fitted surface, synthetic neurons or edges.
@@ -149,10 +153,9 @@ export function createBrainLayer(canvas, nodes, edges) {
     const count=nodes.length, vertices=new Float32Array(count*7);
     for (let i=0; i<count; i++) {
       const [x,y,z,group]=nodes[i], off=i*7;
-      const [left,right]=PALETTE[group] || PALETTE[0];
-      const t=Math.max(0,Math.min(1,.5+x*.73));
+      const pigment=anatomyPigment(x,group);
       vertices[off]=x; vertices[off+1]=y; vertices[off+2]=z;
-      for (let c=0; c<3; c++) vertices[off+3+c]=left[c]+(right[c]-left[c])*t;
+      for (let c=0; c<3; c++) vertices[off+3+c]=pigment[c]/255;
       vertices[off+6]=group<3 ? 1.12 : .77; // keep dense lamina clusters translucent
     }
     const dots=upload(gl.ARRAY_BUFFER, vertices);
@@ -193,7 +196,7 @@ export function createBrainLayer(canvas, nodes, edges) {
         gl.drawElements(gl.LINES,pairs.length,type,0);
         if(branchVertices){
           gl.uniform1i(pass,3);gl.bindBuffer(gl.ARRAY_BUFFER,branches);gl.vertexAttribPointer(position,3,gl.FLOAT,false,0,0);
-          gl.disableVertexAttribArray(ink);gl.vertexAttrib4f(ink,.75,.84,1,1);
+          gl.disableVertexAttribArray(ink);gl.vertexAttrib4f(ink,.77,.89,.82,1);
           gl.disableVertexAttribArray(normal);gl.vertexAttrib3f(normal,0,0,0);
           gl.drawArrays(gl.LINES,0,branchVertices);
           gl.bindBuffer(gl.ARRAY_BUFFER,dots);gl.vertexAttribPointer(position,3,gl.FLOAT,false,28,0);

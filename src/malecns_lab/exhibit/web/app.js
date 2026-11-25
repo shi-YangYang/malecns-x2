@@ -70,45 +70,73 @@ function buildMenu(){
 }
 const phaseText={stimulus:'正在接收',decoded:'收到信号',sent:'准备动作',measured:'动起来了',
   stopping:'正在停止',completed:'动作完成',stopped:'已停稳',cancelled:'已取消',held:'这次没动',failed:'未确认完成'};
-let state,token,connected=false,posting=false,atlas=null,source=null,chatVersion='',cameraBusy=false,cameraOK=false;
+let state,token,connected=false,posting=false,atlas=null,source=null,cameraBusy=false,cameraOK=false;
 const inFlight=new Set(['stimulus','decoded','sent','measured','stopping']);
 let seenRequest=null;
 function text(id,value){const el=$(id);if(el&&el.textContent!==value)el.textContent=value;}
 function show(id,yes){const e=$(id);if(e)e.hidden=!yes;}
 function busy(){return inFlight.has(state?.current?.phase);}
+// A turn starts on the server's accepted stimulus. Its narration arrives in
+// pieces on the existing SSE stream, not as one bubble per simulator event.
+const chat=$('chat'), turns=new Map(), reducedTyping=matchMedia('(prefers-reduced-motion: reduce)');
+let typingTimer=0;
+function atChatEnd(){return chat.scrollHeight-chat.clientHeight-chat.scrollTop<24;}
+function chatEntry(role,who){
+  const row=document.createElement('div'),name=document.createElement('span'),body=document.createElement('p');
+  row.className='chat-entry';row.dataset.role=role;name.className='chat-by';name.textContent=who;
+  body.className='chat-message';row.append(name,body);return {row,body};
+}
+function beginTurn(id,cue){
+  if(!chat||!id||turns.has(id))return;
+  const follow=atChatEnd(),group=document.createElement('div');
+  group.className='chat-turn';group.dataset.requestId=id;
+  const user=chatEntry('user','你'),fly=chatEntry('assistant','果蝇');
+  const action=label[cue]??state.catalog?.find(a=>a.key===cue)?.label;
+  user.body.textContent=action?'发出指令【'+action+'】':'发出动作指令';
+  const ink=document.createElement('span'),visible=document.createTextNode(''),spoken=document.createElement('span');
+  ink.className='chat-ink';ink.setAttribute('aria-hidden','true');ink.append(visible);
+  spoken.className='chat-verbatim';fly.body.append(ink,spoken);group.append(user.row,fly.row);
+  turns.set(id,{group,ink,visible,spoken,seen:new Set(),pending:[]});
+  chat.querySelector('.chat-empty')?.remove();chat.append(group);
+  if(turns.size>8){const [first,oldest]=turns.entries().next().value;oldest.group.remove();turns.delete(first);}
+  if(follow)chat.scrollTop=chat.scrollHeight;
+}
+function paintChat(){
+  typingTimer=0;
+  const follow=atChatEnd(),instant=reducedTyping.matches||document.hidden;
+  let more=false;
+  for(const turn of turns.values()){
+    const q=turn.pending;if(!q.length)continue;
+    // Drain bursts faster without delaying incoming data or the control page.
+    const n=instant?q.length:Math.ceil(q.length/18);
+    turn.visible.appendData(q.splice(0,n).join(''));
+    turn.ink.classList.toggle('is-streaming',q.length>0);if(q.length)more=true;
+  }
+  if(follow)chat.scrollTop=chat.scrollHeight;
+  if(more)typingTimer=setTimeout(paintChat,30);
+}
+function appendNarration(id,part,fromSnapshot=false){
+  const turn=turns.get(id);if(!turn||!part.text)return;
+  const key=part.time+':'+part.text;if(turn.seen.has(key))return;
+  turn.seen.add(key);
+  // Announce each received phrase once, not once per painted character.
+  turn.spoken.append(document.createTextNode(part.text));turn.pending.push(...part.text);
+  if(fromSnapshot){
+    const follow=atChatEnd();turn.visible.appendData(turn.pending.splice(0).join(''));
+    turn.ink.classList.remove('is-streaming');if(follow)chat.scrollTop=chat.scrollHeight;
+  }else if(!typingTimer)paintChat();
+}
 // The service keeps the last result for its journal. A fresh visitor only joins
 // a live round; a spectator who saw that round can keep reading its outcome.
 function adoptSnapshot(s){
   const oldId=state?.current?.id, cur=s.current;
   if(cur && inFlight.has(cur.phase))seenRequest=cur.id;
   if(!cur || cur.id!==seenRequest){s.current=null;seenRequest=null;}
-  s.messages=(s.messages||[]).filter(m=>s.current && m.request_id===s.current.id);
   state=s;
+  if(s.current)beginTurn(s.current.id,s.current.cue);
+  for(const part of s.messages||[])appendNarration(part.request_id,part,true);
   if(oldId!==s.current?.id)atlas?.clear();
   if(busy() && cur.frames?.length)atlas?.setFrame(cur.frames.at(-1));
-}
-function renderChat(){
-  const chat=$('chat');if(!chat)return;
-  const rid=state.current?.id;
-  const msgs=rid?(state.messages||[]).filter(m=>m.request_id===rid):[];
-  const version=state.instance+':'+(rid||'')+':'+(msgs.at(-1)?.time||0);
-  if(version===chatVersion)return;
-  chatVersion=version;
-  if(!msgs.length){
-    const p=document.createElement('p');p.className='chat-empty';
-    p.textContent=rid?'正在接收你的信号…':'在控制屏选个动作吧！';chat.replaceChildren(p);return;
-  }
-  chat.querySelector('.chat-empty')?.remove();
-  const keys=msgs.map(m=>m.request_id+':'+m.time);
-  for(const node of [...chat.children])if(!keys.includes(node.dataset.key))node.remove();
-  const existing=new Set([...chat.children].map(n=>n.dataset.key));
-  msgs.forEach((m,i)=>{
-    if(existing.has(keys[i]))return;
-    const p=document.createElement('p');p.className='bubble';
-    p.dataset.key=keys[i];p.dataset.requestId=m.request_id;p.textContent=m.text;
-    chat.append(p);
-  });
-  chat.scrollTop=chat.scrollHeight;
 }
 function render(){
   if(!state)return;
@@ -130,7 +158,6 @@ function render(){
   document.body.dataset.requestId=cur?.id??'';document.body.dataset.phase=cur?.phase??'idle';
   if(!connected||!ready){show('camera',false);show('cameraOff',true);cameraOK=false;}
   text('cameraNote',!connected?'正在连接机器人':state.sim==='off'?'点「开始体验」唤醒机器人':state.sim==='error'?'重新开始体验':ready?'正在接收画面':'机器人正在准备');
-  renderChat();
 }
 function apply(ev){
   if(ev.kind==='snapshot'){if(ev.data.instance!==state.instance){location.reload();return;}adoptSnapshot(ev.data);render();return;}
@@ -141,11 +168,12 @@ function apply(ev){
   else if(ev.kind==='stimulus'){
     seenRequest=rid;
     state.current={id:rid,cue:d.cue,phase:'stimulus',frames:[],decoded:null,feedback:null};
+    beginTurn(rid,d.cue);
     atlas?.clear();text('actionError','');
   }else if(ev.kind==='stop'){
     state.halted=true;if(rid && state.current?.id===rid) state.current.phase='stopping';
   }else if(ev.kind==='message'){
-    state.messages=[...(state.messages||[]),{...d,request_id:rid}].slice(-8);
+    appendNarration(rid,d);
   }else if(rid && state.current?.id===rid){
     const c=state.current;
     if(ev.kind==='activity'){c.frames.push(d);atlas?.setFrame(d);}
@@ -217,5 +245,5 @@ syncCredits();
 $('closeCredits').addEventListener('click',()=>about.close());
 about.addEventListener('click',e=>{if(e.target===about)about.close();});
 main().catch(()=>{text('feedback','暂时离线');text('cameraNote','暂时没有画面');text('actionError','没有连上展台，请刷新再试。');});
-window.addEventListener('pagehide',()=>{source?.close();atlas?.destroy();});
+window.addEventListener('pagehide',()=>{clearTimeout(typingTimer);source?.close();atlas?.destroy();});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});

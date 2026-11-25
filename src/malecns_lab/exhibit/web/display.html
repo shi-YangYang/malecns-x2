@@ -11,7 +11,7 @@
       <div class="fly-window"><canvas id="flyPose" role="img" aria-label="与大脑同向旋转的三维果蝇"></canvas></div>
       <div id="regionPins" class="atlas-pins" aria-label="探索脑区"></div>
       <div class="brain-tools">
-        <span class="rotate-hint">点脑区探索<span class="hint-dot" aria-hidden="true">·</span>可拖动旋转</span>
+        <span class="rotate-hint"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-rotate"/></svg>点脑区探索<span class="hint-dot" aria-hidden="true">·</span>可拖动旋转</span>
         <button id="atlasHelp" type="button" class="lens-icon guide-toggle" aria-label="了解果蝇大脑" aria-haspopup="dialog" aria-controls="brainGuide" aria-expanded="false" disabled>?</button>
       </div><p id="atlasError" class="error" role="alert"></p>
       <div class="legend"><span><i></i>神经闪光</span><span><i></i>区域活动</span></div>
@@ -31,7 +31,7 @@
   </section>
   <section class="card voice-card" aria-labelledby="voiceTitle">
     <div class="voice-head"><span class="voice-avatar"><svg class="icon " viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-fly"></use></svg></span><h2 id="voiceTitle">果蝇说</h2></div>
-    <div id="chat" role="log" aria-live="polite" aria-relevant="additions text">
+    <div id="chat" role="log" aria-label="你和果蝇的对话" aria-live="polite" aria-relevant="additions" aria-atomic="false">
       <p class="chat-empty">在控制屏选个动作吧！</p>
     </div>
     <div class="voice-foot"><span class="robot-small"><svg class="icon " viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-robot"></use></svg></span><div><span>机器人</span><strong id="feedback">等待互动</strong></div></div>

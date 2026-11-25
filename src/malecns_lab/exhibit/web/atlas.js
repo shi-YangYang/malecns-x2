@@ -2,16 +2,13 @@
  * connectivity between representative positions, not reconstructed axons.
  * The colored envelopes are group aggregates; only explicitly reported body
  * IDs are individually lit. See atlas.json for provenance and CC BY 4.0. */
-import {createBrainLayer} from "./brain-gl.js";
+import {createBrainLayer,ANATOMY_INK,anatomyPigment} from "./brain-gl.js";
 import {createFlyModel} from "./fly-model.js";
 import {createExplorer} from "./atlas-explorer.js";
 
 const KEYS = ["R16_L", "R16_R", "L1L2_L", "L1L2_R"];
-// The cool structural layers are always still. Mint and apricot are reserved
-// for activity in an incoming measurement, not decoration on the idle atlas.
-const COLORS = [[200, 199, 255], [110, 210, 247], [218, 182, 255], [162, 227, 255],
-                [162, 227, 255], [161, 172, 255], [161, 172, 255]];
-const SPIKE = [111, 255, 197], CURRENT = [255, 186, 130];
+// Acid yellow flashes and amber envelopes are measurements, never idle lights.
+const SPIKE = [220, 255, 105], CURRENT = [255, 180, 94];
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const rgba = (c, a) => 'rgba('+c.join(',')+','+clamp(a,0,1)+')';
 const tau = Math.PI * 2;
@@ -68,11 +65,13 @@ function projectXYZ(x,y,z,v,out,offset=0){
 // Fast, fixed-detail fallback for browsers without WebGL (also used after a context loss).
 function canvasStructure(canvas,nodes,edges){
   const g=canvas.getContext("2d");if(!g)throw new Error("当前浏览器缺少画布支持");
-  const coords=new Float32Array(nodes.length*3), batches=Array.from({length:28},()=>[]);
-  const tone=batches.map((_,i)=>rgba(COLORS[i%7],.36+Math.floor(i/7)*.18));
+  const coords=new Float32Array(nodes.length*3), pigments=Object.values(ANATOMY_INK), count=pigments.length;
+  const bins=nodes.map(([x,,,group])=>pigments.indexOf(anatomyPigment(x,group)));
+  const batches=Array.from({length:4*count},()=>[]);
+  const tone=batches.map((_,i)=>rgba(pigments[i%count],.36+Math.floor(i/count)*.18));
   const glow=document.createElement("canvas");glow.width=glow.height=32;
   const b=glow.getContext("2d"),grad=b.createRadialGradient(16,16,0,16,16,16);
-  grad.addColorStop(0,"#aabfff78");grad.addColorStop(.36,"#839ce72b");grad.addColorStop(1,"#718bef00");
+  grad.addColorStop(0,"#b2d9c975");grad.addColorStop(.36,"#83afa02b");grad.addColorStop(1,"#719d8e00");
   b.fillStyle=grad;b.fillRect(0,0,32,32);
   let arbors=null;
   const branchPoint=new Float64Array(3);
@@ -82,23 +81,23 @@ function canvasStructure(canvas,nodes,edges){
     for(let i=0;i<nodes.length;i++){
       const j=3*i;project(nodes[i],v,coords,j);
       const layer=clamp(Math.floor(2.1+coords[j+2]*3.5),0,3),group=nodes[i][3];
-      if(group<3 || i%3===0)batches[layer*7+group].push(j);
+      if(group<3 || i%3===0)batches[layer*count+bins[i]].push(j);
     }
     g.beginPath();
     for(const [a,b] of edges){g.moveTo(coords[a*3],coords[a*3+1]);g.lineTo(coords[b*3],coords[b*3+1]);}
-    g.lineWidth=clamp(v.scale*.0018,.65,1.1);g.strokeStyle="rgba(148,172,249,.22)";g.stroke();
+    g.lineWidth=clamp(v.scale*.0018,.65,1.1);g.strokeStyle="rgba(150,184,168,.22)";g.stroke();
     if(arbors){
       g.beginPath();
       for(let j=0;j<arbors.length;j+=6){
         projectXYZ(arbors[j],arbors[j+1],arbors[j+2],v,branchPoint);g.moveTo(branchPoint[0],branchPoint[1]);
         projectXYZ(arbors[j+3],arbors[j+4],arbors[j+5],v,branchPoint);g.lineTo(branchPoint[0],branchPoint[1]);
       }
-      g.lineWidth=.85;g.strokeStyle="rgba(175,202,255,.51)";g.stroke();
+      g.lineWidth=.85;g.strokeStyle="rgba(189,222,203,.51)";g.stroke();
     }
     const r=clamp(v.scale*.029,6,19);
     for(let j=0;j<coords.length;j+=3*17)g.drawImage(glow,coords[j]-r,coords[j+1]-r,2*r,2*r);
     for(let i=0;i<batches.length;i++){
-      const depth=Math.floor(i/7),size=clamp(v.scale/425,.7,1.7)*(.86+depth*.48);
+      const depth=Math.floor(i/count),size=clamp(v.scale/425,.7,1.7)*(.86+depth*.48);
       g.fillStyle=tone[i];g.beginPath();
       for(const j of batches[i])g.rect(coords[j]-size/2,coords[j+1]-size/2,size,size);
       g.fill();
@@ -207,9 +206,9 @@ export async function createAtlas(canvas,url=nativeURL){
     for(let i=1;i<=2;i++){
       const [x,y]=project(major[i],view,tmp),sign=x<cx?-1:1;
       const tx=clamp(x+sign*clamp(view.width*.072,25,75),32,view.width-32),ty=clamp(y+view.height*.20,24,view.height-24);
-      const name=i===1?"左视叶":"右视叶";g.lineWidth=1;g.strokeStyle="rgba(173,202,235,.52)";g.beginPath();
+      const name=i===1?"左视叶":"右视叶";g.lineWidth=1;g.strokeStyle="rgba(174,201,183,.52)";g.beginPath();
       g.moveTo(x,y+6);g.lineTo(tx-sign*9,ty-size);g.lineTo(tx,ty-size);g.stroke();
-      g.lineWidth=3;g.strokeStyle="#10192f";g.strokeText(name,tx,ty+4);g.fillStyle="#d4e1f5";g.fillText(name,tx,ty+4);
+      g.lineWidth=3;g.strokeStyle="#131b18";g.strokeText(name,tx,ty+4);g.fillStyle="#d8e4d8";g.fillText(name,tx,ty+4);
     }
   }
   function activity(now){
@@ -230,7 +229,7 @@ export async function createAtlas(canvas,url=nativeURL){
       const [x,y]=project(nodes[i],view,tmp),alpha=reduce.matches?.78:1-age/1.05,dot=clamp(view.scale/380,.85,1.5);
       g.fillStyle=rgba(SPIKE,.22*alpha);g.beginPath();g.arc(x,y,(reduce.matches?6:4+age*13)*dot,0,tau);g.fill();
       g.strokeStyle=rgba(SPIKE,.95*alpha);g.lineWidth=1.6*dot;g.stroke();
-      g.fillStyle=rgba([235,255,247],alpha);g.beginPath();g.arc(x,y,2.4*dot,0,tau);g.fill();
+      g.fillStyle=rgba([250,255,213],alpha);g.beginPath();g.arc(x,y,2.4*dot,0,tau);g.fill();
     }
   }
   function render(now){

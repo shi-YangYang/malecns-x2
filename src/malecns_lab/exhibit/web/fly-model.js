@@ -10,9 +10,9 @@ const chestnut = material(118,68,42,.13), umber = material(84,53,42,.12);
 const honey = material(246,186,105,.20), joint = material(218,159,98,.15);
 const eye = [material(208,53,58,.34),material(221,61,58,.36),material(199,49,56,.32)];
 const leg = material(215,156,95), tarsus = material(199,161,121);
-const spine = material(121,88,74), edge = material(216,236,250,0,.84);
-const vein = material(183,219,237,0,.65), fine = material(179,200,234,0,.50);
-const membrane = material(139,205,231,.40,.32), pearl = material(178,189,242,.44,.29);
+const spine = material(121,88,74), edge = material(219,234,223,0,.84);
+const vein = material(181,214,197,0,.65), fine = material(167,197,180,0,.50);
+const membrane = material(139,194,177,.40,.32), pearl = material(188,210,188,.44,.29);
 function vertex([x,y,z], n=[0,1,0]) {
   const unit = 1/(Math.hypot(...n)||1);
   return V.push([x,y,z,n[0]*unit,n[1]*unit,n[2]*unit])-1;
