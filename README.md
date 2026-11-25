@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-This repository contains the full MaleCNS fly neural model ported from MaleCNS Lab and the [AgiBot X2 AimDK](vendor/aimdk-aarch64-a424add7-artifacts/README.en.md). They are independent: the model runs on the reconstructed connectome, but it does not control an X2. The previous project’s trained behavior readouts are not included.
+This repository contains the full MaleCNS fly neural model ported from MaleCNS Lab and the [AgiBot X2 AimDK](vendor/aimdk-aarch64-a424add7-artifacts/README.en.md). On a prepared Ubuntu simulation host, the [live two-screen exhibit](specs/spec-001-arcade-exhibit/spec.md) offers four base actions and all 29 documented SDK motion/area presets, with live brain activity and measured X2 body feedback. No physical robot is connected. The previous project’s trained behavior readouts are not included.
 
 See the [X2 SDK capability and simulation guide](docs/X2-SDK能力清单.md) and the [repository layout](constitution/tech-stack.md) (both in Chinese).
 
@@ -45,5 +45,5 @@ For the trainable core, install optional PyTorch dependencies with `.venv/bin/py
 ## Sources and licenses
 
 - The neural core comes from MaleCNS Lab commit `aac53d8`; two graph-builder files use the original `69f0711` versions to preserve source hashes. Code derived from [SpikeCalls/FlyDrones](https://github.com/SpikeCalls/FlyDrones) retains its [MIT license](licenses/MaleCNS-Lab-MIT.txt). The LIF equations are based on [Shiu et al.](https://www.nature.com/articles/s41586-024-07763-9).
-- [MaleCNS v1.0](https://male-cns.janelia.org/) is provided by HHMI Janelia FlyEM, the University of Cambridge, MRC Laboratory of Molecular Biology, Google Research and collaborators under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This repository includes the [pinned download manifest](assets/malecns-v1/upstream-manifest.json) and neuron identity evidence derived from the official annotations. The graph selects neurons by superclass and assigns edge signs by presynaptic neurotransmitter.
+- [MaleCNS v1.0](https://male-cns.janelia.org/) is provided by HHMI Janelia FlyEM, the University of Cambridge, MRC Laboratory of Molecular Biology, Google Research and collaborators under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This repository includes the [pinned download manifest](assets/malecns-v1/upstream-manifest.json) alongside neuron identity evidence and a [sampled display atlas](src/malecns_lab/exhibit/web/atlas.json) derived from v1.0 coordinates and reference connections. The graph selects neurons by superclass and assigns edge signs by presynaptic neurotransmitter.
 - These licenses do not cover the AgiBot SDK. Its copyright notices and third-party licenses are preserved.

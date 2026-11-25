@@ -1,0 +1,306 @@
+/* Read-only atlas navigation. Every member and every step to a partner refers
+ * to a row/index pair in the same atlas that is on the large display. */
+import {mountLensMap} from "./lens-map.js";
+import {guideFor} from "./atlas-guide.js";
+
+const regions={
+  left:{name:"左视叶",accent:"#85d8ff"},central:{name:"中央脑",accent:"#beaaff"},
+  right:{name:"右视叶",accent:"#abaeff"},projection:{name:"视觉通路",accent:"#9bcbff"}
+};
+const cellNames=["中央脑神经元","视叶神经元","视觉通路神经元","感光细胞","感光细胞","视觉中继细胞","视觉中继细胞"];
+const norm=(x,lo=0,hi=1)=>Math.max(lo,Math.min(hi,x));
+const local=(p,r)=>({x:norm((p.x-r.left)/r.width),y:norm((p.y-r.top)/r.height)});
+const client=(p,r)=>({x:r.left+r.width*p.x,y:r.top+r.height*p.y});
+const center=el=>client({x:.5,y:.5},el.getBoundingClientRect());
+const format=n=>n.toLocaleString("zh-CN");
+function element(tag,cls,text){
+  const node=document.createElement(tag);node.className=cls;if(text!==undefined)node.textContent=text;return node;
+}
+function regionFor(p){
+  if(p[3]===0)return "central";
+  if(p[3]===2)return "projection";
+  if(p[3]===1)return p[0]<0?"left":"right"; // spatial side of this optic soma
+  return p[3]===3||p[3]===5?"left":"right";
+}
+
+// One native dialog supplies focus trapping, Escape and a screen-reader label.
+// Anchor it to the window being explained rather than covering the other screen.
+function createHelp(scene,win,context,settle){
+  const dialog=document.getElementById("brainGuide");
+  const whole=scene.querySelector("#atlasHelp"),lens=win.querySelector("#lensHelp");
+  const title=dialog.querySelector("#guideTitle"),text=dialog.querySelector("#guideText");
+  const dismiss=dialog.querySelector("#guideClose");
+  let trigger=null,body=null;
+  function place(){
+    if(!trigger)return;
+    const b=trigger.getBoundingClientRect(),host=(trigger===whole?scene:win).getBoundingClientRect(),gap=8;
+    const left=Math.max(gap,host.left+gap),right=Math.min(window.innerWidth-gap,host.right-gap);
+    const top=Math.max(gap,host.top+gap),bottom=Math.min(window.innerHeight-gap,host.bottom-gap);
+    const width=Math.min(380,Math.max(1,right-left)),y=Math.max(top,Math.min(b.bottom+gap,bottom-145));
+    dialog.style.setProperty("--guide-width",width+"px");dialog.style.setProperty("--guide-left",norm(b.right-width,left,right-width)+"px");
+    dialog.style.setProperty("--guide-top",y+"px");dialog.style.setProperty("--guide-height",Math.max(1,bottom-y)+"px");
+  }
+  function refresh(){
+    if(!trigger)return;
+    const c=context(trigger===whole),info=guideFor(c);
+    title.textContent=info.title;text.replaceChildren(...info.paragraphs.map(p=>element("p","",p)));
+    dialog.style.setProperty("--lens-accent",c.accent);
+    if(dialog.open)place();
+  }
+  function open(e){
+    settle();trigger=e.currentTarget;body=trigger===whole?scene:win;observer.observe(body);
+    refresh();place();trigger.setAttribute("aria-expanded","true");dialog.showModal();
+  }
+  function close(){if(dialog.open)dialog.close();}
+  function closed(){
+    if(body)observer.unobserve(body);body=null;const b=trigger;trigger=null;
+    b?.setAttribute("aria-expanded","false");if(b?.isConnected&&b.offsetWidth)b.focus({preventScroll:true});
+  }
+  function outside(e){
+    if(e.target!==dialog)return;const r=dialog.getBoundingClientRect();
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
+  }
+  const observer=new ResizeObserver(place),events=new AbortController(),opts={signal:events.signal};
+  for(const b of [whole,lens]){b.disabled=false;b.addEventListener("click",open,opts);}
+  dismiss.addEventListener("click",close,opts);dialog.addEventListener("close",closed,opts);dialog.addEventListener("click",outside,opts);
+  window.addEventListener("resize",place,opts);
+  return {refresh,close,destroy(){close();observer.disconnect();events.abort();}};
+}
+
+export function createExplorer(canvas,atlas,positions,project,forms){
+  const scene=canvas.parentElement,root=scene.querySelector("#brainLens"),pins=scene.querySelector("#regionPins");
+  if(!root||!pins)return null;
+  const win=root.querySelector(".lens-window"),deck=root.querySelector("#lensDeck"),shade=root.querySelector(".lens-shade");
+  const title=root.querySelector("#lensName"),trail=root.querySelector("#lensTrail");
+  const backButton=root.querySelector("#lensBack"),closeButton=root.querySelector("#lensClose");
+  const reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  const where=positions.map(regionFor),members={},ranked={},adj=new Map(),buttons=new Map();
+  const links=i=>adj.get(i)||[],add=(a,b)=>{if(!adj.has(a))adj.set(a,new Set());adj.get(a).add(b);};
+  // One selectable neighbor per distinct body (including reciprocal edges);
+  // keep the original directed pairs and signed weights intact for the drawing.
+  for(const [a,b] of atlas.edges){if(a!==b){add(a,b);add(b,a);}}
+  for(const [i,s] of adj)adj.set(i,[...s]);
+  for(const k of Object.keys(regions))members[k]=[];
+  where.forEach((k,i)=>members[k].push(i));
+  const rank=(a,b)=>links(b).length-links(a).length||atlas.nodes[a][0]-atlas.nodes[b][0];
+  for(const [k,indices] of Object.entries(members))ranked[k]=indices.filter(i=>links(i).length).sort(rank);
+  const centroid=ids=>[0,1,2].map(d=>ids.reduce((s,i)=>s+positions[i][d],0)/ids.length);
+  const centers={central:centroid(members.central)};
+  for(const [k,group] of [["left",3],["right",4]])centers[k]=centroid(members[k].filter(i=>positions[i][3]===group));
+  for(const k of ["left","central","right"]){
+    const b=element("button","atlas-pin");b.type="button";b.dataset.region=k;
+    b.setAttribute("aria-label","探索"+regions[k].name);b.setAttribute("aria-haspopup","dialog");
+    b.style.setProperty("--lens-accent",regions[k].accent);
+    const marker=element("i","");marker.setAttribute("aria-hidden","true");
+    b.append(marker,element("span","",regions[k].name));pins.append(b);buttons.set(k,b);
+  }
+  let stack=[],active=null,lastView=null,opener=null,finishMotion=null,closing=false,mark=null;
+  // The breadcrumb is a way back, not a record of everything explored.
+  // Keep visits when a child window closes; clear them on a new regional tour.
+  const visited=new Set();
+  function nextStop(candidates){
+    // A hub can have nothing but dead ends. Prefer a real path with up to three
+    // further unseen hops; use the existing stable ranking to break ties.
+    const blocked=new Set(visited);
+    function depth(i,hops){
+      if(!hops)return 0;
+      blocked.add(i);let best=0;
+      for(const j of links(i))if(!blocked.has(j)){
+        best=Math.max(best,1+depth(j,hops-1));if(best===hops)break;
+      }
+      blocked.delete(i);return best;
+    }
+    let next,score=-1;
+    for(const i of candidates)if(!visited.has(i)){
+      const d=depth(i,3);
+      if(d>score){next=i;score=d;}if(d===3)break;
+    }
+    return next;
+  }
+  function helpContext(whole){
+    const entry=!whole&&stack.at(-1),i=entry?.i,cell=Number.isInteger(i),meta=cell?forms.get(i):null;
+    const k=cell?where[i]:entry?.k;
+    let partners="";
+    if(cell){
+      const incoming=new Set(),outgoing=new Set();
+      for(const [a,b] of atlas.edges){
+        if(b===i&&a!==i&&forms.get(a)?.type)incoming.add(forms.get(a).type);
+        if(a===i&&b!==i&&forms.get(b)?.type)outgoing.add(forms.get(b).type);
+      }
+      const from=[...incoming].slice(0,2).join("、"),to=[...outgoing].slice(0,2).join("、");
+      if(from&&to)partners="它从 "+from+" 接收消息，也把消息传给 "+to+"。";
+      else if(from)partners="给它传来消息的伙伴中，有 "+from+"。";
+      else if(to)partners="它把消息传给其他细胞，其中就有 "+to+"。";
+    }
+    return {kind:cell?"cell":entry?"region":"whole",region:k,group:cell?positions[i][3]:null,
+      type:meta?.type,cellClass:meta?.class,superclass:meta?.superclass,partners,accent:regions[k]?.accent||"#98cbff"};
+  }
+  const tmp=new Float64Array(3);
+  function update(view){
+    lastView=view;
+    if(stack.length||closing)return;
+    const cx=project(centers.central,view,tmp)[0];let last=[];
+    for(const [k,b] of buttons){
+      const [px,py]=project(centers[k],view,tmp);
+      const side=px<cx?-1:1, w=view.width;
+      const x=norm(px+(k==="central"?0:side*norm(w*.025,4,22)),46,w-46);
+      let y=norm(py+(k==="central"?-1:1)*norm(view.height*.09,18,62),24,view.height-24);
+      // Keep all three targets reachable even in a perfectly side-on view.
+      for(const p of last)if(Math.abs(p.x-x)<82 && Math.abs(p.y-y)<42)y=norm(p.y+(p.y<view.height*.65?46:-46),24,view.height-24);
+      last.push({x,y});
+      b.style.transform="translate("+x.toFixed(1)+"px,"+y.toFixed(1)+"px) translate(-50%,-50%)";
+    }
+  }
+  // Only hit-test when a tap finishes. Rotation still costs a fixed three
+  // region projections, not a CPU traversal of the full graph on pointermove.
+  function pick(point,touch){
+    if(!lastView)return null;
+    const rect=canvas.getBoundingClientRect(),x=point.x-rect.left,y=point.y-rect.top;
+    const r=touch?22:Math.max(10,Math.min(18,lastView.width*.018));
+    let best=Infinity,hit=null;
+    for(let i=0;i<positions.length;i++){
+      const p=project(positions[i],lastView,tmp),dx=x-p[0],dy=y-p[1],d=dx*dx+dy*dy;
+      if(d>r*r)continue;
+      const score=d-Math.min(1,Math.max(-1,p[2]))*1.6;
+      if(score<best){best=score;hit=where[i];}
+    }
+    return hit;
+  }
+  const stopped=()=>{if(finishMotion){const finish=finishMotion;finishMotion=null;finish();}};
+  function motion(items,done){
+    if(reduce.matches||!win.animate){done?.();return;}
+    const animations=items.map(([el,frames,ms])=>el.animate(frames,{duration:ms,easing:"cubic-bezier(.27,.08,.17,1)",fill:"both"}));
+    let live=true;
+    const finish=()=>{
+      if(!live)return;live=false;
+      animations.forEach(a=>a.cancel());if(finishMotion===finish)finishMotion=null;done?.();
+    };
+    finishMotion=finish;Promise.all(animations.map(a=>a.finished)).then(finish,()=>{});
+  }
+  function focusFrames(el,at){
+    const r=el.getBoundingClientRect(),o=client(at,r),dx=o.x-r.left-r.width/2,dy=o.y-r.top-r.height/2;
+    return [{transform:'translate('+dx+'px,'+dy+'px) scale('+Math.min(1,26/r.width)+','+Math.min(1,26/r.height)+')',opacity:.38,borderRadius:"22px"},
+      {transform:"translate(0,0) scale(1,1)",opacity:1,borderRadius:getComputedStyle(el).borderRadius}];
+  }
+  function reveal(el,at,ms){
+    // One optical sweep belongs to the opening lens. No cell or edge is lit by it.
+    return [[el,focusFrames(el,at),ms],[active.sweep,[
+      {transform:"translateY(-70%)",opacity:0},{offset:.30,transform:"translateY(-45%)",opacity:.70},
+      {offset:.77,transform:"translateY(26%)",opacity:.45},{transform:"translateY(65%)",opacity:0}],ms]];
+  }
+  function lock(p,color){
+    mark?.remove();if(reduce.matches||!win.animate)return;
+    const r=root.getBoundingClientRect(),node=element("i","lens-lock");node.setAttribute("aria-hidden","true");
+    node.style.left=(p.x-r.left)+"px";node.style.top=(p.y-r.top)+"px";node.style.setProperty("--lens-accent",color);
+    root.append(node);mark=node;
+    node.animate([{transform:"scale(.6)",opacity:.9},{transform:"scale(1.9)",opacity:0}],{duration:440,easing:"ease-out"}).finished.then(()=>node.remove(),()=>node.remove());
+  }
+  function describe(entry){
+    const k=entry.k,i=entry.i,cell=Number.isInteger(i),r=regions[cell?where[i]:k];
+    const choices=cell?[...links(i)].sort(rank):ranked[k].slice(0,48);
+    return {kind:cell?"cell":"region",positions,rows:atlas.nodes,edges:atlas.edges,
+      members:cell?[i,...choices]:members[k],choices,current:cell?i:null,view:entry.view,accent:r.accent,
+      morph:forms.get,morphState:forms.state,visited,camera:(entry.camera??={zoom:1,x:0,y:0})};
+  }
+  function createSheet(entry){
+    const data=describe(entry),cell=data.kind==="cell",sheet=element("div","lens-sheet"),map=element("div","lens-map"),foot=element("div","lens-foot");
+    const notes=element("div","lens-notes"),label=element("strong","lens-count",
+      cell?("图中有 "+data.choices.length+" 个相连神经元"):("图中有 "+format(data.members.length)+" 个神经元"));
+    const candidates=cell?data.choices:ranked[entry.k],choice=nextStop(candidates);
+    const go=element("button","lens-go");go.type="button";notes.append(label);
+    if(cell&&choice===undefined){
+      // A repeated press at the same spot must never take the visitor backwards.
+      go.textContent="已到本段终点";go.disabled=true;
+      let fork=stack.length-2;
+      while(fork>0&&!links(stack[fork].i).some(j=>!visited.has(j)))fork--;
+      const branch=element("button","lens-branch",fork>0?"回到分岔口":"另选起点");branch.type="button";
+      branch.addEventListener("click",()=>toIndex(fork));notes.append(branch);
+    }else{
+      notes.append(element("span","lens-tip",cell?"拖动旋转，点伙伴继续探索":"点亮点看神经元，点连线看两端"));
+      go.textContent=cell?"沿连接前进":choice!==undefined?"探索神经元":"重新探索";
+      go.addEventListener("click",()=>{
+        if(choice!==undefined){selectCell(choice,center(go));return;}
+        if(!cell&&candidates.length){visited.clear();selectCell(nextStop(candidates),center(go));}
+      });
+      if(!cell&&!candidates.length)go.disabled=true;
+    }
+    foot.append(notes,go);sheet.append(map,foot);deck.append(sheet);
+    const graph=mountLensMap(map,data,(i,at)=>selectCell(i,at));
+    const sweep=element("i","lens-sweep");sweep.setAttribute("aria-hidden","true");map.append(sweep);
+    return {sheet,sweep,dismiss:graph.dismiss,refresh(){graph.refresh();},dispose(){graph.destroy();sheet.remove();}};
+  }
+  function describeHeader(entry){
+    const isCell=Number.isInteger(entry.i),k=isCell?where[entry.i]:entry.k;
+    win.style.setProperty("--lens-accent",regions[k].accent);
+    const type=isCell?forms.get(entry.i)?.type:null;
+    const shortType=type&&type.length<=8;
+    title.textContent=isCell?(shortType?type+" ":"")+cellNames[positions[entry.i][3]]:regions[k].name;
+    trail.textContent=isCell?[regions[k].name,shortType?null:type,"编号 "+atlas.nodes[entry.i][0]].filter(Boolean).join(" / "):"果蝇大脑";
+    win.querySelector("#lensHelp").setAttribute("aria-label","了解"+title.textContent);
+    root.dataset.mode=isCell?"cell":"region";root.dataset.region=k;
+    if(isCell)root.dataset.bodyId=String(atlas.nodes[entry.i][0]);else delete root.dataset.bodyId;
+  }
+  function refocus(entry){
+    const dest=active?.sheet.querySelector('[data-node="'+entry.remember+'"]');
+    (dest||title).focus({preventScroll:true});
+  }
+  function openRegion(k,p,button){
+    if(!lastView||!regions[k]||stack.length||closing)return;
+    stopped();
+    opener=button||canvas;const view={cy:lastView.cy,sy:lastView.sy,cp:lastView.cp,sp:lastView.sp};
+    const at=local(p,scene.getBoundingClientRect()),entry={k,origin:at,view};visited.clear();stack.push(entry);
+    describeHeader(entry);root.showModal();scene.classList.add("lens-open");pins.inert=canvas.inert=true;
+    active=createSheet(entry);title.focus({preventScroll:true});
+    const rect=win.getBoundingClientRect(),anchor={x:(p.x-rect.x)/rect.width,y:(p.y-rect.y)/rect.height};
+    lock(p,regions[k].accent);
+    motion([[shade,[{opacity:0},{opacity:1}],500],...reveal(win,anchor,700)]);
+  }
+  function selectCell(i,p){
+    if(closing||!stack.length||!Number.isInteger(i)||!positions[i])return;
+    const parent=stack.at(-1);
+    if(Number.isInteger(parent.i)?!links(parent.i).includes(i):where[i]!==parent.k)return;
+    const prev=stack.findIndex(e=>e.i===i);
+    if(prev>=0){toIndex(prev);return;}
+    stopped();
+    const old=active;parent.remember=i;visited.add(i);
+    const entry={k:parent.k,i,view:parent.view,origin:local(p,deck.getBoundingClientRect())};
+    if(stack.length>=48)stack.splice(1,1);stack.push(entry);
+    describeHeader(entry);old.sheet.inert=true;old.sheet.setAttribute("aria-hidden","true");
+    active=createSheet(entry);refocus(entry);
+    lock(p,regions[where[i]].accent);
+    motion([[old.sheet,[{opacity:1},{opacity:.28}],450],...reveal(active.sheet,entry.origin,560)],()=>old.dispose());
+  }
+  function toIndex(idx){
+    if(idx<0){close();return;}
+    if(closing||idx>=stack.length-1)return;
+    stopped();const leaving=stack.at(-1),old=active;stack.length=idx+1;
+    const entry=stack.at(-1);active=createSheet(entry);deck.insertBefore(active.sheet,old.sheet);
+    describeHeader(entry);old.sheet.inert=true;old.sheet.setAttribute("aria-hidden","true");refocus(entry);
+    motion([[old.sheet,focusFrames(old.sheet,leaving.origin).reverse(),390]],()=>old.dispose());
+  }
+  function back(){if(stack.length&&!closing)toIndex(stack.length-2);}
+  function close(){
+    if(!stack.length||closing)return;
+    stopped();closing=true;
+    const from=client(stack[0].origin,scene.getBoundingClientRect()),r=win.getBoundingClientRect();
+    const at={x:(from.x-r.x)/r.width,y:(from.y-r.y)/r.height};
+    motion([[win,focusFrames(win,at).reverse(),380],[shade,[{opacity:1},{opacity:0}],380]],()=>{
+      active.dispose();active=null;stack=[];closing=false;delete root.dataset.mode;delete root.dataset.bodyId;delete root.dataset.region;
+      scene.classList.remove("lens-open");pins.inert=canvas.inert=false;root.close();
+      if(lastView)update(lastView);opener?.focus({preventScroll:true});opener=null;
+    });
+  }
+  function cancelLens(e){e.preventDefault();if(stack.length&&!closing&&!active?.dismiss())back();}
+  function pinKey(e){
+    const b=e.target.closest(".atlas-pin");if(b && e.detail===0)openRegion(b.dataset.region,center(b),b);
+  }
+  backButton.addEventListener("click",back);closeButton.addEventListener("click",close);shade.addEventListener("click",close);
+  pins.addEventListener("click",pinKey);root.addEventListener("cancel",cancelLens);reduce.addEventListener("change",stopped);
+  const help=createHelp(scene,win,helpContext,stopped);
+  return {update,pick,openRegion,formsChanged(){if(active){active.refresh();describeHeader(stack.at(-1));}help.refresh();},
+    get isOpen(){return !!stack.length;},destroy(){
+    help.destroy();stopped();active?.dispose();mark?.remove();pins.replaceChildren();scene.classList.remove("lens-open");pins.inert=canvas.inert=false;if(root.open)root.close();
+    backButton.removeEventListener("click",back);closeButton.removeEventListener("click",close);shade.removeEventListener("click",close);
+    pins.removeEventListener("click",pinKey);root.removeEventListener("cancel",cancelLens);reduce.removeEventListener("change",stopped);
+  }};
+}

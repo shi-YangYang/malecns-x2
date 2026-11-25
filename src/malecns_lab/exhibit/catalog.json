@@ -1,0 +1,297 @@
+{
+  "source": {
+    "document_table": "tbl-preset-motion",
+    "sdk_document": "vendor/aimdk-aarch64-a424add7-artifacts/docs/cn/_build/html/zh-cn/dev/Interface/control_mod/preset_motion.html",
+    "document_versions": {"1.0.0": "108e59d6746a708fdd71e251f3409e2b0679536b34de4ba85c2c5d4ce8f2313f", "1.1.0": "e7a5297179d9c27e111b48d8e804f5eefeee9f9234007a752d31c34ae0df491d"},
+    "mc_table": "/workspace/mc/bin/mc_param/src/robot/lx2501_3_t2d5/classic/animation_player.yaml",
+    "mc_table_sha256": "d7b533981404e2ee51c7a2ddca95782f1385ecda423f65889a51bd018ffad2da",
+    "asset_directory": "/workspace/mc/bin/mc_param/src/robot/lx2501_3_t2d5/classic/animation",
+    "sim_model": "/workspace/sim_mujoco/configuration/robot/lx2501_3_t2d5/model_info/x2.xml",
+    "sim_model_sha256": "3ff43f05beb57412a804ba9fe05cd9adcdfce78e9ce73a95a71ac58ad20d91a3",
+    "precondition": "稳定站立模式",
+    "feedback_reference": "CSV 的 command_pos 参考，不是执行结果；peak_rad 为距首帧最远的命令角，peak_ms 为首次达到它的时刻。只选 MuJoCo 模型有传感器的主关节。峰值超出模型限位时，sim_limits_rad 标明上下限。"
+  },
+  "base": [
+    {"key": "forward", "label": "前进", "intent": ["advance", 1], "skill": "ADVANCE"},
+    {"key": "left", "label": "左转", "intent": ["turn", 1], "skill": "TURN_LEFT"},
+    {"key": "right", "label": "右转", "intent": ["turn", -1], "skill": "TURN_RIGHT"},
+    {"key": "idle", "label": "保持静止", "intent": ["hold", 0], "skill": "HOLD"}
+  ],
+  "presets": [
+    {
+      "key": "wave", "label": "右手挥手", "group": "问候与互动",
+      "motion": 1002, "area": 2, "asset": "SM_wave_right_hand.csv",
+      "sha256": "23554287aba6b32dd488a1b52ce1c9bdfd6134cf1469494a1f8a4aaa94399760", "duration_ms": 4280,
+      "feedback": [
+        {"joint": "right_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -2.56, "peak_ms": 1486, "end_rad": 0.4, "range_rad": 2.96},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 1.57, "peak_ms": 1484, "end_rad": 0.0, "range_rad": 1.57}
+      ]
+    },
+    {
+      "key": "preset_1002_1", "label": "左手挥手", "group": "问候与互动",
+      "motion": 1002, "area": 1, "asset": "SM_wave_left_hand.csv",
+      "sha256": "9d8a754b9e1a287edacc1a3efdf3acec96780e0824991f3a77128bc29700b93a", "duration_ms": 4280,
+      "feedback": [
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -2.56, "peak_ms": 1486, "end_rad": 0.4, "range_rad": 2.96},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -1.57, "peak_ms": 1484, "end_rad": 0.0, "range_rad": 1.57}
+      ]
+    },
+    {
+      "key": "preset_1003_2", "label": "右手握手", "group": "问候与互动",
+      "motion": 1003, "area": 2, "asset": "SM_shake_right_hand.csv",
+      "sha256": "655a40f86724859b8cb9ac031ab9d2317a2bea4828f8a6500050cbed10e0df50", "duration_ms": 5440,
+      "feedback": [
+        {"joint": "right_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -1.0, "peak_ms": 966, "end_rad": 0.4, "range_rad": 1.4},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -0.6, "peak_ms": 964, "end_rad": 0.0, "range_rad": 0.6}
+      ]
+    },
+    {
+      "key": "preset_1003_1", "label": "左手握手", "group": "问候与互动",
+      "motion": 1003, "area": 1, "asset": "SM_shake_left_hand.csv",
+      "sha256": "91bcf86d2d96ba17fe3ee167595bb4265f0b31b29200004d663a909267f3e6c0", "duration_ms": 5440,
+      "feedback": [
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -1.0, "peak_ms": 966, "end_rad": 0.4, "range_rad": 1.4},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 0.6, "peak_ms": 964, "end_rad": 0.0, "range_rad": 0.6}
+      ]
+    },
+    {
+      "key": "preset_1001_2", "label": "右手举手", "group": "手势与表达",
+      "motion": 1001, "area": 2, "asset": "SM_raise_right_hand.csv",
+      "sha256": "75a30c3488fb907a1d712132a3517f0b24f1b7cc2b8bdd1ffb10d128cd24aab8", "duration_ms": 5480,
+      "feedback": [
+        {"joint": "right_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -2.56, "peak_ms": 1486, "end_rad": 0.4, "range_rad": 2.96},
+        {"joint": "right_elbow_joint", "start_rad": -1.2, "peak_rad": -0.6, "peak_ms": 1480, "end_rad": -1.2, "range_rad": 0.6}
+      ]
+    },
+    {
+      "key": "preset_1001_1", "label": "左手举手", "group": "手势与表达",
+      "motion": 1001, "area": 1, "asset": "SM_raise_left_hand.csv",
+      "sha256": "f3ff42b94fbe46be734241211f6cc6c9078edd7e6c6863645101ea867f5a2c0e", "duration_ms": 5480,
+      "feedback": [
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -2.56, "peak_ms": 1486, "end_rad": 0.4, "range_rad": 2.96},
+        {"joint": "left_elbow_joint", "start_rad": -1.2, "peak_rad": -0.6, "peak_ms": 1480, "end_rad": -1.2, "range_rad": 0.6}
+      ]
+    },
+    {
+      "key": "preset_1004_2", "label": "右手飞吻", "group": "问候与互动",
+      "motion": 1004, "area": 2, "asset": "SM_right_kiss.csv",
+      "sha256": "9ed64f5d89a6cd727fabd6a40b5e038b691261dbf912fbec9d1a3f87930c4eb3", "duration_ms": 4360,
+      "feedback": [
+        {"joint": "right_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -1.8, "peak_ms": 2616, "end_rad": 0.4, "range_rad": 2.2},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -2.0, "peak_ms": 1206, "end_rad": 0.0, "range_rad": 2.0}
+      ]
+    },
+    {
+      "key": "preset_1004_1", "label": "左手飞吻", "group": "问候与互动",
+      "motion": 1004, "area": 1, "asset": "SM_left_kiss.csv",
+      "sha256": "ed44c1ebe76079b02b79c5e52c1d9c0d0246b6b852a1e242b6679c656b055cfd", "duration_ms": 4360,
+      "feedback": [
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -1.8, "peak_ms": 2616, "end_rad": 0.4, "range_rad": 2.2},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 2.0, "peak_ms": 1206, "end_rad": 0.0, "range_rad": 2.0}
+      ]
+    },
+    {
+      "key": "preset_3017_11", "label": "鼓掌", "group": "手势与表达",
+      "motion": 3017, "area": 11, "asset": "NM_clapHands.csv",
+      "sha256": "8a1f9ff36d5700ef776fab8c6a6e00188ff61260f6beaf19ba3d8c997b0d7b45", "duration_ms": 5380,
+      "feedback": [
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -0.35, "peak_ms": 986, "end_rad": 0.4, "range_rad": 0.75},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 1.56, "peak_ms": 986, "end_rad": 0.0, "range_rad": 1.56},
+        {"joint": "right_elbow_joint", "start_rad": -1.2, "peak_rad": -2.1458, "peak_ms": 2086, "end_rad": -1.2, "range_rad": 0.9458},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 1.15, "peak_ms": 986, "end_rad": 0.0, "range_rad": 1.15}
+      ]
+    },
+    {
+      "key": "preset_1013_2", "label": "右手敬礼", "group": "问候与互动",
+      "motion": 1013, "area": 2, "asset": "SM_right_salute.csv",
+      "sha256": "71d1f19b50adb2f2c8560ade840e40461328e78ac0434ecedb290f53fbf689e2", "duration_ms": 3500,
+      "feedback": [
+        {"joint": "right_shoulder_roll_joint", "start_rad": 0.0, "peak_rad": -1.44, "peak_ms": 996, "end_rad": 0.0, "range_rad": 1.44},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -0.99, "peak_ms": 994, "end_rad": 0.0, "range_rad": 0.99}
+      ]
+    },
+    {
+      "key": "preset_1013_1", "label": "左手敬礼", "group": "问候与互动",
+      "motion": 1013, "area": 1, "asset": "SM_left_salute.csv",
+      "sha256": "e0f4a47b9fcc9e83cea7ab96e12b52d3c85d2ac73d6dbafffe72adc034f3c39f", "duration_ms": 3500,
+      "feedback": [
+        {"joint": "left_shoulder_roll_joint", "start_rad": 0.0, "peak_rad": 1.44, "peak_ms": 996, "end_rad": 0.0, "range_rad": 1.44},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 0.99, "peak_ms": 994, "end_rad": 0.0, "range_rad": 0.99}
+      ]
+    },
+    {
+      "key": "preset_1007_3", "label": "双手比心", "group": "手势与表达",
+      "motion": 1007, "area": 3, "asset": "SM_sweat_heart.csv",
+      "sha256": "0cbaeda6acbf0c00b92479ae6ad3ae6ffdd8a068b90de2c7e4b26305ab5d730a", "duration_ms": 4160,
+      "feedback": [
+        {"joint": "left_shoulder_roll_joint", "start_rad": 0.0, "peak_rad": 2.2, "peak_ms": 1326, "end_rad": 0.0, "range_rad": 2.2},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 1.65, "peak_ms": 1324, "end_rad": 0.0, "range_rad": 1.65},
+        {"joint": "right_shoulder_roll_joint", "start_rad": 0.0, "peak_rad": -2.2, "peak_ms": 1326, "end_rad": 0.0, "range_rad": 2.2},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -1.65, "peak_ms": 1324, "end_rad": 0.0, "range_rad": 1.65}
+      ]
+    },
+    {
+      "key": "preset_1007_2", "label": "右手比心", "group": "手势与表达",
+      "motion": 1007, "area": 2, "asset": "SM_right_sweat_heart.csv",
+      "sha256": "c49f9325c1344c9eba7bb01fbfb97730643dd1156631cba648a0b5f0ffdaeab4", "duration_ms": 4160,
+      "feedback": [
+        {"joint": "right_shoulder_roll_joint", "start_rad": 0.0, "peak_rad": -2.2, "peak_ms": 1326, "end_rad": 0.0, "range_rad": 2.2},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -1.65, "peak_ms": 1324, "end_rad": 0.0, "range_rad": 1.65}
+      ]
+    },
+    {
+      "key": "preset_1007_1", "label": "左手比心", "group": "手势与表达",
+      "motion": 1007, "area": 1, "asset": "SM_left_sweat_heart.csv",
+      "sha256": "0e04e6f218ddae20676b10e278078f80ca98dca72f5d28ba32d22201682afc81", "duration_ms": 4160,
+      "feedback": [
+        {"joint": "left_shoulder_roll_joint", "start_rad": 0.0, "peak_rad": 2.2, "peak_ms": 1326, "end_rad": 0.0, "range_rad": 2.2},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 1.65, "peak_ms": 1324, "end_rad": 0.0, "range_rad": 1.65}
+      ]
+    },
+    {
+      "key": "preset_3008_11", "label": "拥抱", "group": "问候与互动",
+      "motion": 3008, "area": 11, "asset": "NM_hug.csv",
+      "sha256": "30c0e2a4854ecd7be8b2bc865af17457906aebb8b14d9d8771b31f47e6ec3876", "duration_ms": 4440,
+      "feedback": [
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -1.0, "peak_ms": 966, "end_rad": 0.4, "range_rad": 1.4},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 0.48, "peak_ms": 962, "end_rad": 0.0, "range_rad": 0.48},
+        {"joint": "right_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -1.0, "peak_ms": 966, "end_rad": 0.4, "range_rad": 1.4},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -0.48, "peak_ms": 962, "end_rad": 0.0, "range_rad": 0.48},
+        {"joint": "waist_pitch_joint", "start_rad": 0.0, "peak_rad": -0.15, "peak_ms": 958, "end_rad": 0.0, "range_rad": 0.15}
+      ]
+    },
+    {
+      "key": "preset_3011_11", "label": "加油", "group": "手势与表达",
+      "motion": 3011, "area": 11, "asset": "NM_cheer.csv",
+      "sha256": "b0b41b5391d8e6ac32413c5984a928304db18190f3538cfa8f807f4c2e4ce953", "duration_ms": 3790,
+      "feedback": [
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -1.0747, "peak_ms": 936, "end_rad": 0.4, "range_rad": 1.4747},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 0.99, "peak_ms": 1104, "end_rad": 0.0, "range_rad": 0.99}
+      ]
+    },
+    {
+      "key": "preset_1010_3", "label": "双手平举", "group": "手势与表达",
+      "motion": 1010, "area": 3, "asset": "SM_lift.csv",
+      "sha256": "6bd343184ca8ccd4918d56a2f84f33e10be3782fc563e1dd82aa733f7e519bf2", "duration_ms": 4280,
+      "feedback": [
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -0.2, "peak_ms": 1382, "end_rad": 0.4, "range_rad": 0.6},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 1.77, "peak_ms": 1384, "end_rad": 0.0, "range_rad": 1.77},
+        {"joint": "right_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -0.2, "peak_ms": 1382, "end_rad": 0.4, "range_rad": 0.6},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -1.77, "peak_ms": 1384, "end_rad": 0.0, "range_rad": 1.77}
+      ]
+    },
+    {
+      "key": "preset_1010_2", "label": "右手平举", "group": "手势与表达",
+      "motion": 1010, "area": 2, "asset": "SM_right_lift.csv",
+      "sha256": "82e7b7ebef342c47160405004c8212ed16b5e5324e8989e9ee00d217efa61360", "duration_ms": 4280,
+      "feedback": [
+        {"joint": "right_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -0.2, "peak_ms": 1382, "end_rad": 0.4, "range_rad": 0.6},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -1.77, "peak_ms": 1384, "end_rad": 0.0, "range_rad": 1.77}
+      ]
+    },
+    {
+      "key": "preset_1010_1", "label": "左手平举", "group": "手势与表达",
+      "motion": 1010, "area": 1, "asset": "SM_left_lift.csv",
+      "sha256": "8a176773592e8a181bfbe8363574e65ac66b0fb301b2eeac9480203aea8e369c", "duration_ms": 4280,
+      "feedback": [
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -0.2, "peak_ms": 1382, "end_rad": 0.4, "range_rad": 0.6},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 1.77, "peak_ms": 1384, "end_rad": 0.0, "range_rad": 1.77}
+      ]
+    },
+    {
+      "key": "preset_3031_11", "label": "拜拜", "group": "问候与互动",
+      "motion": 3031, "area": 11, "asset": "NM_byebye.csv",
+      "sha256": "57e37cc659d03c6ea175614756cb69674c108df21729ff00908aee291be38f0e", "duration_ms": 3960,
+      "feedback": [
+        {"joint": "left_shoulder_yaw_joint", "start_rad": 0.0, "peak_rad": 1.57, "peak_ms": 1026, "end_rad": 0.0, "range_rad": 1.57},
+        {"joint": "left_shoulder_roll_joint", "start_rad": 0.0, "peak_rad": 1.4, "peak_ms": 1026, "end_rad": 0.0, "range_rad": 1.4}
+      ]
+    },
+    {
+      "key": "preset_3007_11", "label": "动感光波", "group": "趣味动作",
+      "motion": 3007, "area": 11, "asset": "NM_light_wave.csv",
+      "sha256": "f3dac26552d036b7956e270859b24882cc7614fd5b78e6aeb56b76967aabf330", "duration_ms": 4500,
+      "feedback": [
+        {"joint": "left_shoulder_yaw_joint", "start_rad": 0.0, "peak_rad": -1.47, "peak_ms": 996, "end_rad": 0.0, "range_rad": 1.47},
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -0.93, "peak_ms": 996, "end_rad": 0.4, "range_rad": 1.33},
+        {"joint": "right_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -0.93, "peak_ms": 996, "end_rad": 0.4, "range_rad": 1.33},
+        {"joint": "right_elbow_joint", "start_rad": -1.2, "peak_rad": -2.24, "peak_ms": 994, "end_rad": -1.2, "range_rad": 1.04}
+      ]
+    },
+    {
+      "key": "preset_1008_2", "label": "右手击掌", "group": "问候与互动",
+      "motion": 1008, "area": 2, "asset": "SM_right_hit_clap.csv",
+      "sha256": "bb8091e689c8976daf08689da7aa436050be13eb48b3402359c327ec226d608f", "duration_ms": 4050,
+      "feedback": [
+        {"joint": "right_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -0.8, "peak_ms": 1354, "end_rad": 0.4, "range_rad": 1.2},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 1.37, "peak_ms": 1184, "end_rad": 0.0, "range_rad": 1.37}
+      ]
+    },
+    {
+      "key": "preset_1008_1", "label": "左手击掌", "group": "问候与互动",
+      "motion": 1008, "area": 1, "asset": "SM_left_hit_clap.csv",
+      "sha256": "a37ded3c495303cc97cd2c48247f8db19c79abf5d7d12fb152798030ec0ac589", "duration_ms": 4050,
+      "feedback": [
+        {"joint": "left_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -0.8, "peak_ms": 1354, "end_rad": 0.4, "range_rad": 1.2},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -1.37, "peak_ms": 1184, "end_rad": 0.0, "range_rad": 1.37}
+      ]
+    },
+    {
+      "key": "preset_3009_11", "label": "双手打叉", "group": "手势与表达",
+      "motion": 3009, "area": 11, "asset": "NM_handX.csv",
+      "sha256": "a1cda73a2e20cbb4afa57fd5dd723ac0c5dd4bb7c6610368336e5a68e622264e", "duration_ms": 4460,
+      "feedback": [
+        {"joint": "left_shoulder_yaw_joint", "start_rad": 0.0, "peak_rad": -1.06, "peak_ms": 1326, "end_rad": 0.0, "range_rad": 1.06},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -1.2892, "peak_ms": 808, "end_rad": 0.0, "range_rad": 1.2892},
+        {"joint": "right_shoulder_pitch_joint", "start_rad": 0.4, "peak_rad": -0.9, "peak_ms": 1328, "end_rad": 0.4, "range_rad": 1.3},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 0.57, "peak_ms": 1326, "end_rad": 0.0, "range_rad": 0.57}
+      ]
+    },
+    {
+      "key": "preset_1011_2", "label": "胸前右手挥手", "group": "问候与互动",
+      "motion": 1011, "area": 2, "asset": "SM_right_chest_wave.csv",
+      "sha256": "24046db6c1fcc6ce02d23061a52b99723357d2373b598b13791b8eb6cbe417b5", "duration_ms": 4280,
+      "feedback": [
+        {"joint": "right_elbow_joint", "start_rad": -1.2, "peak_rad": -2.4, "peak_ms": 1184, "end_rad": -1.2, "range_rad": 1.2, "sim_limits_rad": [-2.3556, 0.0]},
+        {"joint": "right_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 1.37, "peak_ms": 1184, "end_rad": 0.0, "range_rad": 1.37}
+      ]
+    },
+    {
+      "key": "preset_1011_1", "label": "胸前左手挥手", "group": "问候与互动",
+      "motion": 1011, "area": 1, "asset": "SM_left_chest_wave.csv",
+      "sha256": "b9686b2f4181425feb8454bc82658adc3567e92f0f30b17b196a8e197981bede", "duration_ms": 4280,
+      "feedback": [
+        {"joint": "left_elbow_joint", "start_rad": -1.2, "peak_rad": -2.4, "peak_ms": 1184, "end_rad": -1.2, "range_rad": 1.2, "sim_limits_rad": [-2.3556, 0.0]},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": -1.37, "peak_ms": 1184, "end_rad": 0.0, "range_rad": 1.37}
+      ]
+    },
+    {
+      "key": "preset_3001_11", "label": "鞠躬", "group": "问候与互动",
+      "motion": 3001, "area": 11, "asset": "NM_bow.csv",
+      "sha256": "9922f6d39023b3479c506e080f8f0572a887ff8857b9b78b70b8802a5d03b5c3", "duration_ms": 3400,
+      "feedback": [
+        {"joint": "left_shoulder_yaw_joint", "start_rad": 0.0, "peak_rad": -1.32, "peak_ms": 946, "end_rad": 0.0, "range_rad": 1.32},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 0.56, "peak_ms": 944, "end_rad": 0.0, "range_rad": 0.56},
+        {"joint": "waist_pitch_joint", "start_rad": 0.0, "peak_rad": 0.6, "peak_ms": 944, "end_rad": 0.0, "range_rad": 0.6, "sim_limits_rad": [-0.314, 0.314]}
+      ]
+    },
+    {
+      "key": "preset_3024_11", "label": "挠头", "group": "趣味动作",
+      "motion": 3024, "area": 11, "asset": "NM_scratchHead.csv",
+      "sha256": "4ce3a1a40d12feb8db604590e9d9986d4ce5b5a4f4702df2a4eb0e8ab9ae48e1", "duration_ms": 4920,
+      "feedback": [
+        {"joint": "left_shoulder_roll_joint", "start_rad": 0.0, "peak_rad": 2.1, "peak_ms": 1206, "end_rad": 0.0, "range_rad": 2.1},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 1.4, "peak_ms": 1204, "end_rad": 0.0, "range_rad": 1.4}
+      ]
+    },
+    {
+      "key": "preset_3025_11", "label": "抓屁股", "group": "趣味动作",
+      "motion": 3025, "area": 11, "asset": "NM_scratchAss.csv",
+      "sha256": "86e3c17c31d245202c352cf8b6020be880f04ee6d061a6a78300e0e2e9864fad", "duration_ms": 6500,
+      "feedback": [
+        {"joint": "left_shoulder_yaw_joint", "start_rad": 0.0, "peak_rad": -1.3345, "peak_ms": 640, "end_rad": 0.0, "range_rad": 1.3345},
+        {"joint": "left_wrist_yaw_joint", "start_rad": 0.0, "peak_rad": 2.56, "peak_ms": 1946, "end_rad": 0.0, "range_rad": 2.56, "sim_limits_rad": [-2.556, 2.556]}
+      ]
+    }
+  ]
+}

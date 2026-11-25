@@ -1,0 +1,53 @@
+"""Read-only action vocabulary shared by the two screens and the isolated simulator."""
+import json
+import math
+from pathlib import Path
+import re
+import time
+
+from .codec import IDLE_NORM_LIMIT, symbols_for
+
+CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text())
+BASE = {item["key"]: item for item in CATALOG["base"]}
+PRESETS = {item["key"]: item for item in CATALOG["presets"]}
+ACTIONS = {**BASE, **PRESETS}
+MENU = [dict(key=k, label=v["label"], group=v.get("group", "基础动作")) for k, v in ACTIONS.items()]
+
+
+def intent_for(key):
+    if key in BASE:
+        return BASE[key]["intent"]
+    p = PRESETS[key]
+    return ["preset", p["motion"], p["area"]]
+
+
+def qualified(key, evidence):
+    if key not in ACTIONS:
+        return False
+    word = list(symbols_for(key))
+    if evidence.get("symbols") != word or evidence.get("window_votes") != [[s, s] for s in word]:
+        return False
+    if key == "idle":
+        norms = evidence.get("idle_relative_norms")
+        return (isinstance(norms, list) and len(norms) == 1 and isinstance(norms[0], list)
+                and len(norms[0]) == 2 and all(type(v) in (float, int) and math.isfinite(v)
+                and 0 <= v < IDLE_NORM_LIMIT for v in norms[0]))
+    return True
+
+
+def read_decision(root, rid):
+    """Select commands from our fixed catalog only, never caller-supplied motion fields."""
+    root = Path(root).resolve(strict=True)
+    reg = json.loads((root / "bridge_registration.json").read_text())
+    if (not re.fullmatch(r"[0-9a-f]{32}", rid) or root.name != "live-" + reg["session_id"]
+            or not reg.get("simulation_only") or reg.get("mode") != "interactive"):
+        raise ValueError("Not an interactive simulator request")
+    case = root / "requests" / rid
+    d = json.loads((case / "decision.json").read_text())
+    if (case.resolve().parent != root / "requests" or d.get("schema") != "malecns.live-decision.v2"
+            or d.get("session") != reg["session_id"] or d.get("request_id") != rid
+            or d.get("graph_sha256") != reg["graph_sha256"] or not qualified(d.get("decoded"), d)
+            or d.get("intent") != intent_for(d["decoded"])
+            or not 0 <= time.monotonic() - d["created_mono"] < 5):
+        raise ValueError("Foreign, expired or unqualified brain decision")
+    return d, case

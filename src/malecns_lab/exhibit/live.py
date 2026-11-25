@@ -1,0 +1,335 @@
+"""Request-scoped interaction: live brain → qualified intent → official simulator feedback."""
+from __future__ import annotations
+
+from collections import deque
+from copy import deepcopy
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+import uuid
+
+from .codec import observe_action
+from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
+
+def load(path):
+    return json.loads(path.read_text())
+
+def atomic(path, obj):
+    tmp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False))
+    os.replace(tmp, path)
+
+class Unavailable(ValueError):
+    pass
+
+class LiveExhibit:
+    def __init__(self, reference, sim_prefix, launcher, output, idle_seconds=300, *, auto_start=True):
+        self.reference, self.prefix, self.launcher = Path(reference), Path(sim_prefix), Path(launcher)
+        self.output = Path(output)
+        self.output.mkdir(parents=True, exist_ok=False, mode=0o700)
+        self.idle_seconds, self.auto_start = idle_seconds, auto_start
+        self.cv = threading.Condition(threading.RLock())
+        self.history = deque(maxlen=512)
+        self.seen = {}
+        self.seq = 0
+        self.state = dict(instance=uuid.uuid4().hex, brain="warming", sim="off", halted=False,
+                          current=None, messages=[], graph=None, session=None, sim_error=None, catalog=MENU)
+        self.journal = (self.output/"events.jsonl").open("x", buffering=1)
+        self.stop_flag = threading.Event()
+        self.closing = threading.Event()
+        self.proc = self.simroot = self.case = self.active = self.worker = None
+        self.stream = None
+        self.last_use = time.monotonic()
+        self.monitor = threading.Thread(target=self._monitor, daemon=True)
+        self.monitor.start()
+        self.boot = threading.Thread(target=self._load_brain, daemon=True)
+        self.boot.start()
+
+    def _event(self, kind, rid=None, **data):
+        # Must be held under cv. The journal and both screens see the same ordered stream.
+        self.seq += 1
+        ev = dict(seq=self.seq, instance=self.state["instance"], request_id=rid, kind=kind,
+                  mono=time.monotonic(), wall=time.time(), data=data)
+        self.history.append(ev)
+        self.journal.write(json.dumps(ev, ensure_ascii=False, allow_nan=False)+"\n")
+        self.cv.notify_all()
+
+    def _message(self,rid,text):
+        msg=dict(request_id=rid,text=text,source="local",time=time.time())
+        self.state["messages"]=(self.state["messages"]+[msg])[-8:]
+        self._event("message",rid,**msg_without_id(msg))
+
+    def snapshot(self):
+        with self.cv:
+            return dict(seq=self.seq,**deepcopy(self.state))
+
+    def events_after(self,cursor):
+        with self.cv:
+            if cursor>self.seq or (self.history and cursor<self.history[0]["seq"]-1):
+                return [dict(kind="snapshot",seq=self.seq,data=self.snapshot())]
+            if cursor==self.seq and not self.closing.is_set():
+                self.cv.wait(8)
+            return [e for e in self.history if e["seq"]>cursor]
+
+    def _load_brain(self):
+        try:
+            import numpy as np
+            from .actions import ExhibitBrain, Readout
+            brain=ExhibitBrain(self.reference,9000)
+            decoder=Readout.calibrate(brain,(137,271,409))
+            brain.net.reset(); brain.net.rng=np.random.default_rng(9000)
+            with self.cv:
+                if self.closing.is_set(): return
+                self.brain,self.decoder = brain,decoder
+                graph=dict(sha256=brain.graph_hash,source=brain.source_id,neurons=brain.net.n,
+                           connections=int(brain.net.W.nnz))
+                self.state.update(brain="ready",graph=graph)
+                self._event("system",brain="ready",graph=graph)
+            if self.auto_start: self.start_sim()
+        except Exception as e:
+            with self.cv:
+                if self.closing.is_set(): return
+                if self.state["brain"]!="ready":
+                    self.state.update(brain="error",brain_error=str(e))
+                    self._event("system",brain="error",brain_error=str(e))
+                else: self._sim_status("error",str(e))
+
+    def _sim_status(self, status, reason=None):
+        self.state.update(sim=status,sim_error=reason)
+        self._event("system",sim=status,sim_error=reason,session=self.state["session"])
+
+    def start_sim(self):
+        with self.cv:
+            if self.closing.is_set() or self.state["brain"]!="ready": raise Unavailable("脑模型尚未就绪")
+            if self.proc is not None or self.active: raise Unavailable("仿真已启动或正在退出")
+            key=uuid.uuid4().hex
+            root=self.output/("live-"+key); root.mkdir(mode=0o700); (root/"requests").mkdir()
+            atomic(root/"bridge_registration.json",dict(mode="interactive",simulation_only=True,run_id=root.name,
+                   session_id=key,graph_sha256=self.brain.graph_hash))
+            (root/"heartbeat").touch()
+            self.stream=(root/"launch.log").open("x")
+            try:
+                self.proc=subprocess.Popen([str(self.launcher),str(self.prefix),str(root)],stdin=subprocess.DEVNULL,
+                    stdout=self.stream,stderr=subprocess.STDOUT,start_new_session=True)
+            except BaseException:
+                self.stream.close(); self.stream=None; raise
+            self.last_use=time.monotonic()
+            self.state["session"]=key
+            self.simroot=root
+            self._sim_status("starting")
+            return key
+
+    def _monitor(self):
+        while not self.closing.wait(.25):
+            with self.cv:
+                proc,root=self.proc,self.simroot
+                if proc is None: continue
+                if proc.poll() is not None:
+                    self.stream.close(); self.stream=None; self.proc=None
+                    if self.state["sim"]=="sleeping" and proc.returncode==0: self._sim_status("off")
+                    else:
+                        f=root/"failure.json"
+                        reason=load(f)["error"] if f.is_file() else (self.state["sim_error"] or "仿真进程已退出；详见 launch.log")
+                        self._sim_status("error",reason)
+                    continue
+                (root/"heartbeat").touch()
+                if self.state["sim"]=="starting" and (root/"ready.json").exists():
+                    ready=load(root/"ready.json")
+                    if ready.get("session")==self.state["session"] and ready.get("sim_only"):
+                        self.last_use=time.monotonic(); self._sim_status("ready")
+                if self.state["sim"]=="ready" and not self.active and time.monotonic()-self.last_use>self.idle_seconds:
+                    (root/"shutdown").touch(); self._sim_status("sleeping")
+
+    def _available(self):
+        return (self.state["brain"]=="ready" and self.state["sim"]=="ready" and self.proc is not None
+                and self.proc.poll() is None and not (self.simroot/"shutdown").exists() and not self.closing.is_set())
+
+    def submit(self,cue,rid):
+        if cue not in ACTIONS or not re.fullmatch("[a-f0-9]{32}",rid): raise ValueError("无效的互动请求")
+        with self.cv:
+            if rid in self.seen:
+                if self.seen[rid] != cue: raise Unavailable("该互动编号已用于另一种刺激")
+                return False
+            if not self._available() or self.active or self.state["halted"]:
+                raise Unavailable("仿真未就绪、正在执行，或已停止")
+            self.seen[rid]=cue; self.active=rid; self.stop_flag.clear(); self.last_use=time.monotonic()
+            self.case=self.simroot/"requests"/rid; self.case.mkdir()
+            self.state["current"]=dict(id=rid,cue=cue,phase="stimulus",frames=[],decoded=None,feedback=None)
+            self._event("stimulus",rid,cue=cue,session=self.state["session"])
+            self.worker=threading.Thread(target=self._interact,args=(rid,cue,self.case,self.simroot),daemon=True)
+            self.worker.start(); return True
+
+    def stop(self):
+        with self.cv:
+            self.state["halted"]=True
+            self.stop_flag.set()
+            rid=self.active
+            if rid and self.state["current"]["phase"] in ("stimulus","decoded","sent","measured","stopping"):
+                (self.case/"sim-stop").touch()
+                self.state["current"]["phase"]="stopping"
+            else:
+                rid=None
+            self._event("stop",rid,halted=True)
+            return rid
+
+    def resume(self):
+        with self.cv:
+            if self.active or not self._available(): raise Unavailable("请等待仿真就绪并确认停稳")
+            self.state["halted"]=False; self._event("system",halted=False)
+
+    def _interact(self,rid,cue,case,root):
+        dispatched=False
+        def frame(sample):
+            with self.cv:
+                if self.stop_flag.is_set(): raise InterruptedError()
+                self.state["current"]["frames"].append(sample)
+                self._event("activity",rid,**sample)
+        try:
+            decoded,details,trace=observe_action(self.brain,self.decoder,cue,on_frame=frame,cancelled=self.stop_flag.is_set)
+            with self.cv:
+                cur=self.state["current"]
+                cur.update(decoded=decoded,phase="decoded",symbols=details["symbols"])
+                self._event("decoded",rid,decoded=decoded,**details)
+                if self.stop_flag.is_set(): raise InterruptedError()
+                if decoded!=cue or not qualified(decoded,details):
+                    self._finish(rid,"held","这次输入没有形成与请求一致的信号，没有发送动作。");return
+                if not self._available(): raise Unavailable("仿真已离线，未发送动作")
+                decision=dict(schema="malecns.live-decision.v2",session=self.state["session"],request_id=rid,
+                              decoded=decoded,intent=intent_for(decoded),**details,
+                              graph_sha256=self.brain.graph_hash,created_mono=time.monotonic(),activity=trace)
+                atomic(case/"decision.json",decision)
+                atomic(root/"next.json",dict(session=self.state["session"],request_id=rid))
+                dispatched=True;cur["phase"]="sent"
+                self._event("dispatched",rid,intent=decision["intent"],session=decision["session"])
+                self._message(rid,f"收到啦！我把「{ACTIONS[decoded]['label']}」的信号传给机器人了。")
+            self._await_feedback(rid,case,root,decoded)
+        except InterruptedError:
+            with self.cv: self._finish(rid,"cancelled","这次刺激已停止，未发送动作。")
+        except Exception as e:
+            with self.cv:
+                if dispatched:
+                    (case/"sim-stop").touch(); (root/"shutdown").touch()
+                    self.state["halted"]=True; self._sim_status("closing","动作反馈未确认，需要重开仿真")
+                self._finish(rid,"failed",str(e))
+        finally:
+            with self.cv:
+                self.active=None; self.case=None; self.last_use=time.monotonic()
+                self.cv.notify_all()
+
+    def _await_feedback(self,rid,case,root,decoded):
+        deadline=time.monotonic()+47
+        last=None
+        while not (case/"done.json").is_file():
+            if time.monotonic()>deadline or self.proc is None or self.proc.poll() is not None:
+                raise RuntimeError("未收到本次仿真动作的终态")
+            if (case/"feedback.json").exists():
+                msg=load(case/"feedback.json")
+                if msg["request_id"]!=rid: raise RuntimeError("动作反馈编号不一致")
+                if last!=msg["t"]:
+                    last=msg["t"]
+                    with self.cv:
+                        cur=self.state["current"]; cur["feedback"]=msg
+                        moved=(msg.get("measured",False) if decoded in PRESETS else
+                               msg["forward_m"]>.015 if decoded=="forward" else
+                               msg["yaw_deg"]>2 if decoded=="left" else
+                               msg["yaw_deg"]< -2 if decoded=="right" else False)
+                        if moved and cur["phase"]=="sent": cur["phase"]="measured"
+                        self._event("feedback",rid,phase=cur["phase"],**{k:v for k,v in msg.items() if k!="request_id"})
+            time.sleep(.06)
+        done=load(case/"done.json")
+        if done["request_id"]!=rid: raise RuntimeError("动作终态编号不一致")
+        with self.cv:
+            if not done["started"] and self.stop_flag.is_set():
+                self._finish(rid,"cancelled","这次动作在发出前已停止。"); return
+            if decoded in PRESETS:
+                self._preset_result(rid,case,decoded,done)
+                return
+            if not (case/"base-feedback.json").is_file(): raise RuntimeError("缺少本次仿真身体反馈")
+            body=load(case/"base-feedback.json")
+            if (self.stop_flag.is_set() and body["interrupted"] and
+                    (body["final_stop"] or not body["sent_motion"])):
+                self._finish(rid,"stopped","仿真里程计与运控已确认停稳。" if body["final_stop"]
+                             else "停止已生效，本次没有发出运动指令。",stopped=body["final_stop"]);return
+            rows=body["actions"]
+            if (done["exit_code"]!=0 or body["failure"] or not body["final_stop"] or len(rows)!=1
+                    or rows[0]["skill"]!=BASE[decoded]["skill"] or not rows[0]["passed"] or not rows[0]["stopped"]):
+                raise RuntimeError("仿真未确认动作完成："+str(body.get("failure") or "无终态"))
+            r=rows[0]; forward=r["forward_m"]; yaw=math.degrees(r["yaw_rad"])
+            if decoded=="idle":
+                summary=f"我保持静止，停稳观测期间平面漂移 {math.hypot(forward,r['lateral_m'])*1000:.1f} 毫米。"
+            elif decoded=="forward":
+                summary=f"我向前走了 {forward:.2f} 米，停稳了。"
+            else:
+                summary=f"我向{'左' if decoded=='left' else '右'}转了 {abs(yaw):.1f}°，停稳了。"
+            self._finish(rid,"completed",summary,forward_m=forward,yaw_deg=yaw,stopped=True)
+
+    def _preset_result(self,rid,case,key,done):
+        if not (case/"preset-feedback.json").is_file():
+            raise RuntimeError("缺少预设的关节与播放器回执")
+        body=load(case/"preset-feedback.json")
+        p=PRESETS[key]
+        if (body["request_id"]!=rid or body["key"]!=key or (body["motion"],body["area"])!=(p["motion"],p["area"])
+                or body["asset_sha256"]!=p["sha256"] or body["failure"] or done["exit_code"]!=0):
+            raise RuntimeError("预设未确认："+str(body.get("failure") or "回执不匹配"))
+        if body["outcome"]=="not_sent" and self.stop_flag.is_set() and body["sent_at"] is None:
+            self._finish(rid,"cancelled","已停止。本次预设没有发出。");return
+        ack=body["ack"]
+        if not ack or ack["code"]!=0 or ack["state"]!=400 or not body["settled"]:
+            raise RuntimeError("只有服务应答，未获得归稳的身体证据")
+        peak=max(body["measured_peak_rad"].values())
+        metrics=dict(motion=p["motion"],area=p["area"],joint_peak_rad=peak,
+                     pose_error_rad=body["pose_error_rad"],stopped=True)
+        if (body["outcome"]=="stopped" and self.stop_flag.is_set() and body["cancel_ack"]
+                and body["interrupt_at"] is not None):
+            self._finish(rid,"stopped",f"已中断「{p['label']}」；播放器已空闲，关节已停稳。",**metrics)
+        elif (body["outcome"]=="completed" and body["playing_at"] is not None and body["matched"]
+                and body["idle_at"] is not None and body["joint_readings"]>0):
+            self._finish(rid,"completed",f"我做了「{p['label']}」。仿真关节最大位移 {peak:.2f} rad，动作已结束。",**metrics)
+        else:
+            raise RuntimeError("未确认预设播放、目标关节运动或停止")
+
+    def _finish(self,rid,phase,message,**metrics):
+        cur=self.state["current"];cur.update(phase=phase,result=dict(message=message,**metrics))
+        self._event("terminal",rid,phase=phase,message=message,**metrics)
+        # Visitors hear the outcome, not a ROS error, an identifier or joint diagnostics.
+        # Keep the full measurement/reason on the terminal event and in the request journal.
+        key=cur.get("decoded")
+        if phase=="completed" and key=="forward":
+            line=f"机器人往前走了 {metrics['forward_m']*100:.0f} 厘米，站稳了！"
+        elif phase=="completed" and key in ("left","right"):
+            line=f"机器人向{'左' if key=='left' else '右'}转了 {abs(metrics['yaw_deg']):.0f}°，站稳了！"
+        elif phase=="completed" and key=="idle": line="机器人站稳了。"
+        elif phase=="completed" and key in PRESETS: line=f"看，机器人做完了「{PRESETS[key]['label']}」！"
+        elif phase=="stopped" and metrics.get("stopped"): line="收到，机器人已经停稳了。"
+        elif phase in ("stopped","cancelled"): line="这次动作取消了。"
+        elif phase=="held": line="这次信号没听清，机器人没有动。"
+        else: line="这次没有确认动作完成。"
+        self._message(rid,line)
+
+    def camera(self):
+        with self.cv:
+            if not self._available(): return None
+            p=self.simroot/"frame.png"
+            return p.read_bytes() if p.is_file() and time.time()-p.stat().st_mtime<2 else None
+
+    def close(self):
+        with self.cv:
+            self.closing.set(); self.stop_flag.set()
+            if self.case: (self.case/"sim-stop").touch()
+            if self.simroot: (self.simroot/"shutdown").touch()
+            self.cv.notify_all()
+        if self.worker: self.worker.join(timeout=35)
+        if self.proc:
+            try: self.proc.wait(timeout=20)
+            except subprocess.TimeoutExpired: self.proc.terminate(); self.proc.wait(timeout=8)
+        self.monitor.join(timeout=2); self.boot.join(timeout=20)
+        if self.stream: self.stream.close()
+        self.journal.close()
+
+def msg_without_id(msg):
+    return {k:v for k,v in msg.items() if k!="request_id"}

@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-这个仓库包含[智元 X2 AimDK](vendor/aimdk-aarch64-a424add7-artifacts/README.md) 和从 MaleCNS Lab 移植的完整果蝇神经模型。目前两者独立：可以下载连接组、加载全脑模型，但模型尚未接入机器人。原项目训练过的 X2 行为读出权重不在本次移植范围内。
+这个仓库包含[智元 X2 AimDK](vendor/aimdk-aarch64-a424add7-artifacts/README.md) 和从 MaleCNS Lab 移植的完整果蝇神经模型。在配置好官方仿真的 Ubuntu 电脑上，可以通过[实时双屏](specs/spec-001-arcade-exhibit/spec.md)选择 4 个基础动作或 SDK 文档的全部 29 个预设，看到同一次刺激的脑活动和仿真 X2 的身体反馈。未连接真机。原项目训练过的 X2 行为读出权重不在本次移植范围内。
 
 机器人开发：[X2 SDK 能力与仿真验证清单](docs/X2-SDK能力清单.md)。项目导航：[技术栈与目录](constitution/tech-stack.md)。
 
@@ -45,5 +45,5 @@ PY
 ## 来源与许可
 
 - 模型核心移自 MaleCNS Lab 提交 `aac53d8`，其中两份图构建源码取自生成原参考图的历史提交 `69f0711`，保留原始文件哈希。上游代码来自 [SpikeCalls/FlyDrones](https://github.com/SpikeCalls/FlyDrones)，保留[原 MIT 许可证](licenses/MaleCNS-Lab-MIT.txt)。LIF 方程参考 [Shiu 等人的模型](https://www.nature.com/articles/s41586-024-07763-9)。
-- [MaleCNS v1.0](https://male-cns.janelia.org/) 由 HHMI Janelia FlyEM、University of Cambridge、MRC Laboratory of Molecular Biology、Google Research 等团队提供，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。仓库只附固定版本的[下载清单](assets/malecns-v1/upstream-manifest.json)与旧项目从官方注释派生的神经元身份核对资料。参考图是派生数据：节点按 superclass 身份选取，连接符号按突触前细胞递质赋值。
+- [MaleCNS v1.0](https://male-cns.janelia.org/) 由 HHMI Janelia FlyEM、University of Cambridge、MRC Laboratory of Molecular Biology、Google Research 等团队提供，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。仓库附有固定版本的[下载清单](assets/malecns-v1/upstream-manifest.json)、身份核对资料，以及从 v1.0 空间坐标和参考连接派生的[展示用采样脑图](src/malecns_lab/exhibit/web/atlas.json)。参考图是派生数据：节点按 superclass 身份选取，连接符号按突触前细胞递质赋值。
 - 上述 MIT 与数据许可不覆盖智元 AimDK。SDK 内的版权及第三方许可证保持原样。
