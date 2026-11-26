@@ -144,8 +144,13 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
       const x=norm(px+(k==="central"?0:k==="vnc"?norm(w*.055,12,55):side*norm(w*.046,8,44)),46,w-46);
       let y=norm(py+(k==="central"?-1:k==="vnc"?.25:.65)*norm(view.height*.075,17,45),24,view.height-24);
       // Keep all region targets reachable even in a perfectly side-on view.
-      for(const p of last)if(Math.abs(p.x-x)<82 && Math.abs(p.y-y)<42)y=norm(p.y+(p.y<view.height*.65?46:-46),24,view.height-24);
-      last.push({x,y});
+      for(const p of last)if(Math.abs(p.x-x)<82 && Math.abs(p.y-y)<42){
+        // Separate labels toward their projected structures, not always toward the bottom of the screen.
+        const sign=Math.abs(py-p.anchorY)>1?Math.sign(py-p.anchorY):p.y<view.height*.65?1:-1;
+        const side=p.y+sign*46;
+        y=norm(side<24||side>view.height-24?p.y-sign*46:side,24,view.height-24);
+      }
+      last.push({x,y,anchorY:py});
       b.style.transform="translate("+x.toFixed(1)+"px,"+y.toFixed(1)+"px) translate(-50%,-50%)";
     }
   }

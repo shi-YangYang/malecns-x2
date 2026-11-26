@@ -151,6 +151,7 @@ export async function createAtlas(canvas,url=nativeURL){
   const fly=flyCanvas?createFlyModel(flyCanvas):null;
   let surface=makeSurface(),layer=createBrainLayer(surface,model);
   const view={...HOME,width:1,height:1,dpr:1,scale:1,cy:1,sy:0,cp:1,sp:0},target={...HOME};
+  const homeKey=scene.querySelector('#atlasHome');
   let resize=true,viewDirty=true,alive=true,raf=0,lastDraw=0,pointer=null;
   let frame=null,pending=[],latest=-Infinity,since=0,envelopes=[];
   const reduce=matchMedia("(prefers-reduced-motion: reduce)"),tmp=new Float64Array(3);
@@ -211,7 +212,8 @@ export async function createAtlas(canvas,url=nativeURL){
     }
     if(viewDirty){
       view.cy=Math.cos(view.yaw);view.sy=Math.sin(view.yaw);view.cp=Math.cos(view.pitch);view.sp=Math.sin(view.pitch);
-      view.scale=Math.min(view.width*.60,view.height*.421)*view.zoom;
+      // Fill a tall observation window, but keep both optic lobes inside a narrow screen.
+      view.scale=Math.min(view.width*.60,view.height*.54)*view.zoom;
       if(layer.draw(view)===false){useFallback();fit();layer.draw(view);}
       // The fly mesh faces +z, unlike the atlas; register it before applying the same drag.
       const flyYaw=view.yaw-ATLAS_FRONT_YAW;
@@ -229,15 +231,23 @@ export async function createAtlas(canvas,url=nativeURL){
     if(moving||pending.length||frame)draw();else lastDraw=0;
   }
   function draw(){if(alive&&!raf)raf=requestAnimationFrame(render);}
-  function orient(y,p){target.yaw+=y;target.pitch=clamp(target.pitch+p,-1.45,1.45);draw();}
-  function magnify(n){target.zoom=clamp(target.zoom*n,.66,2.25);draw();}
+  function poseChanged(){
+    const yaw=target.yaw-HOME.yaw;
+    if(homeKey)homeKey.hidden=Math.abs(Math.atan2(Math.sin(yaw),Math.cos(yaw)))<.008&&
+      Math.abs(target.pitch-HOME.pitch)<.008&&Math.abs(target.zoom-HOME.zoom)<.005;
+    draw();
+  }
+  function orient(y,p){target.yaw+=y;target.pitch=clamp(target.pitch+p,-1.45,1.45);poseChanged();}
+  function magnify(n){target.zoom=clamp(target.zoom*n,.66,2.25);poseChanged();}
   function home(){
     // Return along the short arc even after multiple complete turns.
     target.yaw=view.yaw+Math.atan2(Math.sin(HOME.yaw-view.yaw),Math.cos(HOME.yaw-view.yaw));
-    target.pitch=HOME.pitch;target.zoom=HOME.zoom;draw();
+    target.pitch=HOME.pitch;target.zoom=HOME.zoom;poseChanged();
   }
   let tap=null;
   function cancelTap(){if(tap)clearTimeout(tap.timer);tap=null;}
+  function resetOverview(){cancelTap();canvas.focus({preventScroll:true});home();}
+  homeKey?.addEventListener('click',resetOverview);
   const pinFor=e=>e.target.closest?.(".atlas-pin");
   const onBrain=e=>!explorer?.isOpen && (e.target===canvas||pinFor(e));
   function down(e){
@@ -299,6 +309,7 @@ export async function createAtlas(canvas,url=nativeURL){
     destroy(){
       alive=false;observer.disconnect();cancelAnimationFrame(raf);
       cancelTap();explorer?.destroy();
+      homeKey?.removeEventListener('click',resetOverview);
       for(const [type,fn] of handlers)scene.removeEventListener(type,fn);
       surface.removeEventListener("webglcontextlost",lost);layer.destroy?.();surface.remove();fly?.destroy?.();
     }

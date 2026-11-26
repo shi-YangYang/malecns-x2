@@ -88,6 +88,38 @@ function mountPresetPicker(groups,filter){
   window.addEventListener('resize',place);
 }
 let menuInstance=null;
+// Arrow keys explore the controls; only native button activation sends a cue.
+function bindPadNavigation(grid,compass){
+  if(!grid)return;
+  grid.setAttribute('role','group');
+  grid.setAttribute('aria-description','方向键选择，回车或空格执行。');
+  grid.addEventListener('keydown',e=>{
+    const directions={ArrowUp:'forward',ArrowDown:'idle',ArrowLeft:'left',ArrowRight:'right'};
+    const from=e.target.closest?.('button[data-cue]'),dir=directions[e.key];
+    if(!dir||!from||from.disabled||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    e.preventDefault();
+    if(from.getAttribute('aria-disabled')==='true')return;
+    const keys=[...grid.querySelectorAll('button[data-cue]:not([hidden]):enabled:not([aria-disabled="true"])')];
+    let next;
+    if(compass)next=keys.find(b=>b.dataset.cue===dir);
+    else{
+      // Use actual key positions, including the scroll offset and responsive column count.
+      const h=dir==='left'||dir==='right',sign=dir==='forward'||dir==='left'?-1:1;
+      const r=from.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
+      let nearest=Infinity;
+      for(const b of keys){
+        if(b===from)continue;
+        const t=b.getBoundingClientRect(),dx=t.left+t.width/2-cx,dy=t.top+t.height/2-cy;
+        const along=sign*(h?dx:dy),across=Math.abs(h?dy:dx);
+        if(along>1&&across<(h?r.height+t.height:r.width+t.width)/2-1&&along<nearest){
+          nearest=along;next=b;
+        }
+      }
+    }
+    next?.focus();
+  });
+}
+bindPadNavigation($('baseActions'),true);bindPadNavigation($('presetActions'),false);
 function buildMenu(){
   if(menuInstance===state.instance)return;
   const entries=state.catalog||[], groups=[...new Set(entries.map(a=>a.group).filter(g=>g!=='基础动作'))];
@@ -207,7 +239,7 @@ function render(){
   if(!pending||state.halted||stoppingId!==cur?.id)stoppingId=null;
   const unavailable=!connected||!ready||state.halted, locked=!!submission||pending;
   const cue=active?cur.cue:!unavailable?submission?.cue:null;
-  text('readiness',cur?.phase==='stopping'?'正在停止…':state.halted?'互动已暂停':cue?'本轮动作：'+label[cue]:'');
+  text('readiness',cur?.phase==='stopping'?'正在停止…':state.halted?'互动已暂停':cue?'本轮动作：'+label[cue]:!unavailable?'选个动作':'');
   for(const b of document.querySelectorAll('[data-cue]')){
     setKeyLock(b,unavailable,locked);
     b.classList.toggle('chosen',active&&cur.cue===b.dataset.cue);

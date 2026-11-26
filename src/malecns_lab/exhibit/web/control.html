@@ -6,25 +6,22 @@
 <script type="module" src="/static/app.js"></script>
 </head><body data-view="control">
 <main class="shell play-layout" aria-label="机器人控制屏">
-  <section class="card pad" aria-label="动作面板">
-    <div class="section-head"><h2>移动</h2><button id="start" class="arcade-key launch" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-power"></use></svg>开始体验</span></button></div>
-    <div id="baseActions" class="base-grid" aria-label="移动动作"></div>
-    <div class="section-head gestures-heading"><h2>手势与表演</h2>
-      <div class="preset-picker">
-        <button id="presetGroup" class="arcade-key picker-key" type="button" aria-label="选择动作分类：精选动作" aria-haspopup="listbox" aria-expanded="false" aria-controls="presetOptions" disabled>
-          <span class="key-face"><span id="groupName">精选动作</span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-chevron"></use></svg></span>
-        </button>
-        <div id="presetOptions" class="preset-options" role="listbox" aria-label="动作分类" hidden></div>
+  <section class="pilot-bank" aria-labelledby="moveTitle">
+    <h2 class="bank-heading" id="moveTitle">
+      <svg class="bank-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M12 3h8v9h9v8h-9v9h-8v-9H3v-8h9z"/><circle cx="16" cy="16" r="1.5"/></svg>移动
+    </h2>
+    <div class="direction-well"><div id="baseActions" class="base-grid" role="group" aria-label="移动动作"></div></div>
+    <div class="transport">
+      <div class="session-slot"><span id="readiness" role="status"></span>
+        <button id="start" class="arcade-key launch" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-power"></use></svg>开始体验</span></button>
+        <button id="resume" class="arcade-key resume" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-play"></use></svg>继续体验</span></button>
       </div>
+      <button id="stop" class="arcade-key stop" type="button" disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-stop"></use></svg>立即停止</span></button>
+      <p id="actionError" class="error" role="alert"></p>
     </div>
-    <div class="gesture-grid" id="presetActions" aria-label="手势与表演"></div>
-    <div class="stop-row"><button id="stop" class="arcade-key stop" type="button" disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-stop"></use></svg>立即停止</span></button>
-      <button id="resume" class="arcade-key resume" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-play"></use></svg>继续体验</span></button>
-      <span id="readiness" role="status"></span></div>
-    <p id="actionError" class="error" role="alert"></p>
   </section>
-  <section class="card robot-card" aria-labelledby="robotTitle">
-    <div class="stage-cap"><h2 id="robotTitle">机器人现场</h2><span class="sim-tag">仿真画面</span></div>
+  <section class="robot-card" aria-labelledby="robotTitle">
+    <div class="stage-cap"><h2 id="robotTitle">灵犀 X2</h2><span class="sim-tag"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-robot"></use></svg>仿真画面</span></div>
     <div class="camera-stage"><div class="camera-frame">
       <img id="camera" alt="灵犀 X2 的实时仿真画面" hidden>
       <div id="cameraOff" class="standby"><svg class="standby-specimen" viewBox="0 0 240 204" focusable="false" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
@@ -47,7 +44,23 @@
           <path d="m105 87 8 4h14l8-4M91 58l-4 4 2 14 5 3m55-21 4 4-2 14-5 3" opacity=".72"/>
         </g>
       </svg><span id="cameraNote">等待画面</span></div>
+
     </div></div>
+  </section>
+  <section class="pad" aria-labelledby="gestureTitle">
+    <h2 class="bank-heading" id="gestureTitle">
+      <svg class="bank-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="3"/><rect x="19" y="3" width="10" height="10" rx="3"/><rect x="3" y="19" width="10" height="10" rx="3"/><rect x="19" y="19" width="10" height="10" rx="3"/></svg>手势与表演
+    </h2>
+    <div class="selection-rail">
+      <span class="picker-caption" aria-hidden="true">动作分类</span>
+      <div class="preset-picker">
+        <button id="presetGroup" class="arcade-key picker-key" type="button" aria-label="选择动作分类：精选动作" aria-haspopup="listbox" aria-expanded="false" aria-controls="presetOptions" disabled>
+          <span class="key-face"><span id="groupName">精选动作</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-chevron"></use></svg></span>
+        </button>
+        <div id="presetOptions" class="preset-options" role="listbox" aria-label="动作分类" hidden></div>
+      </div>
+    </div>
+    <div class="gesture-grid" id="presetActions" role="group" aria-label="手势与表演"></div>
   </section>
 </main>
 <dialog id="credits" aria-labelledby="creditsTitle"><article><header><strong id="creditsTitle">关于作品</strong><button id="closeCredits" type="button" aria-label="关闭">×</button></header><div id="creditText"></div></article></dialog>
