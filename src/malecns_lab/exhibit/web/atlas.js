@@ -1,8 +1,6 @@
-/* Offline MaleCNS atlas. No idle activity generator. Static edges are measured
- * connectivity between representative positions, not reconstructed axons.
- * The colored envelopes are group aggregates; only explicitly reported body
- * IDs are individually lit. See atlas.json for provenance and CC BY 4.0. */
-import {createBrainLayer,ANATOMY_INK,anatomyPigment} from "./brain-gl.js";
+/* The home view is a registered, offline specimen. Anatomy stays still at rest;
+ * only observations from a matching model frame can trigger activity flashes. */
+import {createBrainLayer,canvasStructure,specimen,project,pickShell} from "./brain-gl.js";
 import {createFlyModel} from "./fly-model.js";
 import {createExplorer} from "./atlas-explorer.js";
 
@@ -35,7 +33,7 @@ function polygon(ctx, points) {
 }
 
 // These timestamps come from the brain clock, not the direction requested by the player.
-function windowData(atlas, lookup, input) {
+function windowData(atlas, lookup, vncIds, input) {
   if (!input || input.graph_sha256 !== atlas.graph_sha256 || !Number.isFinite(input.end_ms)) return null;
   const samples = Array.isArray(input.sample_time_ms_body_id) ? input.sample_time_ms_body_id : [];
   const measured = samples.filter(pair => Array.isArray(pair) && Number.isFinite(pair[0]) &&
@@ -48,84 +46,13 @@ function windowData(atlas, lookup, input) {
     return {spike:perCell/(0.55+perCell), current:magnitude/(4+magnitude)};
   });
   const first=mapped.reduce((t,p)=>Math.min(t,p[0]),input.end_ms);
-  return {end:input.end_ms, first, span:Math.max(1,input.end_ms-first), levels, mapped, measured:measured.length};
+  return {end:input.end_ms, first, span:Math.max(1,input.end_ms-first), levels, mapped, vnc:measured.filter(([,id])=>vncIds.has(id)).length, measured:measured.length};
 }
 
-// The atlas, the measured activity and the fly all look through the same camera.
-const HOME={yaw:.28,pitch:.44,zoom:1};
-function project([x,y,z],v,out,offset=0){
-  return projectXYZ(x,y,z,v,out,offset);
-}
-function projectXYZ(x,y,z,v,out,offset=0){
-  const side=x*v.cy+z*v.sy,depth=-x*v.sy+z*v.cy;
-  const up=y*v.cp-depth*v.sp,front=y*v.sp+depth*v.cp,k=v.scale/(1-.14*front);
-  out[offset]=v.width*.5+side*k;out[offset+1]=v.height*.505-up*k;out[offset+2]=front;
-  return out;
-}
-// Fast, fixed-detail fallback for browsers without WebGL (also used after a context loss).
-function canvasStructure(canvas,nodes,edges){
-  const g=canvas.getContext("2d");if(!g)throw new Error("当前浏览器缺少画布支持");
-  const coords=new Float32Array(nodes.length*3), pigments=Object.values(ANATOMY_INK), count=pigments.length;
-  const bins=nodes.map(([x,,,group])=>pigments.indexOf(anatomyPigment(x,group)));
-  const batches=Array.from({length:4*count},()=>[]);
-  const tone=batches.map((_,i)=>rgba(pigments[i%count],.36+Math.floor(i/count)*.18));
-  const glow=document.createElement("canvas");glow.width=glow.height=32;
-  const b=glow.getContext("2d"),grad=b.createRadialGradient(16,16,0,16,16,16);
-  grad.addColorStop(0,"#b2d9c975");grad.addColorStop(.36,"#83afa02b");grad.addColorStop(1,"#719d8e00");
-  b.fillStyle=grad;b.fillRect(0,0,32,32);
-  let arbors=null;
-  const branchPoint=new Float64Array(3);
-  return {setArbors(lines){arbors=lines;},draw(v){
-    g.setTransform(v.dpr,0,0,v.dpr,0,0);g.clearRect(0,0,v.width,v.height);
-    for(const batch of batches)batch.length=0;
-    for(let i=0;i<nodes.length;i++){
-      const j=3*i;project(nodes[i],v,coords,j);
-      const layer=clamp(Math.floor(2.1+coords[j+2]*3.5),0,3),group=nodes[i][3];
-      if(group<3 || i%3===0)batches[layer*count+bins[i]].push(j);
-    }
-    g.beginPath();
-    for(const [a,b] of edges){g.moveTo(coords[a*3],coords[a*3+1]);g.lineTo(coords[b*3],coords[b*3+1]);}
-    g.lineWidth=clamp(v.scale*.0018,.65,1.1);g.strokeStyle="rgba(150,184,168,.22)";g.stroke();
-    if(arbors){
-      g.beginPath();
-      for(let j=0;j<arbors.length;j+=6){
-        projectXYZ(arbors[j],arbors[j+1],arbors[j+2],v,branchPoint);g.moveTo(branchPoint[0],branchPoint[1]);
-        projectXYZ(arbors[j+3],arbors[j+4],arbors[j+5],v,branchPoint);g.lineTo(branchPoint[0],branchPoint[1]);
-      }
-      g.lineWidth=.85;g.strokeStyle="rgba(189,222,203,.51)";g.stroke();
-    }
-    const r=clamp(v.scale*.029,6,19);
-    for(let j=0;j<coords.length;j+=3*17)g.drawImage(glow,coords[j]-r,coords[j+1]-r,2*r,2*r);
-    for(let i=0;i<batches.length;i++){
-      const depth=Math.floor(i/count),size=clamp(v.scale/425,.7,1.7)*(.86+depth*.48);
-      g.fillStyle=tone[i];g.beginPath();
-      for(const j of batches[i])g.rect(coords[j]-size/2,coords[j+1]-size/2,size,size);
-      g.fill();
-    }
-  }};
-}
-// At whole-brain scale show a fixed selection of *complete display trees*.
-// Re-register them in specimen voxels; never attach a generic tree to a soma dot.
-function landmarkArbors(atlas,cells,mid,extent){
-  const bins=Array.from({length:7},()=>[]),lines=[];
-  for(const row of atlas.nodes){
-    const tree=cells[row[0]];
-    if(tree?.p?.length>=12 && tree.origin?.length===3 && tree.step>0)bins[row[4]].push(tree);
-  }
-  const quotas=[15,18,12,5,5,7,7];
-  let count=0;
-  bins.forEach((trees,g)=>{
-    const n=Math.min(quotas[g],trees.length);
-    for(let s=0;s<n;s++){
-      const {p,origin,step}=trees[Math.floor((s+.5)*trees.length/n)];
-      const vertex=i=>lines.push((mid[0]-(origin[0]+p[i]*step))/extent,
-        (mid[1]-(origin[1]+p[i+1]*step))/extent,((origin[2]+p[i+2]*step)-mid[2])/extent);
-      for(let j=0;j<p.length;j+=4){const parent=p[j+3];if(parent<0)continue;vertex(4*parent);vertex(j);}
-      count++;
-    }
-  });
-  return {lines:new Float32Array(lines),count};
-}
+// EM coordinates run from the head toward the cord along +z. View the specimen from -z.
+const ATLAS_FRONT_YAW=Math.PI;
+// Home composition: central brain in front, cord rising behind it, optic lobes level.
+const HOME={yaw:ATLAS_FRONT_YAW-.02,pitch:.636,zoom:1};
 // Support points of the trimmed 3-D samples bound a group statistic. Find them
 // once, not by sorting thousands of points on each move; no fabricated cells.
 function groupSupport(nodes,k){
@@ -145,48 +72,97 @@ function groupSupport(nodes,k){
   return [...support];
 }
 
+// Optical stain, not telemetry: select fixed anchors in specimen space and retain
+// whole, registered SWC arbors. Never invent positions, nerve paths or motion.
+function structuralLight(rows,points,forms,position){
+  const names=["central","left","right","vnc"];
+  const layers=Object.fromEntries(names.map(k=>[k,{key:k,bins:new Map(),lines:[],runs:[]}]));
+  const pools=Array.from({length:8},()=>[]),quota=[16,22,12,4,4,6,6,28];
+  function region(i){
+    const [x,,,g]=points[i];
+    if(g===7)return layers.vnc;
+    if(g===0||g===2)return layers.central;
+    return g===3||g===5||(g===1&&x<0)?layers.left:layers.right;
+  }
+  points.forEach(([x,y,z,g],i)=>{
+    const layer=region(i),cell=g===7?.022:.032;
+    const voxel=[x,y,z].map(v=>Math.floor(v/cell)).join(",");
+    const t=forms.get(i),old=layer.bins.get(voxel);
+    if(old===undefined||(!forms.get(old)&&t))layer.bins.set(voxel,i);
+    if(t?.p?.length>=12&&t.step>0&&t.origin?.length===3)pools[g].push(i);
+  });
+  pools.forEach((ids,g)=>{
+    // Stratify along the cord or across the head instead of favoring one hub.
+    const axis=g===7?2:0;
+    ids.sort((a,b)=>points[a][axis]-points[b][axis]||rows[a][0]-rows[b][0]);
+    const count=Math.min(quota[g],ids.length);
+    for(let k=0;k<count;k++){
+      const i=ids[Math.floor((k+.5)*ids.length/count)],layer=region(i),{origin,step,p}=forms.get(i);
+      const xyz=new Float32Array(p.length/4*3);
+      for(let j=0,n=0;j<p.length;j+=4,n+=3)xyz.set(position(
+        origin[0]+step*p[j],origin[1]+step*p[j+1],origin[2]+step*p[j+2]),n);
+      const start=layer.lines.length;
+      for(let j=0;j<p.length;j+=4){
+        const parent=p[j+3];if(parent<0)continue;
+        const a=parent*3,b=j/4*3;
+        layer.lines.push(xyz[a],xyz[a+1],xyz[a+2],xyz[b],xyz[b+1],xyz[b+2]);
+      }
+      if(layer.lines.length>start)layer.runs.push([start,layer.lines.length]);
+    }
+  });
+  return names.map(k=>{
+    const {bins,lines,runs}=layers[k],dots=[];
+    for(const i of bins.values())dots.push(points[i][0],points[i][1],points[i][2],forms.get(i)?1:.60);
+    return {key:k,dots:new Float32Array(dots),lines:new Float32Array(lines),runs};
+  });
+}
+
 /** Feed only model windows for this request; clear() starts a new round. */
 export async function createAtlas(canvas,url=nativeURL){
   if(!(canvas instanceof HTMLCanvasElement))throw new Error("缺少脑图画布");
-  const response=await fetch(url,{credentials:"same-origin"});
-  if(!response.ok)throw new Error("脑图数据尚未就绪");
-  const a=await response.json();
-  if(a.schema!=="malecns-x2.live-atlas.v1" || !/^[a-f0-9]{64}$/.test(a.graph_sha256) || !a.nodes.length)
-    throw new Error("脑图数据格式不符");
+  async function json(address){
+    const r=await fetch(address,{credentials:"same-origin"});
+    if(!r.ok)throw new Error("中枢图谱尚未就绪");return r.json();
+  }
+  const [head,pack]=await Promise.all([json(url),json(new URL("./morphologies.json",url))]);
+  const cns=pack.overview;
+  if(head.schema!=="malecns-x2.live-atlas.v1"||pack.schema!=="malecns-x2.morphologies.v1"||
+     !cns||cns.schema!=="malecns-x2.cns-overview.v1"||pack.graph_sha256!==head.graph_sha256||
+     cns.graph_sha256!==head.graph_sha256||cns.atlas_sha256!==pack.source.atlas_sha256)
+    throw new Error("中枢轮廓与神经元图谱不匹配");
+  // Head indices stay untouched. The extension uses its own local edge indices.
+  const offset=head.nodes.length;
+  const a={...head,nodes:head.nodes.concat(cns.nodes),edges:head.edges.concat(cns.edges.map(([i,j,w])=>[offset+i,offset+j,w]))};
+  const lookup=new Map(a.nodes.map((r,i)=>[r[0],i])),vncIds=new Set(cns.vnc_spike_ids);
+  const model=specimen(cns.shells),nodes=a.nodes.map(r=>[...model.position(r[1],r[2],r[3]),r[4]]);
+  const forms={state:()=>"ready",get:i=>{const id=a.nodes[i]?.[0];return pack.cells[id]??cns.cells[id]??null;}};
+  model.light=structuralLight(a.nodes,nodes,forms,model.position);
+  canvas.dataset.structuralAnchors=String(model.light.reduce((n,b)=>n+b.dots.length/4,0));
+  canvas.dataset.structuralArbors=String(model.light.reduce((n,b)=>n+b.runs.length,0));
+  canvas.dataset.vncArbors=String(model.light.find(b=>b.key==="vnc").runs.length);
   const g=canvas.getContext("2d");if(!g)throw new Error("当前浏览器缺少画布支持");
-  const lookup=new Map(a.nodes.map((r,i)=>[r[0],i]));
-  const [lo,hi]=a.bounds,mid=lo.map((n,i)=>(n+hi[i])/2),extent=Math.max(...hi.map((n,i)=>n-lo[i]))/2;
-  // In source voxels the left lamina has the larger x. Keep all three axes isotropic.
-  const nodes=a.nodes.map(r=>[(mid[0]-r[1])/extent,(mid[1]-r[2])/extent,(r[3]-mid[2])/extent,r[4]]);
-  const major=[0,3,4].map(k=>{
-    const ps=nodes.filter(p=>p[3]===k);
-    return [0,1,2].map(d=>ps.reduce((sum,p)=>sum+p[d],0)/ps.length);
-  });
   const supports=KEYS.map((_,i)=>groupSupport(nodes,i));
-  const download=new AbortController();
-  let formsState="loading",cells=null,arbors=null;
-  const forms={state:()=>formsState,get:i=>cells?.[a.nodes[i]?.[0]]??null};
-  const scene=canvas.parentElement,explorer=createExplorer(canvas,a,nodes,project,forms);
+  const scene=canvas.parentElement,explorer=createExplorer(canvas,a,nodes,project,forms,model.centers);
   const makeSurface=()=>{
     const layer=document.createElement("canvas");layer.className="brain-structure";layer.setAttribute("aria-hidden","true");
     canvas.before(layer);return layer;
   };
   const flyCanvas=canvas.parentElement?.querySelector("#flyPose");
   const fly=flyCanvas?createFlyModel(flyCanvas):null;
-  let surface=makeSurface(),layer=createBrainLayer(surface,nodes,a.edges);
+  let surface=makeSurface(),layer=createBrainLayer(surface,model);
   const view={...HOME,width:1,height:1,dpr:1,scale:1,cy:1,sy:0,cp:1,sp:0},target={...HOME};
   let resize=true,viewDirty=true,alive=true,raf=0,lastDraw=0,pointer=null;
   let frame=null,pending=[],latest=-Infinity,since=0,envelopes=[];
   const reduce=matchMedia("(prefers-reduced-motion: reduce)"),tmp=new Float64Array(3);
   function useFallback(){
     surface.removeEventListener("webglcontextlost",lost);layer?.destroy?.();surface.remove();
-    surface=makeSurface();layer=canvasStructure(surface,nodes,a.edges);resize=true;viewDirty=true;
-    if(arbors)layer.setArbors(arbors);
+    surface=makeSurface();layer=canvasStructure(surface,model);resize=true;viewDirty=true;
     canvas.dataset.renderer="canvas2d";
   }
   function lost(){if(alive){useFallback();draw();}}
   if(layer){canvas.dataset.renderer="webgl";surface.addEventListener("webglcontextlost",lost);}
   else useFallback();
+  canvas.dataset.shellCount=String(model.detailed.length);canvas.dataset.vncNodes=String(cns.nodes.length);
   if(!canvas.hasAttribute("tabindex"))canvas.tabIndex=0;
   canvas.dataset.atlasNodes=String(nodes.length);canvas.dataset.graphSha256=a.graph_sha256;
   function fit(){
@@ -198,18 +174,6 @@ export async function createAtlas(canvas,url=nativeURL){
       if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;
     }
     resize=false;viewDirty=true;
-  }
-  function labels(){
-    if(view.width<=270||view.height<=125)return;
-    const cx=project(major[0],view,tmp)[0],size=clamp(view.width*.017,12,17);
-    g.font='500 '+size+'px system-ui, sans-serif';g.textAlign="center";
-    for(let i=1;i<=2;i++){
-      const [x,y]=project(major[i],view,tmp),sign=x<cx?-1:1;
-      const tx=clamp(x+sign*clamp(view.width*.072,25,75),32,view.width-32),ty=clamp(y+view.height*.20,24,view.height-24);
-      const name=i===1?"左视叶":"右视叶";g.lineWidth=1;g.strokeStyle="rgba(174,201,183,.52)";g.beginPath();
-      g.moveTo(x,y+6);g.lineTo(tx-sign*9,ty-size);g.lineTo(tx,ty-size);g.stroke();
-      g.lineWidth=3;g.strokeStyle="#131b18";g.strokeText(name,tx,ty+4);g.fillStyle="#d8e4d8";g.fillText(name,tx,ty+4);
-    }
   }
   function activity(now){
     const ms=now-since,fade=clamp((1280-ms)/240,0,1);
@@ -247,18 +211,21 @@ export async function createAtlas(canvas,url=nativeURL){
     }
     if(viewDirty){
       view.cy=Math.cos(view.yaw);view.sy=Math.sin(view.yaw);view.cp=Math.cos(view.pitch);view.sp=Math.sin(view.pitch);
-      view.scale=Math.min(view.width*.455,view.height*.81)*view.zoom;
+      view.scale=Math.min(view.width*.60,view.height*.421)*view.zoom;
       if(layer.draw(view)===false){useFallback();fit();layer.draw(view);}
-      fly?.draw(view);explorer?.update(view);envelopes=[];viewDirty=false;
+      // The fly mesh faces +z, unlike the atlas; register it before applying the same drag.
+      const flyYaw=view.yaw-ATLAS_FRONT_YAW;
+      fly?.draw({...view,yaw:flyYaw,cy:Math.cos(flyYaw),sy:Math.sin(flyYaw)});
+      explorer?.update(view);envelopes=[];viewDirty=false;
     }
     if(pending.length&&(!frame||now-since>=260)){
       frame=pending.shift();since=now;
       canvas.dataset.signalEndMs=String(frame.end);canvas.dataset.mappedSpikes=String(frame.mapped.length);
-      canvas.dataset.sampledSpikes=String(frame.measured);
+      canvas.dataset.sampledSpikes=String(frame.measured);canvas.dataset.vncSampledSpikes=String(frame.vnc);
     }
     g.setTransform(view.dpr,0,0,view.dpr,0,0);g.clearRect(0,0,view.width,view.height);
     if(frame){if(now-since<1280)activity(now);else frame=null;}
-    if(!explorer)labels();
+    explorer?.vncSignal(!!frame && frame.vnc>0);
     if(moving||pending.length||frame)draw();else lastDraw=0;
   }
   function draw(){if(alive&&!raf)raf=requestAnimationFrame(render);}
@@ -287,6 +254,9 @@ export async function createAtlas(canvas,url=nativeURL){
     orient((e.clientX-pointer.x)*.006,(pointer.y-e.clientY)*.006);
     pointer.x=e.clientX;pointer.y=e.clientY;
   }
+  function pickAt(point){
+    const r=canvas.getBoundingClientRect();return pickShell(model,view,point.x-r.left,point.y-r.top);
+  }
   function up(e){
     if(!pointer||pointer.id!==e.pointerId)return;
     const p=pointer;pointer=null;
@@ -294,7 +264,7 @@ export async function createAtlas(canvas,url=nativeURL){
     canvas.style.cursor="";
     if(e.type!=="pointerup"||p.drag||!explorer||Math.hypot(e.clientX-p.startX,e.clientY-p.startY)>p.threshold)return;
     if(p.second){home();return;}
-    const point={x:e.clientX,y:e.clientY},k=p.b?.dataset.region??explorer.pick(point,e.pointerType==="touch");
+    const point={x:e.clientX,y:e.clientY},k=p.b?.dataset.region??pickAt(point);
     if(p.b){explorer.openRegion(k,point,p.b);return;}
     // Leave a short double-tap window on the cloud; pinned region buttons open immediately.
     tap={...point,timer:setTimeout(()=>{tap=null;if(k)explorer.openRegion(k,point,null);},280)};
@@ -317,32 +287,17 @@ export async function createAtlas(canvas,url=nativeURL){
   const observer=new ResizeObserver(()=>{resize=true;draw();});observer.observe(canvas);
   function clear(){
     latest=-Infinity;frame=null;pending.length=0;
-    delete canvas.dataset.signalEndMs;delete canvas.dataset.mappedSpikes;delete canvas.dataset.sampledSpikes;draw();
+    delete canvas.dataset.signalEndMs;delete canvas.dataset.mappedSpikes;delete canvas.dataset.sampledSpikes;delete canvas.dataset.vncSampledSpikes;explorer?.vncSignal(false);draw();
   }
   draw();
-  // Load once without delaying first paint, camera interaction or model events.
-  async function loadForms(){
-    try{
-      const r=await fetch(new URL("./morphologies.json",import.meta.url),{signal:download.signal,credentials:"same-origin"});
-      if(!r.ok)throw new Error("形态数据未载入");
-      const m=await r.json();
-      if(m.schema!=="malecns-x2.morphologies.v1"||m.graph_sha256!==a.graph_sha256||!m.cells||Array.isArray(m.cells))throw new Error("形态数据不匹配");
-      if(!alive)return;
-      cells=m.cells;formsState="ready";
-      const sample=landmarkArbors(a,cells,mid,extent);arbors=sample.lines;layer.setArbors(arbors);
-      canvas.dataset.arborCount=String(sample.count);viewDirty=true;draw();
-    }catch{if(!alive)return;formsState="error";cells=null;}
-    explorer?.formsChanged();
-  }
-  loadForms();
   return {
     setFrame(input){
-      const next=windowData(a,lookup,input);
+      const next=windowData(a,lookup,vncIds,input);
       if(!alive||!next||next.end<=latest)return false;
       latest=next.end;pending.push(next);if(pending.length>8)pending.shift();draw();return true;
     },clear,
     destroy(){
-      alive=false;download.abort();observer.disconnect();cancelAnimationFrame(raf);
+      alive=false;observer.disconnect();cancelAnimationFrame(raf);
       cancelTap();explorer?.destroy();
       for(const [type,fn] of handlers)scene.removeEventListener(type,fn);
       surface.removeEventListener("webglcontextlost",lost);layer.destroy?.();surface.remove();fly?.destroy?.();

@@ -5,9 +5,9 @@ import {guideFor} from "./atlas-guide.js";
 
 const regions={
   left:{name:"左视叶",accent:"#85d5c4"},central:{name:"中央脑",accent:"#d2e5e7"},
-  right:{name:"右视叶",accent:"#a5cfdf"},projection:{name:"视觉通路",accent:"#afcfc1"}
+  right:{name:"右视叶",accent:"#a5cfdf"},vnc:{name:"腹神经索",accent:"#87c0eb"},projection:{name:"视觉通路",accent:"#afcfc1"}
 };
-const cellNames=["中央脑神经元","视叶神经元","视觉通路神经元","感光细胞","感光细胞","视觉中继细胞","视觉中继细胞"];
+const cellNames=["中央脑神经元","视叶神经元","视觉通路神经元","感光细胞","感光细胞","视觉中继细胞","视觉中继细胞","腹神经索神经元"];
 const norm=(x,lo=0,hi=1)=>Math.max(lo,Math.min(hi,x));
 const local=(p,r)=>({x:norm((p.x-r.left)/r.width),y:norm((p.y-r.top)/r.height)});
 const client=(p,r)=>({x:r.left+r.width*p.x,y:r.top+r.height*p.y});
@@ -17,6 +17,7 @@ function element(tag,cls,text){
   const node=document.createElement(tag);node.className=cls;if(text!==undefined)node.textContent=text;return node;
 }
 function regionFor(p){
+  if(p[3]===7)return "vnc";
   if(p[3]===0)return "central";
   if(p[3]===2)return "projection";
   if(p[3]===1)return p[0]<0?"left":"right"; // spatial side of this optic soma
@@ -67,7 +68,7 @@ function createHelp(scene,win,context,settle){
   return {refresh,close,destroy(){close();observer.disconnect();events.abort();}};
 }
 
-export function createExplorer(canvas,atlas,positions,project,forms){
+export function createExplorer(canvas,atlas,positions,project,forms,centers){
   const scene=canvas.parentElement,root=scene.querySelector("#brainLens"),pins=scene.querySelector("#regionPins");
   if(!root||!pins)return null;
   const win=root.querySelector(".lens-window"),deck=root.querySelector("#lensDeck"),shade=root.querySelector(".lens-shade");
@@ -84,10 +85,7 @@ export function createExplorer(canvas,atlas,positions,project,forms){
   where.forEach((k,i)=>members[k].push(i));
   const rank=(a,b)=>links(b).length-links(a).length||atlas.nodes[a][0]-atlas.nodes[b][0];
   for(const [k,indices] of Object.entries(members))ranked[k]=indices.filter(i=>links(i).length).sort(rank);
-  const centroid=ids=>[0,1,2].map(d=>ids.reduce((s,i)=>s+positions[i][d],0)/ids.length);
-  const centers={central:centroid(members.central)};
-  for(const [k,group] of [["left",3],["right",4]])centers[k]=centroid(members[k].filter(i=>positions[i][3]===group));
-  for(const k of ["left","central","right"]){
+  for(const k of ["left","central","right","vnc"]){
     const b=element("button","atlas-pin");b.type="button";b.dataset.region=k;
     b.setAttribute("aria-label","探索"+regions[k].name);b.setAttribute("aria-haspopup","dialog");
     b.style.setProperty("--lens-accent",regions[k].accent);
@@ -143,39 +141,24 @@ export function createExplorer(canvas,atlas,positions,project,forms){
     for(const [k,b] of buttons){
       const [px,py]=project(centers[k],view,tmp);
       const side=px<cx?-1:1, w=view.width;
-      const x=norm(px+(k==="central"?0:side*norm(w*.025,4,22)),46,w-46);
-      let y=norm(py+(k==="central"?-1:1)*norm(view.height*.09,18,62),24,view.height-24);
-      // Keep all three targets reachable even in a perfectly side-on view.
+      const x=norm(px+(k==="central"?0:k==="vnc"?norm(w*.055,12,55):side*norm(w*.046,8,44)),46,w-46);
+      let y=norm(py+(k==="central"?-1:k==="vnc"?.25:.65)*norm(view.height*.075,17,45),24,view.height-24);
+      // Keep all region targets reachable even in a perfectly side-on view.
       for(const p of last)if(Math.abs(p.x-x)<82 && Math.abs(p.y-y)<42)y=norm(p.y+(p.y<view.height*.65?46:-46),24,view.height-24);
       last.push({x,y});
       b.style.transform="translate("+x.toFixed(1)+"px,"+y.toFixed(1)+"px) translate(-50%,-50%)";
     }
   }
-  // Only hit-test when a tap finishes. Rotation still costs a fixed three
-  // region projections, not a CPU traversal of the full graph on pointermove.
-  function pick(point,touch){
-    if(!lastView)return null;
-    const rect=canvas.getBoundingClientRect(),x=point.x-rect.left,y=point.y-rect.top;
-    const r=touch?22:Math.max(10,Math.min(18,lastView.width*.018));
-    let best=Infinity,hit=null;
-    for(let i=0;i<positions.length;i++){
-      const p=project(positions[i],lastView,tmp),dx=x-p[0],dy=y-p[1],d=dx*dx+dy*dy;
-      if(d>r*r)continue;
-      const score=d-Math.min(1,Math.max(-1,p[2]))*1.6;
-      if(score<best){best=score;hit=where[i];}
-    }
-    return hit;
-  }
   const stopped=()=>{if(finishMotion){const finish=finishMotion;finishMotion=null;finish();}};
   function motion(items,done){
-    if(reduce.matches||!win.animate){done?.();return;}
+    if(reduce.matches||document.hidden||!win.animate){done?.();return;}
     const animations=items.map(([el,frames,ms])=>el.animate(frames,{duration:ms,easing:"cubic-bezier(.27,.08,.17,1)",fill:"both"}));
     let live=true;
     const finish=()=>{
       if(!live)return;live=false;
       animations.forEach(a=>a.cancel());if(finishMotion===finish)finishMotion=null;done?.();
     };
-    finishMotion=finish;Promise.all(animations.map(a=>a.finished)).then(finish,()=>{});
+    finishMotion=finish;Promise.all(animations.map(a=>a.finished)).then(finish,finish);
   }
   function focusFrames(el,at){
     const r=el.getBoundingClientRect(),o=client(at,r),dx=o.x-r.left-r.width/2,dy=o.y-r.top-r.height/2;
@@ -235,7 +218,7 @@ export function createExplorer(canvas,atlas,positions,project,forms){
     const type=isCell?forms.get(entry.i)?.type:null;
     const shortType=type&&type.length<=8;
     title.textContent=isCell?(shortType?type+" ":"")+cellNames[positions[entry.i][3]]:regions[k].name;
-    trail.textContent=isCell?[regions[k].name,shortType?null:type,"编号 "+atlas.nodes[entry.i][0]].filter(Boolean).join(" / "):"果蝇大脑";
+    trail.textContent=isCell?[regions[k].name,shortType?null:type,"编号 "+atlas.nodes[entry.i][0]].filter(Boolean).join(" / "):"中枢总览";
     win.querySelector("#lensHelp").setAttribute("aria-label","了解"+title.textContent);
     root.dataset.mode=isCell?"cell":"region";root.dataset.region=k;
     if(isCell)root.dataset.bodyId=String(atlas.nodes[entry.i][0]);else delete root.dataset.bodyId;
@@ -279,28 +262,46 @@ export function createExplorer(canvas,atlas,positions,project,forms){
     motion([[old.sheet,focusFrames(old.sheet,leaving.origin).reverse(),390]],()=>old.dispose());
   }
   function back(){if(stack.length&&!closing)toIndex(stack.length-2);}
+  // Native dismissals and animated exits must release exactly the same modal state.
+  function restoreOverview(){
+    if(!stack.length)return;
+    const sheet=active,focus=opener;active=opener=null;stack=[];closing=false;
+    delete root.dataset.mode;delete root.dataset.bodyId;delete root.dataset.region;
+    scene.classList.remove("lens-open");pins.inert=canvas.inert=false;
+    if(root.open)root.close();
+    sheet?.dispose();mark?.remove();mark=null;
+    if(lastView)update(lastView);focus?.focus({preventScroll:true});
+  }
+  function exitNow(){stopped();restoreOverview();}
+  function nativeClosed(){if(!root.open)exitNow();} // Ignore a queued close after a fresh open.
+  function settleHidden(){if(document.hidden)stopped();}
   function close(){
     if(!stack.length||closing)return;
     stopped();closing=true;
     const from=client(stack[0].origin,scene.getBoundingClientRect()),r=win.getBoundingClientRect();
     const at={x:(from.x-r.x)/r.width,y:(from.y-r.y)/r.height};
-    motion([[win,focusFrames(win,at).reverse(),380],[shade,[{opacity:1},{opacity:0}],380]],()=>{
-      active.dispose();active=null;stack=[];closing=false;delete root.dataset.mode;delete root.dataset.bodyId;delete root.dataset.region;
-      scene.classList.remove("lens-open");pins.inert=canvas.inert=false;root.close();
-      if(lastView)update(lastView);opener?.focus({preventScroll:true});opener=null;
-    });
+    motion([[win,focusFrames(win,at).reverse(),380],[shade,[{opacity:1},{opacity:0}],380]],restoreOverview);
   }
-  function cancelLens(e){e.preventDefault();if(stack.length&&!closing&&!active?.dismiss())back();}
+  function escapeLens(e){
+    if(e.defaultPrevented||!stack.length||(e.type==="keydown"&&(e.key!=="Escape"||e.isComposing)))return;
+    if(!e.cancelable){exitNow();return;}
+    e.preventDefault();e.stopPropagation();
+    if(closing){exitNow();return;}
+    if(active?.dismiss())return;
+    if(stack.length===1)exitNow();else back();
+  }
   function pinKey(e){
     const b=e.target.closest(".atlas-pin");if(b && e.detail===0)openRegion(b.dataset.region,center(b),b);
   }
   backButton.addEventListener("click",back);closeButton.addEventListener("click",close);shade.addEventListener("click",close);
-  pins.addEventListener("click",pinKey);root.addEventListener("cancel",cancelLens);reduce.addEventListener("change",stopped);
+  pins.addEventListener("click",pinKey);root.addEventListener("keydown",escapeLens);root.addEventListener("cancel",escapeLens);
+  root.addEventListener("close",nativeClosed);reduce.addEventListener("change",stopped);document.addEventListener("visibilitychange",settleHidden);
   const help=createHelp(scene,win,helpContext,stopped);
-  return {update,pick,openRegion,formsChanged(){if(active){active.refresh();describeHeader(stack.at(-1));}help.refresh();},
+  return {update,openRegion,vncSignal(on){buttons.get("vnc").classList.toggle("has-spikes",on);},formsChanged(){if(active){active.refresh();describeHeader(stack.at(-1));}help.refresh();},
     get isOpen(){return !!stack.length;},destroy(){
     help.destroy();stopped();active?.dispose();mark?.remove();pins.replaceChildren();scene.classList.remove("lens-open");pins.inert=canvas.inert=false;if(root.open)root.close();
     backButton.removeEventListener("click",back);closeButton.removeEventListener("click",close);shade.removeEventListener("click",close);
-    pins.removeEventListener("click",pinKey);root.removeEventListener("cancel",cancelLens);reduce.removeEventListener("change",stopped);
+    pins.removeEventListener("click",pinKey);root.removeEventListener("keydown",escapeLens);root.removeEventListener("cancel",escapeLens);
+    root.removeEventListener("close",nativeClosed);reduce.removeEventListener("change",stopped);document.removeEventListener("visibilitychange",settleHidden);
   }};
 }

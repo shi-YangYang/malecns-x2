@@ -12,9 +12,11 @@ const compass=doi("果蝇的方向感实验","10.1038/nature14446");
 // The source objects stay with the editorial copy, not in the visitor dialog.
 const note=(title,...parts)=>({title,paragraphs:parts.filter(p=>typeof p==="string"&&p),sources:parts.filter(p=>p&&typeof p==="object")});
 
-const whole=note("果蝇怎样看见一片叶子？",
-  "叶子在眼前晃过，复眼里的小眼先后感到明暗变化。两侧的视叶把这些变化拼起来，帮助果蝇看出叶子往哪边动。",vision,eye);
+const whole=note("果蝇的脑和腿怎样配合？",
+  "两侧的视叶处理眼睛看到的东西，中间是中央脑。顺着脑下方的细束往下看，那是颈连接，通往腹神经索。",
+  "果蝇走路时，腹神经索里的细胞接收来自脑和腿的信号，配合运动神经元协调步伐。",data);
 const regions={
+  vnc:note("六条腿怎样配合走路？","果蝇抬起一条腿，腿上的感觉神经会把位置变化传回来。腹神经索里的细胞把这些消息和脑传来的信号结合起来，帮助六条腿协调运动。",data),
   left:note("左眼看见影子时","一片叶影从左眼前扫过，一排小眼先后变暗。左视叶里，有的细胞对变暗更敏感，有的对变亮更敏感。它们一起为果蝇判断移动方向提供线索。",vision,edges),
   right:note("右眼怎样看出移动？","一条亮边从右眼前划过，先照亮一处，再照亮旁边一处。亮起来的先后顺序，给右视叶里的细胞留下了运动方向的线索。",eye,vision),
   central:note("果蝇转弯后，怎么记得方向？","中央脑里有一圈细胞，活动起来像个小罗盘。果蝇转过身，最活跃的位置也顺着这圈细胞移动。",
@@ -50,6 +52,9 @@ export function guideFor({kind,region,group,type,cellClass,superclass,partners}=
   if(cellClass==="Kenyon_Cell"||/^KC(?:ab|g|a'b')[-_]/.test(t))return kenyon;
   if(cellClass==="MBON"||/^MBON\d/.test(t))return mbon;
   const who=t?t+" 型细胞":"这颗细胞";
+  if(group===7)return superclass==="vnc_motor"?
+    note("把消息送到肌肉",who+"是运动神经元。它从腹神经索把信号送向肌肉。",partners,data):
+    note("在腹神经索里接力",who+"的分枝留在腹神经索里，和附近或其他节段的细胞交换信号。",partners,data);
   if(group===2){
     const cls=superclass||cellClass;
     if(cls==="visual_centrifugal")return note("从中央脑返回视叶",who+"属于视觉反馈细胞。这类细胞在中央脑接过消息，再沿着回程路线送回视叶。",partners,vision);

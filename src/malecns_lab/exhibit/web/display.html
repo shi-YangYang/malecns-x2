@@ -1,18 +1,18 @@
 <!doctype html>
 <html lang="zh-CN" data-theme="dark"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>看果蝇大脑 · 果蝇游乐场</title>
+<title>看果蝇中枢 · 果蝇游乐场</title>
 <link rel="stylesheet" href="/static/pico.css"><link rel="stylesheet" href="/static/exhibit.css">
 <script type="module" src="/static/app.js"></script>
 </head><body data-view="display">
-<main class="shell watch-layout" aria-label="果蝇大脑展示屏">
-  <section class="card brain-card" aria-label="可旋转的果蝇大脑">
-    <div class="brain-scene"><canvas id="atlas" tabindex="0" aria-label="果蝇大脑，点脑区探索；拖动或用方向键旋转，加减键缩放，双击或 Home 键复位"></canvas>
-      <div class="fly-window"><canvas id="flyPose" role="img" aria-label="与大脑同向旋转的三维果蝇"></canvas></div>
-      <div id="regionPins" class="atlas-pins" aria-label="探索脑区"></div>
+<main class="shell watch-layout" aria-label="果蝇中枢展示屏">
+  <section class="card brain-card" aria-label="可旋转的果蝇中枢神经系统">
+    <div class="brain-scene"><canvas id="atlas" tabindex="0" aria-label="果蝇中枢总览，点区域探索；拖动或用方向键旋转，加减键缩放，双击或 Home 键复位"></canvas>
+      <div class="fly-window"><canvas id="flyPose" role="img" aria-label="与中枢总览同向旋转的三维果蝇"></canvas></div>
+      <div id="regionPins" class="atlas-pins" aria-label="探索中枢区域"></div>
       <div class="brain-tools">
-        <span class="rotate-hint"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-rotate"/></svg>点脑区探索<span class="hint-dot" aria-hidden="true">·</span>可拖动旋转</span>
-        <button id="atlasHelp" type="button" class="lens-icon guide-toggle" aria-label="了解果蝇大脑" aria-haspopup="dialog" aria-controls="brainGuide" aria-expanded="false" disabled>?</button>
+        <span class="rotate-hint"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-rotate"/></svg>点区域探索<span class="hint-dot" aria-hidden="true">·</span>可拖动旋转</span>
+        <button id="atlasHelp" type="button" class="lens-icon guide-toggle" aria-label="了解果蝇中枢神经系统" aria-haspopup="dialog" aria-controls="brainGuide" aria-expanded="false" disabled>?</button>
       </div><p id="atlasError" class="error" role="alert"></p>
       <div class="legend"><span><i></i>神经闪光</span><span><i></i>区域活动</span></div>
       <dialog id="brainLens" class="lens-layer" aria-labelledby="lensName">
@@ -21,8 +21,8 @@
           <header class="lens-head">
             <button id="lensBack" class="lens-icon" type="button" aria-label="返回上一级" title="返回上一级"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
             <div class="lens-heading"><span id="lensTrail"></span><h2 id="lensName" tabindex="-1"></h2></div>
-            <button id="lensHelp" class="lens-icon guide-toggle" type="button" aria-label="了解当前脑区" aria-haspopup="dialog" aria-controls="brainGuide" aria-expanded="false" disabled>?</button>
-            <button id="lensClose" class="lens-icon lens-home" type="button">回到全脑</button>
+            <button id="lensHelp" class="lens-icon guide-toggle" type="button" aria-label="了解当前区域" aria-haspopup="dialog" aria-controls="brainGuide" aria-expanded="false" disabled>?</button>
+            <button id="lensClose" class="lens-icon lens-home" type="button">回到总览</button>
           </header>
           <div id="lensDeck" class="lens-deck"></div>
         </section>

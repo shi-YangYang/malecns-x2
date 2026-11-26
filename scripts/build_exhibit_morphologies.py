@@ -265,6 +265,13 @@ def main():
                                changes="Quantized centerlines and radii; smaller branches pruned and paths simplified for display. "
                                        "Every edge follows a parent chain from the original SWC. This is structure, not measured activity."),
                    cells=cells)
+    # The optional whole-CNS extension has its own locked sources and is bound
+    # to these exact atlas bytes. Rebuilding base portraits must not drop it.
+    if "overview" in lock:
+        overview = lock["overview"]
+        require(overview["graph_sha256"] == atlas["graph_sha256"] and
+                overview["atlas_sha256"] == HASH(atlasbytes), "CNS overview is for another atlas")
+        package["overview"] = overview
     a.out.parent.mkdir(parents=True, exist_ok=True)
     tmp = a.out.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(package, separators=(",", ":"), ensure_ascii=False, allow_nan=False)+"\n")

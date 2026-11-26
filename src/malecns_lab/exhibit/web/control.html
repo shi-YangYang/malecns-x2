@@ -7,13 +7,19 @@
 </head><body data-view="control">
 <main class="shell play-layout" aria-label="机器人控制屏">
   <section class="card pad" aria-label="动作面板">
-    <div class="section-head"><h2>移动</h2><button id="start" class="launch" type="button" hidden><svg class="icon " viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-power"></use></svg>开始体验</button></div>
+    <div class="section-head"><h2>移动</h2><button id="start" class="arcade-key launch" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-power"></use></svg>开始体验</span></button></div>
     <div id="baseActions" class="base-grid" aria-label="移动动作"></div>
     <div class="section-head gestures-heading"><h2>手势与表演</h2>
-      <select id="presetGroup" aria-label="选择动作分类" aria-controls="presetActions" disabled><option>精选动作</option></select></div>
+      <div class="preset-picker">
+        <button id="presetGroup" class="arcade-key picker-key" type="button" aria-label="选择动作分类：精选动作" aria-haspopup="listbox" aria-expanded="false" aria-controls="presetOptions" disabled>
+          <span class="key-face"><span id="groupName">精选动作</span><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-chevron"></use></svg></span>
+        </button>
+        <div id="presetOptions" class="preset-options" role="listbox" aria-label="动作分类" hidden></div>
+      </div>
+    </div>
     <div class="gesture-grid" id="presetActions" aria-label="手势与表演"></div>
-    <div class="stop-row"><button id="stop" class="stop" type="button" disabled><svg class="icon " viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-stop"></use></svg>立即停止</button>
-      <button id="resume" class="resume" type="button" hidden><svg class="icon " viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-play"></use></svg>继续体验</button>
+    <div class="stop-row"><button id="stop" class="arcade-key stop" type="button" disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-stop"></use></svg>立即停止</span></button>
+      <button id="resume" class="arcade-key resume" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-play"></use></svg>继续体验</span></button>
       <span id="readiness" role="status"></span></div>
     <p id="actionError" class="error" role="alert"></p>
   </section>
@@ -42,11 +48,6 @@
         </g>
       </svg><span id="cameraNote">等待画面</span></div>
     </div></div>
-    <ol class="journey" aria-label="这次互动">
-      <li><span class="step-label"><i></i>你选的</span><strong id="requested">—</strong></li>
-      <li><span class="step-label"><i></i>脑的回应</span><strong id="decoded">—</strong></li>
-      <li><span class="step-label"><i></i>机器人</span><strong id="feedback" aria-live="polite">等待互动</strong></li>
-    </ol>
   </section>
 </main>
 <dialog id="credits" aria-labelledby="creditsTitle"><article><header><strong id="creditsTitle">关于作品</strong><button id="closeCredits" type="button" aria-label="关闭">×</button></header><div id="creditText"></div></article></dialog>

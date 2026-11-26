@@ -232,7 +232,8 @@ function createInspector(host,scene,onPick,redraw){
     card.append(head,ends);card.hidden=false;placeLabel(card,at,host);ends.querySelector('button').focus({preventScroll:true});redraw();
   }
   return {show,hide,pin,get active(){return pinned||over;},get pinned(){return !!pinned;},
-    dismiss(focus=false){const had=!!(pinned||over);hide();unpin(focus);return had;},destroy(){detach();card.remove();tip.remove();}};
+    // Hover and keyboard-focus tips are not a layer in the navigation stack.
+    dismiss(focus=false){const hadCard=!!pinned;hide();unpin(focus);return hadCard;},destroy(){detach();card.remove();tip.remove();}};
 }
 function zoomBar(host,change,reset){
   const bar=makeElement('div','lens-zoom');bar.setAttribute('role','group');bar.setAttribute('aria-label','图像缩放');
@@ -261,7 +262,7 @@ export function mountLensMap(host,scene,onPick){
   let targets=[],layout=null,page=0,width=0,height=0,dpr=0,dead=false,dragged=false,raf=0,current=null,dirty=false,gesture=false;
   host.dataset.kind=scene.kind;
   host.setAttribute('role','region');host.tabIndex=0;
-  host.setAttribute('aria-label',region?'脑区图。滚轮或加减键缩放，放大后拖动平移；左右键选择连线，回车查看两端，Home 复位。':'神经元形态和相连神经元');
+  host.setAttribute('aria-label',region?'神经区域图。滚轮或加减键缩放，放大后拖动平移；左右键选择连线，回车查看两端，Home 复位。':'神经元形态和相连神经元');
   const inspector=createInspector(host,scene,onPick,queue),zoom=zoomBar(host,f=>magnify(f),resetView);
   function button(p,label,click){
     const b=document.createElement('button');b.type='button';b.className='lens-star';b.setAttribute('aria-label',label);
