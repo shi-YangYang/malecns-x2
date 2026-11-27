@@ -2,6 +2,7 @@
 import argparse
 import platform
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -10,13 +11,23 @@ from malecns_lab.exhibit.handoff import MC, ODOM, VELOCITY, PhysicalFeedback, ex
 from malecns_lab.exhibit.session_history import reaped_source
 from malecns_lab.exhibit.mc_profile import WireProfile
 from malecns_lab.exhibit.robot_link import SRV, check_environment
+from malecns_lab.exhibit.venue import bind_wired_dds
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--abi",action="store_true"); modes.add_argument("--read-only",action="store_true")
+    parser.add_argument("--venue-state-dir",type=Path,help="Use the same wired route and identity as the production service")
     args=parser.parse_args()
+    if args.venue_state_dir:
+        with tempfile.TemporaryDirectory() as tmp:
+            bind_wired_dds(args.venue_state_dir.resolve(),Path(tmp))
+            return check(args)
+    return check(args)
+
+
+def check(args):
     import rclpy
     from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
     from rclpy.type_support import check_for_type_support
@@ -36,8 +47,9 @@ def main():
     if args.abi: return 0
     from rclpy.utilities import get_rmw_implementation_identifier
     if get_rmw_implementation_identifier()!="rmw_fastrtps_cpp": raise RuntimeError("实机 DDS 不匹配")
-    runs=Path(__file__).resolve().parents[1]/"runs"
+    runs=args.venue_state_dir.resolve() if args.venue_state_dir else Path(__file__).resolve().parents[1]/"runs"
     fb=PhysicalFeedback(retired_proof=lambda name: reaped_source(runs, name), wire_profile=WireProfile.read(runs))
+    fb.require_rc_priority=args.venue_state_dir is not None
     rclpy.init(args=[]);node=None
     try:
         node=rclpy.create_node("malecns_status_"+str(time.monotonic_ns()%1000000000),enable_rosout=False,start_parameter_services=False)
@@ -70,7 +82,7 @@ def main():
             print("方向预检未通过："+reason+"。没有发出指令。");return 2
         quiet=min(fb.rc.last[0]-fb.rc.start[0],(fb.rc.last[1]-fb.rc.start[1])*1e-9)
         print(f"方向预检通过：站稳、静止，手柄连续回中 {quiet:.2f} 秒。尚未接管；没有发送动作。")
-        print("首次只测试方向；预设要等本场控制源得到确认。")
+        print("现场模式只开放可让出控制的四个方向。" if args.venue_state_dir else "首次只测试方向；预设要等本场控制源得到确认。")
         return 0
     finally:
         if node is not None:node.destroy_node()

@@ -1,0 +1,17 @@
+[Unit]
+Description=MaleCNS X2 venue screens (manual connect, wired robot)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/project/malecns-x2
+Environment=X2_ROS_PYTHON=/usr/bin/python3
+EnvironmentFile=-%h/.config/malecns-x2/venue.env
+ExecStart=%h/project/malecns-x2/.venv/bin/python scripts/start_exhibit.py --environment production --ros-python ${X2_ROS_PYTHON}
+Restart=on-failure
+RestartSec=4
+TimeoutStopSec=90
+KillMode=mixed
+UMask=0077
+
+[Install]
+WantedBy=default.target

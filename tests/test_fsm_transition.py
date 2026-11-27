@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from malecns_lab.exhibit.handoff import PhysicalFeedback, heading_delta
 from malecns_lab.exhibit.mc_profile import MC, ODOM, TYPES, PROFILE, WireProfile
-from malecns_lab.exhibit.robot_session import RobotSession, chest_forward_xy
+from malecns_lab.exhibit.robot_session import HandsetTakeover, RobotSession, chest_forward_xy
 
 FRAMES=json.loads((Path(__file__).parent/"fixtures/x2_stand_walk.json").read_text())["frames"]
 
@@ -57,6 +57,7 @@ class RecordedDrive(unittest.TestCase):
         link.ms=0;td=tempfile.TemporaryDirectory();self.addCleanup(td.cleanup)
         root=Path(td.name);s=RobotSession(root,"sid",link,clock=link.clock)
         s.case=root/"request";s.case.mkdir();s.epoch=link.rc.epoch
+        s.press_generation=link.rc.handset_generation
         s.end=lambda: "release" if link.ms>=release else None
         return link,s
 
@@ -126,7 +127,7 @@ class RecordedDrive(unittest.TestCase):
             if r[0]>=280:r[6]="rc"
             return r
         l,s=self.prepare(release=9999,transform=takeover)
-        with self.assertRaisesRegex(RuntimeError,"不会重新启动"):s.drive("left",{"created_mono":l.clock()})
+        with self.assertRaises(HandsetTakeover):s.drive("left",{"created_mono":l.clock()})
         self.assertEqual(l.writes,[(0,0.,.25),(180,0.,.25)])  # no zero over the handset
 
     def test_four_sustained_holds_require_displacement_and_stop_at_release(self):

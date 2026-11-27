@@ -1,0 +1,103 @@
+"""Venue profile, browser/worker handoff and physical network selection. No DDS or hardware."""
+from contextlib import redirect_stderr
+from io import StringIO
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
+from xml.etree import ElementTree as ET
+
+from scripts.start_exhibit import arguments
+from malecns_lab.exhibit.contract import intent_for, read_robot_decision
+from malecns_lab.exhibit.live import LiveExhibit, Unavailable, atomic, load
+from malecns_lab.exhibit.venue import wired_profile
+
+
+class Profiles(unittest.TestCase):
+    def test_targets_do_not_mix(self):
+        for argv,expected in (([],("development","dev")),(["--mode","real"],("commissioning","real")),
+                              (["--environment","production"],("production","real"))):
+            a=arguments(argv);self.assertEqual((a.environment,a.mode),expected)
+        for argv in (["--mode","dev","--environment","production"],["--environment","production","--output","/tmp/log"]):
+            with self.assertRaises(SystemExit),redirect_stderr(StringIO()): arguments(argv)
+
+    def test_wired_route_not_ssid_or_host_reachability(self):
+        site=dict(interface="enp3s0",local_ip="192.0.2.2",robot_ip="192.0.2.41")
+        r=dict(dst=site["robot_ip"],dev=site["interface"],prefsrc=site["local_ip"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);dev=root/site["interface"];(dev/"device").mkdir(parents=True)
+            (dev/"carrier").write_text("1");(dev/"type").write_text("1")
+            xml=ET.fromstring(wired_profile(site,[r],root))
+            self.assertEqual([v.text for v in xml.findall(".//{*}interfaceWhiteList/{*}address")],[site["local_ip"]])
+            self.assertEqual(xml.findtext(".//{*}useBuiltinTransports"),"false")
+            self.assertEqual(xml.findtext(".//{*}initialPeersList//{*}address"),site["robot_ip"])
+            for changes in (dict(dev="wlan0"),dict(prefsrc="192.0.2.3"),dict(gateway="192.0.2.1"),dict(dst="192.0.2.42")):
+                with self.assertRaises(ValueError): wired_profile(site,[{**r,**changes}],root)
+            (dev/"wireless").mkdir()
+            with self.assertRaises(ValueError): wired_profile(site,[r],root)
+            (dev/"wireless").rmdir();(dev/"carrier").write_text("0")
+            with self.assertRaises(ValueError): wired_profile(site,[r],root)
+
+
+class VenueHandoff(unittest.TestCase):
+    def setUp(self):
+        td=tempfile.TemporaryDirectory();self.addCleanup(td.cleanup)
+        p=patch.object(threading.Thread,"start");p.start();self.addCleanup(p.stop)
+        p=patch("subprocess.Popen");self.spawn=p.start();self.addCleanup(p.stop)
+        a=self.app=LiveExhibit("ref","prefix","real_x2.py",Path(td.name)/"run",mode="real",environment="production")
+        self.addCleanup(a.journal.close);self.assertFalse(a.auto_start);self.spawn.assert_not_called()
+        a.brain=Mock(graph_hash="graph");a.decoder=Mock();a.state["brain"]="ready";a.start_target()
+        self.addCleanup(a.stream.close);self.spawn.return_value.poll.return_value=None
+        a.state["sim"]="ready";self.link=self.app.simroot/"link.json"
+        self.update(11)
+
+    def update(self,gen):
+        atomic(self.link,dict(mode="real",session=self.app.state["session"],t=time.monotonic(),
+                              ready=True,presets_ready=True,handset_generation=gen))
+
+    def press(self):
+        a=self.app
+        self.rid="a"*32;self.key="c"*32
+        a.submit("forward",self.rid,grip=self.key);self.assertTrue(a.renew_drive(self.rid,self.key,1))
+        self.assertEqual(a.press_generation,11)
+
+    def test_press_during_decoding_followed_by_fast_takeover(self):
+        self.press();a=self.app
+        def observe(*args,**kw):
+            self.update(12)
+            return "forward",dict(symbols=["forward"],window_votes=[["forward","forward"]]),[]
+        with patch("malecns_lab.exhibit.live.observe_action",observe):
+            a._interact(self.rid,"forward",a.case,a.simroot)
+        self.assertFalse((a.simroot/"next.json").exists())
+        self.assertFalse((a.simroot/"shutdown").exists())
+        self.assertEqual(a.snapshot()["current"]["phase"],"yielded")
+        self.assertFalse(a.renew_drive(self.rid,self.key,2))
+
+    def test_stale_grip_and_yield_receipt_do_not_mark_chassis_stopped(self):
+        self.press();a=self.app;case=a.case;self.update(12)
+        self.assertFalse(a.renew_drive(self.rid,self.key,2))
+        receipt=dict(request_id=self.rid,session=a.state["session"],target="real",phase="yielded",
+                     end="handset_takeover",stopped=False,handset_generation=12,message="手柄已接管")
+        for bad in (dict(session="wrong"),dict(handset_generation=11),dict(stopped=True),dict(end="release")):
+            atomic(case/"done.json",{**receipt,**bad})
+            with self.assertRaises(RuntimeError):a._await_feedback(self.rid,case,a.simroot,"forward")
+        atomic(case/"done.json",receipt);a._await_feedback(self.rid,case,a.simroot,"forward")
+        self.assertFalse(a.snapshot()["current"]["result"]["stopped"])
+        self.assertFalse(a.state["halted"]);self.assertFalse((a.simroot/"shutdown").exists())
+
+    def test_preemptibility_is_enforced_on_both_ends(self):
+        a=self.app;self.assertFalse(a._robot_status()[2])
+        self.assertEqual({x["key"] for x in a.snapshot()["catalog"]},{"forward","backward","left","right"})
+        rid="a"*32
+        with self.assertRaises(Unavailable):a.submit("wave",rid)
+        case=a.simroot/"requests"/rid;case.mkdir()
+        d=dict(decoded="wave",handset_generation=11,intent=intent_for("wave"))
+        atomic(case/"decision.json",d)
+        with self.assertRaisesRegex(ValueError,"四个方向|方向"):read_robot_decision(a.simroot,rid)
+        atomic(case/"decision.json",dict(decoded="forward"))
+        with self.assertRaisesRegex(ValueError,"手柄状态"):read_robot_decision(a.simroot,rid)
+
+
+if __name__=="__main__":unittest.main()

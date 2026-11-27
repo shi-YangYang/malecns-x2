@@ -16,6 +16,7 @@ import uuid
 
 from .codec import observe_action
 from .drive import DIRECTIONS, Grip, HEADING_GUARD, TURN_STALLED, LINEAR_STALLED, LEASE_SECONDS, heading_tripped, stall_reason
+from .handoff import HANDSET_TAKEOVER
 from .session_history import exit_receipt
 from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
 
@@ -32,20 +33,25 @@ class Unavailable(ValueError):
 
 class LiveExhibit:
     def __init__(self, reference, sim_prefix, launcher, output, idle_seconds=300, *, auto_start=True,
-                 mode="dev", ros_python="/usr/bin/python3"):
+                 mode="dev", ros_python="/usr/bin/python3", environment=None):
         if mode not in ("dev","real"): raise ValueError("Unknown execution target")
+        self.environment=environment or ("development" if mode=="dev" else "commissioning")
+        if (self.environment, mode) not in (("development","dev"),("commissioning","real"),("production","real")):
+            raise ValueError("执行端与环境不匹配")
         self.mode, self.ros_python = mode, str(ros_python)
         self.stop_marker = "sim-stop" if mode=="dev" else "stop"
         self.reference, self.prefix, self.launcher = Path(reference), Path(sim_prefix), Path(launcher)
         self.output = Path(output)
         self.output.mkdir(parents=True, exist_ok=False, mode=0o700)
-        self.idle_seconds, self.auto_start = idle_seconds, auto_start
+        self.idle_seconds, self.auto_start = idle_seconds, auto_start and self.environment!="production"
+        self.press_generation = None
         self.cv = threading.Condition(threading.RLock())
         self.history = deque(maxlen=512)
         self.seen = {}
         self.seq = 0
-        self.state = dict(instance=uuid.uuid4().hex, mode=mode, brain="warming", sim="off", halted=False,
-                          current=None, messages=[], graph=None, session=None, sim_error=None, catalog=MENU)
+        self.state = dict(instance=uuid.uuid4().hex, mode=mode, environment=self.environment, brain="warming", sim="off", halted=False,
+                          current=None, messages=[], graph=None, session=None, sim_error=None,
+                          catalog=[row for row in MENU if row["key"] in DIRECTIONS] if self.environment=="production" else MENU)
         self.journal = (self.output/"events.jsonl").open("x", buffering=1)
         self.grip = None
         self.stop_flag = threading.Event()
@@ -123,7 +129,7 @@ class LiveExhibit:
             dev=self.mode=="dev"
             root=self.output/(("live-" if dev else "robot-")+key); root.mkdir(mode=0o700); (root/"requests").mkdir()
             atomic(root/"bridge_registration.json",dict(mode="interactive",target=self.mode,simulation_only=dev,run_id=root.name,
-                   session_id=key,graph_sha256=self.brain.graph_hash))
+                   session_id=key,graph_sha256=self.brain.graph_hash,environment=self.environment))
             (root/"heartbeat").touch()
             self.stream=(root/"launch.log").open("x")
             try:
@@ -174,21 +180,30 @@ class LiveExhibit:
                 if self.state["sim"]=="ready" and not self.active and time.monotonic()-self.last_use>self.idle_seconds:
                     (root/"shutdown").touch(); self._sim_status("sleeping")
 
-    def _robot_status(self):
+    def _robot_frame(self):
         try:
             link=load(self.simroot/"link.json")
             if (link["mode"]=="real" and link["session"]==self.state["session"]
-                    and 0<=time.monotonic()-link["t"]<1):
-                if link["ready"] is True: return "ready",None,link.get("presets_ready") is True
-                return "waiting",link["reason"],False
+                    and 0<=time.monotonic()-link["t"]<1 and type(link.get("handset_generation")) is int
+                    and link["handset_generation"]>=0 and type(link.get("ready")) is bool):
+                return link
         except (OSError,ValueError,KeyError,TypeError):
             pass
-        return "waiting","等待真机反馈",False
+        return {}
 
-    def _available(self):
+    def _robot_status(self,link=None):
+        if link is None: link=self._robot_frame()
+        if link.get("ready") is True:
+            return "ready",None,self.environment!="production" and link.get("presets_ready") is True
+        return "waiting",link.get("reason") or "等待真机反馈",False
+
+    def _available(self,link=None):
         return (self.state["brain"]=="ready" and self.state["sim"]=="ready" and self.proc is not None
                 and self.proc.poll() is None and not (self.simroot/"shutdown").exists() and not self.closing.is_set()
-                and (self.mode=="dev" or self._robot_status()[0]=="ready"))
+                and (self.mode=="dev" or self._robot_status(link)[0]=="ready"))
+
+    def _handset_changed(self, link):
+        return bool(link and self.press_generation is not None and link["handset_generation"]>self.press_generation)
 
     def _end_drive(self, reason):
         # Caller owns cv. A release is not the independent, session-latching Stop.
@@ -211,6 +226,8 @@ class LiveExhibit:
         with self.cv:
             self._expire_drive()
             g=self.grip
+            if g and self.mode=="real" and self._handset_changed(self._robot_frame()):
+                self._end_drive(HANDSET_TAKEOVER)
             if (rid!=self.active or not g or g.key!=key or g.ended or self.stop_flag.is_set()
                     or not self._available() or self.state["halted"] or seq<=g.seq):
                 return False
@@ -235,10 +252,14 @@ class LiveExhibit:
             if rid in self.seen:
                 if self.seen[rid] != cue: raise Unavailable("该互动编号已用于另一种刺激")
                 return False
-            if not self._available() or self.active or self.state["halted"]:
+            link=self._robot_frame() if self.mode=="real" and self.simroot else {}
+            if not self._available(link) or self.active or self.state["halted"]:
                 raise Unavailable("执行端未就绪、正在执行，或已停止")
-            if self.mode=="real" and cue in PRESETS and not self._robot_status()[2]:
+            if self.environment=="production" and cue not in DIRECTIONS:
+                raise Unavailable("现场只开放手柄可接管的方向")
+            if self.mode=="real" and cue in PRESETS and not self._robot_status(link)[2]:
                 raise Unavailable("尚未确认本场控制源，暂不开放预设动作")
+            self.press_generation=link.get("handset_generation")
             self.seen[rid]=cue; self.active=rid; self.stop_flag.clear(); self.last_use=time.monotonic()
             self.grip=Grip(grip,time.monotonic()+LEASE_SECONDS) if grip is not None else None
             self.case=self.simroot/"requests"/rid; self.case.mkdir()
@@ -288,13 +309,17 @@ class LiveExhibit:
                 self._event("decoded",rid,decoded=decoded,**details)
                 if decoded!=cue or not qualified(decoded,details):
                     self._finish(rid,"held","这次输入没有形成与请求一致的信号，没有发送动作。");return
-                if not self._available(): raise Unavailable("执行端已离线，未发送动作")
-                if self.mode=="real" and decoded in PRESETS and not self._robot_status()[2]:
+                link=self._robot_frame() if self.mode=="real" else {}
+                if self._handset_changed(link):
+                    self._finish(rid,"yielded","手柄已接管，本次未发出动作。",end=HANDSET_TAKEOVER,stopped=False);return
+                if not self._available(link): raise Unavailable("执行端已离线，未发送动作")
+                if self.mode=="real" and decoded in PRESETS and not self._robot_status(link)[2]:
                     raise Unavailable("控制源已变更，没有发送预设动作")
                 decision=dict(schema="malecns.live-decision.v2",session=self.state["session"],request_id=rid,
                               decoded=decoded,intent=intent_for(decoded),**details,
                               graph_sha256=self.brain.graph_hash,created_mono=time.monotonic(),activity=trace)
                 if self.grip: decision["control"]="hold"
+                if self.mode=="real": decision["handset_generation"]=self.press_generation
                 atomic(case/"decision.json",decision)
                 atomic(root/"next.json",dict(session=self.state["session"],request_id=rid))
                 dispatched=True;cur["phase"]="sent"
@@ -304,7 +329,9 @@ class LiveExhibit:
         except InterruptedError:
             with self.cv:
                 end=self.grip.ended if self.grip and not self.stop_flag.is_set() else None
-                self._finish(rid,"cancelled","按住已结束，未发送动作。" if end else "这次刺激已停止，未发送动作。",end=end)
+                if end==HANDSET_TAKEOVER or (self.mode=="real" and self._handset_changed(self._robot_frame())):
+                    self._finish(rid,"yielded","手柄已接管，本次未发出动作。",end=HANDSET_TAKEOVER,stopped=False)
+                else: self._finish(rid,"cancelled","按住已结束，未发送动作。" if end else "这次刺激已停止，未发送动作。",end=end)
         except Exception as e:
             with self.cv:
                 if dispatched:
@@ -314,7 +341,7 @@ class LiveExhibit:
                 self._finish(rid,"failed",str(e))
         finally:
             with self.cv:
-                self.active=None; self.case=None; self.grip=None; self.last_use=time.monotonic()
+                self.active=None; self.case=None; self.grip=None; self.press_generation=None; self.last_use=time.monotonic()
                 self.cv.notify_all()
 
     def _await_feedback(self,rid,case,root,decoded):
@@ -356,6 +383,14 @@ class LiveExhibit:
                 if done.get("target")!="real" or done.get("session")!=self.state["session"]:
                     raise RuntimeError("真机回执场次不匹配")
                 phase=done["phase"]
+                if phase=="yielded":
+                    gen=done.get("handset_generation")
+                    if (done.get("end")!=HANDSET_TAKEOVER or done.get("stopped") is not False
+                            or type(gen) is not int or self.press_generation is None or gen<=self.press_generation):
+                        raise RuntimeError("无效的手柄接管回执")
+                    self._end_drive(HANDSET_TAKEOVER)
+                    self._finish(rid,phase,done["message"],end=HANDSET_TAKEOVER,stopped=False)
+                    return
                 if phase=="failed": raise RuntimeError(done["message"])
                 if phase not in ("completed","stopped","cancelled") or (phase!="cancelled" and done.get("stopped") is not True):
                     raise RuntimeError("真机未确认停稳")
@@ -472,6 +507,7 @@ class LiveExhibit:
         elif phase=="cancelled" and metrics.get("end")=="release": line="松手了，这次没有启动。"
         elif phase=="stopped" and metrics.get("stopped"): line="收到，机器人已经停稳了。"
         elif phase in ("stopped","cancelled"): line="这次动作取消了。"
+        elif phase=="yielded": line="手柄接手了，这次互动已结束。"
         elif phase=="held": line="这次信号没听清，机器人没有动。"
         else: line="这次没有确认动作完成。"
         self._message(rid,line)

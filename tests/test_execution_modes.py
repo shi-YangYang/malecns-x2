@@ -33,6 +33,7 @@ def decision(root, rid, key):
     d=dict(schema="malecns.live-decision.v2",session=load(root/"bridge_registration.json")["session_id"],
            request_id=rid,decoded=key,intent=intent_for(key),graph_sha256="graph",created_mono=time.monotonic(),
            symbols=word,window_votes=[[s,s] for s in word])
+    if root.name.startswith("robot-"): d["handset_generation"]=0
     case=root/"requests"/rid
     case.mkdir()
     if key in ("forward","backward","left","right"):
@@ -65,7 +66,7 @@ class ModeRouting(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             sid="d"*32; root=Path(tmp)/("robot-"+sid);root.mkdir()
             atomic(root/"bridge_registration.json",dict(session_id=sid,run_id=root.name,
-                   target="real",simulation_only=False,mode="interactive"))
+                   target="real",simulation_only=False,mode="interactive",environment="commissioning"))
             worker=Path(__file__).resolve().parents[1]/"scripts"/"real_x2.py"
             proc=subprocess.run([sys.executable,str(worker),str(root)],capture_output=True,timeout=4,
                                 env={**os.environ,"ROS_LOCALHOST_ONLY":"1"})
@@ -107,7 +108,7 @@ class ModeRouting(unittest.TestCase):
             try:
                 app.brain=NS(graph_hash="graph");app.state["brain"]="ready";app.start_target()
                 spawn.return_value.poll.return_value=None;app.state["sim"]="ready"
-                atomic(app.simroot/"link.json",dict(mode="real",session=app.state["session"],t=time.monotonic(),ready=True,presets_ready=False))
+                atomic(app.simroot/"link.json",dict(mode="real",session=app.state["session"],t=time.monotonic(),ready=True,presets_ready=False,handset_generation=0))
                 self.assertTrue(app._available())
                 from malecns_lab.exhibit.live import Unavailable
                 with self.assertRaisesRegex(Unavailable,"本场控制源"):app.submit("wave","a"*32)
@@ -136,7 +137,7 @@ class FakeLink:
     source="test"
     def __init__(self):
         self.now=time.monotonic();self.calls=[];self.registered=False
-        self.vx=0.;self.rc=NS(epoch=0);self.odom=(self.now,0.,0.,(0.,-2**-.5,0.,2**-.5),(0.,0.),0.);self.block=None;self.n=0;self.on_spin=lambda:None;self.position=0.
+        self.vx=0.;self.rc=NS(epoch=0,handset_generation=0);self.odom=(self.now,0.,0.,(0.,-2**-.5,0.,2**-.5),(0.,0.),0.);self.block=None;self.n=0;self.on_spin=lambda:None;self.position=0.
         self.player=NS(player_state=NS(value=0),control_area=NS(value=2),type=NS(value=1),motion="1002")
         self.mc=(self.now,NS(speed_status=NS(speed_mode=NS(value=1),angular_bounds=NS(min_value=-1.,max_value=1.),
                             forward_bounds=NS(min_value=-1.,max_value=.8)),motion_status=self.player,input_source=NS(name="test"),action_info=NS(action_desc="STAND_DEFAULT")))
@@ -167,7 +168,7 @@ class PhysicalRounds(unittest.TestCase):
         self.sid="a"*32;self.rid="b"*32
         self.root=Path(tmp.name)/("robot-"+self.sid);(self.root/"requests").mkdir(parents=True)
         (self.root/"heartbeat").touch()
-        atomic(self.root/"bridge_registration.json",dict(mode="interactive",target="real",session_id=self.sid,
+        atomic(self.root/"bridge_registration.json",dict(mode="interactive",target="real",environment="commissioning",session_id=self.sid,
                run_id=self.root.name,simulation_only=False,graph_sha256="graph"))
         self.link=FakeLink()
         timer=patch("time.monotonic",lambda:self.link.now)
@@ -226,9 +227,10 @@ class PhysicalRounds(unittest.TestCase):
         def switch():
             if self.link.n==2:self.link.mc[1].input_source.name="test"
             if self.link.n==3:
-                self.link.mc[1].input_source.name="rc";self.link.rc.epoch+=1
+                self.link.mc[1].input_source.name="rc";self.link.rc.epoch+=1;self.link.rc.handset_generation+=1
         self.link.on_spin=switch
-        with self.assertRaisesRegex(RuntimeError,"不会重新启动"):self.session.handle(self.rid)
+        out=self.session.handle(self.rid)
+        self.assertEqual((out["phase"],out["end"],out["stopped"]),("yielded","handset_takeover",False))
         self.assertEqual([v for v in self.link.calls if v[0]=="velocity"],[("velocity",0.,.25)]*2)
     def test_release_before_ack_never_sends_second_nonzero(self):
         case=decision(self.root,self.rid,"forward");self.link.mc[1].input_source.name="rc"
@@ -242,6 +244,35 @@ class PhysicalRounds(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"控制源"):self.session.handle(self.rid)
         self.assertEqual(self.link.calls,[])
 
+    def test_handset_during_brain_readout_does_not_register_or_replay(self):
+        # The old press is queued, both snapshots now say ready and RC has re-centered.
+        reg=self.root/"bridge_registration.json";atomic(reg,{**load(reg),"environment":"production"})
+        case=decision(self.root,self.rid,"right")
+        self.link.rc.handset_generation=1
+        atomic(self.root/"next.json",dict(session=self.sid,request_id=self.rid))
+        def end_worker():
+            if (case/"done.json").exists(): self.session.running=False
+        self.link.on_spin=end_worker
+        self.session.run()
+        self.assertEqual(load(case/"done.json")["phase"],"yielded")
+        self.assertFalse((self.root/"failure.json").exists());self.assertEqual(self.link.calls,[])
+        # A genuinely new press carrying the current generation can succeed on the same worker.
+        new="d"*32;case=decision(self.root,new,"forward")
+        atomic(case/"decision.json",{**load(case/"decision.json"),"handset_generation":1})
+        self.session.running=True
+        self.link.on_spin=lambda:atomic(case/"drive-end.json",dict(id=new,reason="release")) if self.link.vx else None
+        self.assertIn(self.session.handle(new)["phase"],("completed","stopped"))
+        self.assertTrue(any(v[0]=="velocity" and v[1]>0 for v in self.link.calls))
+
+    def test_handset_during_commissioning_preset_never_cancels_other_player(self):
+        decision(self.root,self.rid,"wave")
+        def switch():
+            self.link.rc.handset_generation+=1;self.link.rc.epoch+=1
+        self.link.on_spin=switch
+        out=self.session.handle(self.rid)
+        self.assertEqual((out["phase"],out["stopped"]),("yielded",False))
+        self.assertEqual([c for c in self.link.calls if c[0]=="preset"],[("preset",1002,False)])
+
 
 class HandoffEvidence(unittest.TestCase):
     def setUp(self):
@@ -249,7 +280,8 @@ class HandoffEvidence(unittest.TestCase):
         self.patch=patch("time.monotonic",lambda:self.now);self.patch.start();self.addCleanup(self.patch.stop)
     def head(self):
         ns=round(self.now*1e9);return NS(stamp=NS(sec=ns//10**9,nanosec=ns%10**9))
-    def frame(self, *,name="rc",priority=80,timeout=1000,mode="STAND_DEFAULT",body=1,speed=0.,fsm=4):
+    def frame(self, *,name="rc",priority=None,timeout=1000,mode="STAND_DEFAULT",body=1,speed=0.,fsm=4):
+        if priority is None: priority=80 if name=="rc" else 40
         m=NS(header=self.head(),input_source=NS(name=name,priority=priority,timeout=timeout),
              motion_status=NS(player_state=NS(value=0)),body_status=NS(value=body),fsm_state=NS(current_state=fsm),
              action_info=NS(action_desc=mode,status=NS(value=100)))
@@ -302,6 +334,16 @@ class HandoffEvidence(unittest.TestCase):
         self.assertIsNotNone(self.f.ready_reason(idle=True,gate="standby"))
         self.now+=.01;self.frame(name="rc",mode="LOCOMOTION_DEFAULT")
         self.assertIsNotNone(self.f.ready_reason(gate="drive"))
+
+    def test_venue_requires_observed_handset_priority_and_our_actual_registration(self):
+        self.f.require_rc_priority=True
+        self.quiet(name="test");self.assertIn("手柄优先权",self.f.ready_reason(idle=True))
+        self.quiet(priority=30);self.assertIn("优先级",self.f.ready_reason(idle=True))
+        self.quiet();self.assertIsNone(self.f.ready_reason(idle=True))
+        self.quiet(name="test",priority=90);self.assertIn("登记",self.f.ready_reason(idle=True))
+        self.assertFalse(self.f.can_brake())
+        seq=self.f.rc.handset_generation;self.now+=.01;self.f.rc.receive(self.vel(float("nan")))
+        self.assertEqual(self.f.rc.handset_generation,seq)
     def test_our_observers_cannot_stand_in_for_robot_velocity_receivers(self):
         node=Mock();typ="aimdk_msgs/msg/McLocomotionVelocity"
         peers=[NS(topic_type=typ,node_name="malecns_x2_test"),NS(topic_type=typ,node_name="malecns_status_test")]

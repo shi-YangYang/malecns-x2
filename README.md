@@ -2,20 +2,21 @@
 
 English · [简体中文](README.zh-CN.md)
 
-This repository contains the full MaleCNS fly neural model ported from MaleCNS Lab and the [AgiBot X2 AimDK](vendor/aimdk-aarch64-a424add7-artifacts/README.en.md). On a prepared Ubuntu simulation host, the [live two-screen exhibit](specs/spec-001-arcade-exhibit/spec.md) offers four base actions and all 29 documented SDK motion/area presets, with live brain activity and measured X2 body feedback. Hardware mode uses the same screens; physical motion has not been tested. The previous project’s trained behavior readouts are not included.
+This repository contains the full MaleCNS fly neural model ported from MaleCNS Lab and the [AgiBot X2 AimDK](vendor/aimdk-aarch64-a424add7-artifacts/README.en.md). On a prepared Ubuntu simulation host, the [live two-screen exhibit](specs/spec-001-arcade-exhibit/spec.md) offers four base actions and all 29 documented SDK motion/area presets, with live brain activity and measured X2 body feedback. Hardware uses the same screens; the new venue configuration and handset handoff still need on-site acceptance. The previous project’s trained behavior readouts are not included.
 
 See the [X2 SDK capability and simulation guide](docs/X2-SDK能力清单.md) and the [repository layout](constitution/tech-stack.md) (both in Chinese).
 
 ## Start the two screens
 
-On the prepared Ubuntu operator computer, choose one:
+On a prepared Ubuntu host, run one of the following from the repository root:
 
 ```bash
-.venv/bin/python scripts/start_exhibit.py              # dev: MuJoCo (default)
-.venv/bin/python scripts/start_exhibit.py --mode real  # real: X2 only
+.venv/bin/python scripts/start_exhibit.py                          # 9000p development: MuJoCo
+.venv/bin/python scripts/start_exhibit.py --environment production  # venue: wired X2 only
+.venv/bin/python scripts/start_exhibit.py --mode real               # supervised hardware commissioning
 ```
 
-Both serve the [control](http://127.0.0.1:8765/control) and [display](http://127.0.0.1:8765/display) screens. For hardware, source ROS 2 Humble and an operator-architecture build of the **onboard AimDK revision `v0.0.0-g14fe2e8`**. Set `FASTRTPS_DEFAULT_PROFILES_FILE` to your single-robot development-network profile. Startup connects without issuing motion; an unavailable robot or dependency never triggers a simulator fallback. SSH is for administration or forwarding the screens, not for sending individual actions.
+Open [control](http://127.0.0.1:8765/control) and [display](http://127.0.0.1:8765/display) directly in the host's browser. Production boots the screens and brain without connecting or moving the robot. It offers the four handset-preemptible directions; all 29 presets remain available in simulation and supervised commissioning. Hardware needs ROS 2 Humble and the matching x86-64 AimDK (`v0.0.0-g14fe2e8`). Commissioning uses the site's verified Fast DDS profile; production pins DDS to the designated wired interface without wireless or simulation fallback. See the [venue deployment guide (Chinese)](docs/展厅部署.md) for hardware, setup, wireless browser access and handset handoff.
 
 ## Initialize the connectome
 

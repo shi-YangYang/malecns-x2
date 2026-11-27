@@ -7,7 +7,7 @@ import time
 from .contract import PRESETS, read_robot_decision
 from .drive import DIRECTIONS, DrivePermit, heading_tripped, stall_reason
 from .live import atomic, load
-from .handoff import ACK_WINDOW, STILL_FOR, WALK_ENTRY_WINDOW, heading_delta
+from .handoff import ACK_WINDOW, HANDSET_TAKEOVER, STILL_FOR, WALK_ENTRY_WINDOW, heading_delta
 from .joystick import HeldStick
 
 
@@ -28,6 +28,7 @@ def registration(root):
     sid = reg["session_id"]
     if (not re.fullmatch("[0-9a-f]{32}", sid) or root.name != "robot-"+sid
             or reg.get("run_id") != root.name or reg.get("target")!="real"
+            or reg.get("environment") not in ("production","commissioning")
             or reg.get("mode")!="interactive" or reg.get("simulation_only") is not False):
         raise ValueError("不是实机场次")
     return sid
@@ -36,6 +37,8 @@ def registration(root):
 def result(phase, message, **kwargs):
     return dict(phase=phase, message=message, stopped=phase in ("completed","stopped"), **kwargs)
 
+class HandsetTakeover(Exception):
+    """Expected manual preemption, not a robot failure or a stop confirmation."""
 
 class RobotSession:
     def __init__(self, root, sid, link, *, clock=time.monotonic):
@@ -46,6 +49,7 @@ class RobotSession:
         self.case = self.permit = None
         self.gate = "standby"
         self.epoch = None
+        self.press_generation = None
 
     def alive(self):
         return (self.running and not (self.root/"shutdown").exists()
@@ -64,7 +68,8 @@ class RobotSession:
             if self.epoch is not None and self.epoch != self.link.rc.epoch:
                 why = why or "手柄或运控状态已变更，本次按住已结束"
             atomic(self.root/"link.json",dict(mode="real",session=self.sid,t=now,ready=not why,
-                   reason=why,presets_ready=self.case is None and not why and self.link.owns()))
+                   reason=why,handset_generation=self.link.rc.handset_generation,
+                   presets_ready=self.case is None and not why and self.link.owns()))
             self.last_status = now
 
     def feedback(self, measured, **metrics):
@@ -74,10 +79,15 @@ class RobotSession:
             self.last_sample=now
 
     def guard(self, idle=False):
+        self.check_handset()
         why=self.link.reason(idle=idle,gate=self.gate)
         if self.epoch is not None and self.epoch != self.link.rc.epoch:
             why=(why or "手柄或运控状态已变更")+"；本次不会重新启动"
         if why: self.reject(why,idle=idle)
+
+    def check_handset(self):
+        if self.press_generation is not None and self.link.rc.handset_generation != self.press_generation:
+            raise HandsetTakeover()
 
     def reject(self, why, *, idle=False):
         atomic(self.case/"guard-rejection.json",dict(request_id=self.case.name, gate=self.gate,
@@ -85,6 +95,7 @@ class RobotSession:
         raise RuntimeError(why)
 
     def before_send(self, d):
+        self.check_handset()
         if self.end(): raise InterruptedError()
         if not 0 <= self.clock()-d["created_mono"] < 5: raise RuntimeError("动作决定已过期")
         self.guard(idle=True)
@@ -103,11 +114,13 @@ class RobotSession:
             if not future.done(): raise RuntimeError("真机控制源应答超时")
             if future.result().response.header.code==0:
                 self.link.registered=True
+                self.check_handset()
                 return
         raise RuntimeError("真机未接受此控制源")
 
     def may_stop_own_command(self):
-        return self.epoch == self.link.rc.epoch and self.link.can_brake()
+        return (self.press_generation == self.link.rc.handset_generation and
+                self.epoch == self.link.rc.epoch and self.link.can_brake())
 
     def drive(self, key, d):
         self.before_send(d)
@@ -138,6 +151,7 @@ class RobotSession:
             self.gate="await_owner"
             while True:
                 self.tick()
+                self.check_handset()
                 end=end or self.end()
                 if self.clock() >= limit:
                     self.reject("首条指令未收到本场控制源确认，本次不重发")
@@ -189,7 +203,7 @@ class RobotSession:
                               travel_m=round(math.dist(xy0,self.link.odom[4]),4),yaw_deg=round(math.degrees(yaw),2))
                 self.tick()
         finally:
-            if self.may_stop_own_command():
+            if self.may_stop_own_command() and self.link.mc[1].motion_status.player_state.value==0:
                 self.link.velocity(0.,0.)
         # Do not keep publishing zero over somebody else's control. Confirm the
         # stop using independent fresh samples; no branch here can re-arm the grip.
@@ -237,6 +251,7 @@ class RobotSession:
         try:
             while self.clock()<limit:
                 self.tick()
+                self.check_handset()
                 if self.end() and cancel_at is None: interrupt()
                 self.guard()
                 for future,since in ((reply,started),(cancel,cancel_at)):
@@ -282,17 +297,21 @@ class RobotSession:
         self.permit=DrivePermit(case,rid) if key in DIRECTIONS else None
         self.gate="preset" if key in PRESETS else "standby"
         self.epoch=self.link.rc.epoch
+        self.press_generation=d["handset_generation"]
         self.last_sample=-math.inf
         try:
             self.before_send(d)
             if key=="idle": return result("completed","真机保持静止。")
             self.register(d)
             return self.drive(key,d) if key in DIRECTIONS else self.gesture(key,d)
+        except HandsetTakeover:
+            return result("yielded","手柄已接管，展台已停止发送。",end=HANDSET_TAKEOVER,
+                          handset_generation=self.link.rc.handset_generation)
         except InterruptedError:
             return result("cancelled","本次没有发出动作。",end=self.end())
         finally:
             self.case=self.permit=None
-            self.gate="standby"; self.epoch=None
+            self.gate="standby"; self.epoch=self.press_generation=None
 
     def run(self):
         while self.alive():

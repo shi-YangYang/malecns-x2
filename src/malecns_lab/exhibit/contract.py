@@ -57,6 +57,13 @@ def _decision(root, rid, mode):
         raise ValueError("Wrong execution target or session")
     case = root / "requests" / rid
     d = json.loads((case / "decision.json").read_text())
+    if not sim:
+        if reg.get("environment") not in ("production","commissioning"):
+            raise ValueError("未知实机环境，不发送动作")
+        gen=d.get("handset_generation")
+        if type(gen) is not int or gen<0: raise ValueError("实机请求缺少按下时的手柄状态")
+        if reg.get("environment")=="production" and d.get("decoded") not in DIRECTIONS:
+            raise ValueError("现场模式只接收可由手柄抢占的方向")
     if (case.resolve().parent != root / "requests" or d.get("schema") != "malecns.live-decision.v2"
             or d.get("session") != reg["session_id"] or d.get("request_id") != rid
             or d.get("graph_sha256") != reg["graph_sha256"] or not qualified(d.get("decoded"), d)

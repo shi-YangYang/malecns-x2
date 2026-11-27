@@ -145,6 +145,9 @@ function buildMenu(){
   for(const a of entries){label[a.key]=a.label;kind[a.key]=a.group;}
   if($('baseActions')){
     const grid=$('presetActions');
+    const venue=state.environment==='production';
+    document.body.toggleAttribute('data-venue',venue);
+    grid.closest('section').hidden=venue;
     function button(a,base){
       const b=document.createElement('button');b.type='button';b.id=a.key;b.dataset.cue=a.key;
       b.disabled=true;b.className='arcade-key '+(base?'base-choice':'preset-choice');
@@ -153,6 +156,7 @@ function buildMenu(){
       const face=document.createElement('span');face.className='key-face';face.append(icon(glyph),caption);b.append(face);return b;
     }
     $('baseActions').replaceChildren(...entries.filter(a=>a.group==='基础动作').map(a=>button(a,true)));
+    if(venue){grid.replaceChildren();menuInstance=state.instance;return;}
     const presets=entries.filter(a=>a.group!=='基础动作'), buttons=new Map(presets.map(a=>[a.key,button(a,false)]));
     mountPresetPicker(groups,(group,changed=false)=>{
       grid.toggleAttribute('data-reveal',changed);
@@ -169,7 +173,7 @@ function buildMenu(){
   menuInstance=state.instance;
 }
 const phaseText={stimulus:'正在接收',decoded:'收到信号',sent:'准备动作',measured:'动起来了',
-  stopping:'正在停止',completed:'动作完成',stopped:'已停稳',cancelled:'已取消',held:'这次没动',failed:'未确认完成'};
+  stopping:'正在停止',completed:'动作完成',stopped:'已停稳',cancelled:'已取消',yielded:'手柄已接管',held:'这次没动',failed:'未确认完成'};
 let state,token,connected=false,submission=null,atlas=null,source=null,cameraBusy=false,cameraOK=false;
 const interruptible=new Set(['stimulus','decoded','sent','measured']);
 const inFlight=new Set([...interruptible,'stopping']),sendingControls=new Set();
@@ -287,11 +291,12 @@ function render(){
   const real=state.mode==='real';
   text('targetLabel',real?'实机':'仿真画面');
   text('cameraNote',real
-    ? (!connected?'正在连接':ready?(state.real_presets_ready?'请看现场的灵犀 X2':'手柄优先 · 可按住方向键测试'):state.target_status==='error'?'真机连接未就绪':state.target_error||'正在连接真机')
+    ? (!connected?'正在连接':ready?(state.environment==='production'?'按住方向键 · 手柄优先':state.real_presets_ready?'请看现场的灵犀 X2':'手柄优先 · 可按住方向键测试'):state.target_status==='off'?'点「开始体验」连接机器人':state.target_status==='error'?state.target_error||'真机连接未就绪':state.target_error||'正在连接真机')
     : !connected?'正在连接机器人':state.target_status==='off'?'点「开始体验」唤醒机器人':state.target_status==='error'?'重新开始体验':ready?'正在接收画面':'机器人正在准备');
 }
 function directionNotice(d){
   const reason=d?.message;
+  if(d?.phase==='yielded')return '手柄已接管。等机器人站稳，再重新按方向键。';
   if(state.mode==='real' && typeof reason==='string'){
     if(reason.includes('起步')||reason.includes('持续行走'))return '机器人没能持续行走，本轮已结束。';
     if(reason.includes('首条指令未收到'))return '机器人没有确认本次控制权，本轮已结束。';

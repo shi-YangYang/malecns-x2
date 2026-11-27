@@ -29,6 +29,7 @@ button,select,a{touch-action:manipulation}
 :is(button,a,select,canvas):focus-visible{outline:3px solid var(--ice);outline-offset:3px}
 body>main.shell{width:100%;max-width:none;height:100vh;height:100dvh;min-height:29rem;margin:0;padding:0}
 .play-layout{--gutter:clamp(16px,1.85vw,40px);display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.26fr) minmax(0,1.03fr);grid-template-rows:minmax(0,1fr)}
+body[data-venue]>main.play-layout{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);grid-template-rows:minmax(0,1fr)}
 .pilot-bank,.pad,.robot-card,.brain-card,.voice-card{position:relative;min-width:0;min-height:0;margin:0}
 .pilot-bank,.pad{display:grid;padding:var(--gutter);color:var(--ink)}
 /* The movement pad is one moulded part. Only its four native buttons accept input. */

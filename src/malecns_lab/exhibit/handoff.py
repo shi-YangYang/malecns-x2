@@ -11,6 +11,7 @@ STILL_FOR = .45              # Independent pose and odometry evidence before sta
 SDK_PRIORITY = 40            # Never raise above the physical controller.
 ACK_WINDOW = .45             # One deliberate first command, never retry to obtain ownership.
 SOURCE_TIMEOUT_MS = 1000
+HANDSET_TAKEOVER = "handset_takeover"
 WALK_ENTRY_WINDOW = .70       # Hard deadline for full MOVING confirmation, even during an entry stream.
 ENTRY_FRAME_AGE = .15         # Native MC publishes at 10 Hz; don't bridge a missing entry frame.
 
@@ -35,10 +36,15 @@ class RcNeutral:
     def __init__(self):
         self.last = self.start = None         # (local monotonic receipt, robot stamp in ns)
         self.epoch = 0
+        self.handset_generation = 0  # Only positive evidence of manual input, not a generic fault.
 
     def invalidate(self):
         self.epoch += 1
         self.start = None
+
+    def handset(self):
+        self.handset_generation += 1
+        self.invalidate()
 
     def receive(self, msg):
         if msg.source != "rc":
@@ -50,8 +56,11 @@ class RcNeutral:
         if self.last and (now - self.last[0] > RC_GAP or (stamp-self.last[1])*1e-9 > RC_GAP):
             self.invalidate()
         self.last = now, stamp
-        if not all(v == 0. for v in (msg.forward_velocity, msg.lateral_velocity, msg.angular_velocity)):
-            self.invalidate()                  # NaN and any nonzero input both revoke this round.
+        axes = (msg.forward_velocity, msg.lateral_velocity, msg.angular_velocity)
+        if not all(map(math.isfinite, axes)):
+            self.invalidate()
+        elif any(axes):
+            self.handset()
         elif self.start is None:
             self.start = self.last
 
@@ -133,6 +142,8 @@ class PhysicalFeedback:
         self.rc = RcNeutral()
         self.retired = RetiredSource(retired_proof)
         self.rc_timeout = 1000
+        self.rc_priority = None
+        self.require_rc_priority = False
         self.stand_since = self.still_since = None
 
     def _new(self, key, msg):
@@ -152,10 +163,13 @@ class PhysicalFeedback:
                 self.rc.invalidate()  # protection cannot clear and revive a held direction
             if self.mc and self.mc[1].input_source.name != src.name:
                 old = self.mc[1].input_source.name
-                if old == self.source or src.name not in ("", "rc", self.source):
+                if old and src.name == "rc":
+                    self.rc.handset()
+                elif old == self.source or src.name not in ("", "rc", self.source):
                     self.rc.invalidate()       # Even a short takeover invalidates the old grip.
             if src.name == "rc":
                 self.rc_timeout = src.timeout
+                self.rc_priority = src.priority
             now = time.monotonic()
             if not (msg.body_status.value == 1 and msg.action_info.action_desc == "STAND_DEFAULT"
                     and msg.action_info.status.value == 100 and msg.motion_status.player_state.value == 0
@@ -176,6 +190,7 @@ class PhysicalFeedback:
         if self.profile_ok != matched:
             self.profile_ok = matched
             self.rc.invalidate()
+            self.rc_priority = None
             self.mc = self.odom = self.stand_since = self.still_since = None
             self.retired.since = self.retired.last = None
             self.stamps.clear()
@@ -275,6 +290,10 @@ class PhysicalFeedback:
             why = self.retired.reason(src)
             if why: return why
         if src.name == "rc" and not SDK_PRIORITY < src.priority <= 100: return "未确认遥控器优先级"
+        if self.require_rc_priority and not (self.rc_priority is not None and SDK_PRIORITY < self.rc_priority <= 100):
+            return "等待现场确认手柄优先权"
+        if self.owns() and (src.priority, src.timeout) != (SDK_PRIORITY, SOURCE_TIMEOUT_MS):
+            return "本场控制源优先级或超时与登记不符"
         if not 0 < self.rc_timeout <= 10000: return "未确认遥控器的超时配置"
         why = self.rc.reason(stamp_ns(m), self.rc_timeout)
         if why: return why
@@ -292,7 +311,9 @@ class PhysicalFeedback:
 
     def can_brake(self):
         # A zero may affect other sources too. Do not send it over an operator takeover.
-        return (self.unique and self.profile_ok and self.owns() and fsm_state(self.mc[1]) in (STABLE, MOVING) and time.monotonic()-self.mc[0] <= FRESH
+        return (self.unique and self.profile_ok and self.owns()
+                and (self.mc[1].input_source.priority, self.mc[1].input_source.timeout) == (SDK_PRIORITY, SOURCE_TIMEOUT_MS)
+                and fsm_state(self.mc[1]) in (STABLE, MOVING) and time.monotonic()-self.mc[0] <= FRESH
                 and self.rc.reason(stamp_ns(self.mc[1]), self.rc_timeout) is None)
 
 
