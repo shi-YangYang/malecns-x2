@@ -8,9 +8,8 @@
 <main class="shell watch-layout" aria-label="果蝇中枢展示屏">
   <section class="brain-card" aria-label="可旋转的果蝇中枢神经系统">
     <div class="brain-scene">
-      <canvas id="atlas" tabindex="0" aria-label="果蝇中枢总览，点区域探索；拖动或用方向键旋转，加减键缩放，双击或 Home 键复位"></canvas>
+      <canvas id="atlas" tabindex="0" aria-label="果蝇中枢总览，拖动或用方向键旋转，加减键缩放，双击或 Home 键复位"></canvas>
       <figure class="fly-window" aria-label="方位参照">
-        <figcaption>果蝇朝向</figcaption>
         <div class="fly-optics"><canvas id="flyPose" role="img" aria-label="与中枢总览同向旋转的三维果蝇"></canvas></div>
       </figure>
       <div id="regionPins" class="atlas-pins" aria-label="探索中枢区域"></div>
@@ -25,6 +24,7 @@
           <header class="lens-head">
             <button id="lensBack" class="lens-icon" type="button" aria-label="返回上一级" title="返回上一级"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
             <div class="lens-heading"><span id="lensTrail"></span><h2 id="lensName" tabindex="-1"></h2></div>
+            <button id="lensFind" class="lens-icon lens-find" type="button" aria-haspopup="dialog" aria-controls="regionFinder" aria-expanded="false" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>神经图鉴</button>
             <button id="lensHelp" class="lens-icon guide-toggle" type="button" aria-label="了解当前区域" aria-haspopup="dialog" aria-controls="brainGuide" aria-expanded="false" disabled>?</button>
             <button id="lensClose" class="lens-icon lens-home" type="button">回到总览</button>
           </header>
@@ -32,14 +32,14 @@
         </section>
       </dialog>
       <div class="scene-caption">
-        <span class="rotate-hint"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-rotate"></use></svg><span>点区域探索<span class="hint-dot"> · </span>拖动旋转</span></span>
+        <span class="rotate-hint"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-rotate"></use></svg><span>拖动旋转</span></span>
         <div class="legend" aria-label="活动图例"><span><i></i>神经闪光</span><span><i></i>区域活动</span></div>
       </div>
     </div>
   </section>
 
   <section class="voice-card" aria-labelledby="voiceTitle">
-    <div class="voice-head"><span class="voice-avatar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-fly"></use></svg></span><h2 id="voiceTitle">果蝇说</h2></div>
+    <div class="voice-head"><span class="voice-avatar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-fly"></use></svg></span><h2 id="voiceTitle">思考过程</h2></div>
     <div id="chat" role="log" aria-label="你和果蝇的对话" aria-live="polite" aria-relevant="additions" aria-atomic="false">
       <p class="chat-empty">
         <svg class="press-mark" viewBox="0 0 46 46" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 33 9-4 11 4-9 5zM5 33v5l11 5 9-5v-5M16 38v5"/><path d="m12.5 21.5 4.2-8.4a5 5 0 0 1 3.9-2.8l6.9-.8 6.7-5.2 7.8 9-6 5.4-5.7 7.7a4 4 0 0 1-3.1 1.6l-6.7.1m4.6-10.3-4 2.8-2.7 7.1c-1 2.6-4.3 2.2-4.1-.1l.5-7.2m4.5-4.7-3.8 3.4-1.6 4.8c-.6 1.7-2.7 1.3-2.4-.6l1-5.4M7 24l-2-2m17 8 2-1"/></svg>
@@ -52,6 +52,17 @@
     </div>
   </section>
 </main>
+<dialog id="regionFinder" aria-labelledby="finderTitle">
+  <div class="finder-head"><h2 id="finderTitle" tabindex="-1">神经图鉴</h2><button id="finderClose" type="button" class="lens-icon" aria-label="关闭图鉴"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+  <div class="finder-filters">
+    <div class="finder-kinds" role="group" aria-label="图鉴分类">
+      <button type="button" data-kind="nodes" aria-pressed="true">神经元</button><button type="button" data-kind="edges" aria-pressed="false">神经连接</button>
+    </div>
+    <input id="finderQuery" type="search" aria-label="按类型或编号搜索" placeholder="搜类型或编号" autocomplete="off" spellcheck="false" enterkeyhint="search">
+  </div>
+  <div class="finder-scroll"><ul id="finderRows" aria-label="可选目标"></ul><p id="finderEmpty" hidden></p></div>
+  <div class="finder-pages"><button id="finderPrev" type="button">上一页</button><span id="finderCount" role="status"></span><button id="finderNext" type="button">下一页</button></div>
+</dialog>
 <dialog id="brainGuide" aria-labelledby="guideTitle">
   <div class="guide-heading"><h3 id="guideTitle"></h3><button type="button" id="guideClose" class="lens-icon" aria-label="关闭讲解"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
   <div id="guideText"></div>

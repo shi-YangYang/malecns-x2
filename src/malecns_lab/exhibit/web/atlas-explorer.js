@@ -68,12 +68,66 @@ function createHelp(scene,win,context,settle){
   return {refresh,close,destroy(){close();observer.disconnect();events.abort();}};
 }
 
+// The kiosk can be browsed without typing. Search narrows the whole regional
+// list, not just the current page; opening the drawer never focuses the keyboard.
+function createRegionFinder(trigger,getSource){
+  const dialog=document.getElementById("regionFinder");
+  if(!trigger||!dialog)return {close(){},destroy(){}};
+  const title=dialog.querySelector("#finderTitle");
+  const input=dialog.querySelector("#finderQuery"),list=dialog.querySelector("#finderRows"),empty=dialog.querySelector("#finderEmpty");
+  const prev=dialog.querySelector("#finderPrev"),next=dialog.querySelector("#finderNext"),count=dialog.querySelector("#finderCount");
+  const kinds=[...dialog.querySelectorAll(".finder-kinds button")],pageSize=12;
+  const normal=s=>s.normalize("NFKC").trim().toLowerCase();
+  const events=new AbortController(),opts={signal:events.signal};
+  let source=null,visible=[];
+  function render(){
+    if(!source)return;
+    const s=source.state,all=source[s.kind],words=normal(s.query).split(/\s+/).filter(Boolean);
+    const matches=words.length?all.filter(row=>words.every(word=>row.search.includes(word))):all;
+    const pages=Math.max(1,Math.ceil(matches.length/pageSize));s.page=Math.min(s.page,pages-1);
+    const start=s.page*pageSize;visible=matches.slice(start,start+pageSize);
+    for(const b of kinds)b.setAttribute("aria-pressed",String(b.dataset.kind===s.kind));
+    const prompt=s.kind==="edges"?"搜任一端神经元的类型或编号":"搜神经元类型或编号";
+    input.placeholder=prompt;input.setAttribute("aria-label",prompt);
+    list.replaceChildren(...visible.map((row,idx)=>{
+      const li=element("li",""),b=element("button","finder-row");b.type="button";b.dataset.choice=String(idx);
+      b.append(element("strong","",row.title),element("small","",row.detail));li.append(b);return li;
+    }));
+    list.parentElement.scrollTop=0;empty.hidden=!!matches.length;
+    empty.textContent=matches.length?"":words.length?"没找到，换个类型或编号试试。":"这个区域没有可选的"+(s.kind==="edges"?"神经连接。":"神经元。");
+    count.textContent=matches.length?(start+1)+"–"+(start+visible.length)+" / "+format(matches.length):"0 个结果";
+    prev.disabled=s.page===0;next.disabled=s.page+1>=pages;
+  }
+  function close(){if(dialog.open)dialog.close();}
+  function open(){
+    if(dialog.open)return;
+    source=getSource();if(!source)return;
+    title.textContent=source.name+"图鉴";dialog.style.setProperty("--lens-accent",source.accent);
+    input.value=source.state.query;render();trigger.focus({preventScroll:true});trigger.setAttribute("aria-expanded","true");
+    dialog.showModal();title.focus({preventScroll:true});
+  }
+  trigger.addEventListener("click",open,opts);
+  for(const b of kinds)b.addEventListener("click",()=>{if(source&&source.state.kind!==b.dataset.kind){source.state.kind=b.dataset.kind;source.state.page=0;render();}},opts);
+  input.addEventListener("input",()=>{if(source){source.state.query=input.value;source.state.page=0;render();}},opts);
+  for(const [b,d] of [[prev,-1],[next,1]])b.addEventListener("click",()=>{if(source){source.state.page+=d;render();}},opts);
+  list.addEventListener("click",e=>{
+    const b=e.target.closest("button[data-choice]"),row=b&&visible[Number(b.dataset.choice)];
+    if(!source||!row)return;const pick=source.pick;close();pick(row.hit);
+  },opts);
+  dialog.querySelector("#finderClose").addEventListener("click",close,opts);
+  dialog.addEventListener("click",e=>{if(e.target!==dialog)return;const r=dialog.getBoundingClientRect();
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
+  },opts);
+  dialog.addEventListener("close",()=>{if(!dialog.open){source=null;visible=[];list.replaceChildren();trigger.setAttribute("aria-expanded","false");}},opts);
+  return {close,destroy(){close();events.abort();}};
+}
+
 export function createExplorer(canvas,atlas,positions,project,forms,centers){
   const scene=canvas.parentElement,root=scene.querySelector("#brainLens"),pins=scene.querySelector("#regionPins");
   if(!root||!pins)return null;
   const win=root.querySelector(".lens-window"),deck=root.querySelector("#lensDeck"),shade=root.querySelector(".lens-shade");
   const title=root.querySelector("#lensName"),trail=root.querySelector("#lensTrail");
-  const backButton=root.querySelector("#lensBack"),closeButton=root.querySelector("#lensClose");
+  const backButton=root.querySelector("#lensBack"),closeButton=root.querySelector("#lensClose"),findButton=root.querySelector("#lensFind");
   const reduce=matchMedia("(prefers-reduced-motion: reduce)");
   const where=positions.map(regionFor),members={},ranked={},adj=new Map(),buttons=new Map();
   const links=i=>adj.get(i)||[],add=(a,b)=>{if(!adj.has(a))adj.set(a,new Set());adj.get(a).add(b);};
@@ -93,6 +147,7 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     b.append(marker,element("span","",regions[k].name));pins.append(b);buttons.set(k,b);
   }
   let stack=[],active=null,lastView=null,opener=null,finishMotion=null,closing=false,mark=null;
+  let awaitingLensPress=false;
   // The breadcrumb is a way back, not a record of everything explored.
   // Keep visits when a child window closes; clear them on a new regional tour.
   const visited=new Set();
@@ -188,7 +243,7 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     const choices=cell?[...links(i)].sort(rank):ranked[k].slice(0,48);
     return {kind:cell?"cell":"region",positions,rows:atlas.nodes,edges:atlas.edges,
       members:cell?[i,...choices]:members[k],choices,current:cell?i:null,view:entry.view,accent:r.accent,
-      morph:forms.get,morphState:forms.state,visited,camera:(entry.camera??={zoom:1,x:0,y:0})};
+      morph:forms.get,morphState:forms.state,groupName:i=>cellNames[positions[i][3]],degree:i=>links(i).length,visited,camera:(entry.camera??={zoom:1,x:0,y:0})};
   }
   function createSheet(entry){
     const data=describe(entry),cell=data.kind==="cell",sheet=element("div","lens-sheet"),map=element("div","lens-map"),foot=element("div","lens-foot");
@@ -204,7 +259,7 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
       const branch=element("button","lens-branch",fork>0?"回到分岔口":"另选起点");branch.type="button";
       branch.addEventListener("click",()=>toIndex(fork));notes.append(branch);
     }else{
-      notes.append(element("span","lens-tip",cell?"拖动旋转，点伙伴继续探索":"点亮点看神经元，点连线看两端"));
+      notes.append(element("span","lens-tip",cell?"拖动旋转，点伙伴继续探索":"点神经元看形态，点神经连接看两端"));
       go.textContent=cell?"沿连接前进":choice!==undefined?"探索神经元":"重新探索";
       go.addEventListener("click",()=>{
         if(choice!==undefined){selectCell(choice,center(go));return;}
@@ -215,7 +270,7 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     foot.append(notes,go);sheet.append(map,foot);deck.append(sheet);
     const graph=mountLensMap(map,data,(i,at)=>selectCell(i,at));
     const sweep=element("i","lens-sweep");sweep.setAttribute("aria-hidden","true");map.append(sweep);
-    return {sheet,sweep,dismiss:graph.dismiss,refresh(){graph.refresh();},dispose(){graph.destroy();sheet.remove();}};
+    return {sheet,sweep,directory:graph.directory,dismiss:graph.dismiss,refresh(){graph.refresh();},dispose(){graph.destroy();sheet.remove();}};
   }
   function describeHeader(entry){
     const isCell=Number.isInteger(entry.i),k=isCell?where[entry.i]:entry.k;
@@ -225,7 +280,7 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     title.textContent=isCell?(shortType?type+" ":"")+cellNames[positions[entry.i][3]]:regions[k].name;
     trail.textContent=isCell?[regions[k].name,shortType?null:type,"编号 "+atlas.nodes[entry.i][0]].filter(Boolean).join(" / "):"中枢总览";
     win.querySelector("#lensHelp").setAttribute("aria-label","了解"+title.textContent);
-    root.dataset.mode=isCell?"cell":"region";root.dataset.region=k;
+    root.dataset.mode=isCell?"cell":"region";root.dataset.region=k;if(findButton)findButton.hidden=isCell;
     if(isCell)root.dataset.bodyId=String(atlas.nodes[entry.i][0]);else delete root.dataset.bodyId;
   }
   function refocus(entry){
@@ -237,7 +292,7 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     stopped();
     opener=button||canvas;const view={cy:lastView.cy,sy:lastView.sy,cp:lastView.cp,sp:lastView.sp};
     const at=local(p,scene.getBoundingClientRect()),entry={k,origin:at,view};visited.clear();stack.push(entry);
-    describeHeader(entry);root.showModal();scene.classList.add("lens-open");pins.inert=canvas.inert=true;
+    awaitingLensPress=true;describeHeader(entry);root.showModal();scene.classList.add("lens-open");pins.inert=canvas.inert=true;
     active=createSheet(entry);title.focus({preventScroll:true});
     const rect=win.getBoundingClientRect(),anchor={x:(p.x-rect.x)/rect.width,y:(p.y-rect.y)/rect.height};
     lock(p,regions[k].accent);
@@ -270,6 +325,7 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
   // Native dismissals and animated exits must release exactly the same modal state.
   function restoreOverview(){
     if(!stack.length)return;
+    finder.close();
     const sheet=active,focus=opener;active=opener=null;stack=[];closing=false;
     delete root.dataset.mode;delete root.dataset.bodyId;delete root.dataset.region;
     scene.classList.remove("lens-open");pins.inert=canvas.inert=false;
@@ -298,15 +354,31 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
   function pinKey(e){
     const b=e.target.closest(".atlas-pin");if(b && e.detail===0)openRegion(b.dataset.region,center(b),b);
   }
+  function pressInLens(){awaitingLensPress=false;}
+  function ignoreOpeningTap(e){
+    // A pin opens on pointerup. Some touch browsers retarget its ensuing click
+    // to the newly opened map, even though no finger went down in that map.
+    if(awaitingLensPress&&e.detail>0&&(e.pointerType==="touch"||e.sourceCapabilities?.firesTouchEvents)){
+      awaitingLensPress=false;e.preventDefault();e.stopImmediatePropagation();
+    }
+  }
+  root.addEventListener("pointerdown",pressInLens,true);root.addEventListener("click",ignoreOpeningTap,true);
   backButton.addEventListener("click",back);closeButton.addEventListener("click",close);shade.addEventListener("click",close);
   pins.addEventListener("click",pinKey);root.addEventListener("keydown",escapeLens);root.addEventListener("cancel",escapeLens);
   root.addEventListener("close",nativeClosed);reduce.addEventListener("change",stopped);document.addEventListener("visibilitychange",settleHidden);
   const help=createHelp(scene,win,helpContext,stopped);
+  const finder=createRegionFinder(findButton,()=>{
+    if(closing||!active?.directory)return null;
+    stopped();active.dismiss();
+    const entry=stack.at(-1),r=regions[entry.k];
+    return {...active.directory(),name:r.name,accent:r.accent,state:(entry.finder??={kind:"nodes",query:"",page:0})};
+  });
   return {update,openRegion,vncSignal(on){buttons.get("vnc").classList.toggle("has-spikes",on);},formsChanged(){if(active){active.refresh();describeHeader(stack.at(-1));}help.refresh();},
     get isOpen(){return !!stack.length;},destroy(){
-    help.destroy();stopped();active?.dispose();mark?.remove();pins.replaceChildren();scene.classList.remove("lens-open");pins.inert=canvas.inert=false;if(root.open)root.close();
+    finder.destroy();help.destroy();stopped();active?.dispose();mark?.remove();pins.replaceChildren();scene.classList.remove("lens-open");pins.inert=canvas.inert=false;if(root.open)root.close();
     backButton.removeEventListener("click",back);closeButton.removeEventListener("click",close);shade.removeEventListener("click",close);
     pins.removeEventListener("click",pinKey);root.removeEventListener("keydown",escapeLens);root.removeEventListener("cancel",escapeLens);
+    root.removeEventListener("pointerdown",pressInLens,true);root.removeEventListener("click",ignoreOpeningTap,true);
     root.removeEventListener("close",nativeClosed);reduce.removeEventListener("change",stopped);document.removeEventListener("visibilitychange",settleHidden);
   }};
 }

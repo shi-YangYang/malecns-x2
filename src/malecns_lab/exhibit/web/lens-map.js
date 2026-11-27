@@ -82,7 +82,10 @@ function regionLayout(scene,indices,w,h){
   }
   const valid=scene.choices.flatMap((id,rank)=>lookup.has(id)?[{...lookup.get(id),rank}]:[]);
   const picks=separated(valid,w,h).map(p=>lookup.get(p.id));
-  return {projected,lookup,picks,selectable:[],segments:[]};
+  // Keep the robust opening composition, but pan across the full data, including its outliers.
+  const extent=(a,mid,span)=>[(a[0]??mid)-mid,(a.at(-1)??mid)-mid].map(n=>n*k/span);
+  return {projected,lookup,picks,selectable:[],segments:[],
+    extent:[...extent(X,(x0+x1)/2,w),...extent(Y,(y0+y1)/2,h)]};
 }
 // Project once per size; zoom/pan only update screen coordinates. The drawing,
 // visible markers and both hit tests read these same points (CSS pixels).
@@ -262,7 +265,7 @@ export function mountLensMap(host,scene,onPick){
   let targets=[],layout=null,page=0,width=0,height=0,dpr=0,dead=false,dragged=false,raf=0,current=null,dirty=false,gesture=false;
   host.dataset.kind=scene.kind;
   host.setAttribute('role','region');host.tabIndex=0;
-  host.setAttribute('aria-label',region?'神经区域图。滚轮或加减键缩放，放大后拖动平移；左右键选择连线，回车查看两端，Home 复位。':'神经元形态和相连神经元');
+  host.setAttribute('aria-label',region?'神经区域图。拖动平移，滚轮或加减键缩放；Shift 加方向键平移，左右键选择神经连接，回车查看两端，Home 复位。':'神经元形态和相连神经元');
   const inspector=createInspector(host,scene,onPick,queue),zoom=zoomBar(host,f=>magnify(f),resetView);
   function button(p,label,click){
     const b=document.createElement('button');b.type='button';b.className='lens-star';b.setAttribute('aria-label',label);
@@ -369,7 +372,7 @@ export function mountLensMap(host,scene,onPick){
       button(p,'探索神经元 '+scene.rows[p.id][0]+(type?'，'+type+' 型':'')+relation,o=>onPick(p.id,o));
     }
     if(layout.pager)button(layout.pager,'换一组相连神经元',()=>{page=(page+1)%layout.pages;render(true);host.querySelector('[data-map-page]')?.focus({preventScroll:true});});
-    dirty=true;refreshFrame();
+    bound();dirty=true;refreshFrame();
     if(focus!=null)targets.find(b=>b.dataset.node===focus&&!b.hidden)?.focus({preventScroll:true});
     paint();
   }
@@ -383,7 +386,17 @@ export function mountLensMap(host,scene,onPick){
   const inPlot=p=>layout&&p.x>=0&&p.y>=0&&p.x<=area().w&&p.y<=area().h&&(region||!!current);
   const chrome=el=>el.closest('.lens-zoom,.lens-link-card');
   function bound(){
-    const m=Math.max(0,(cam.zoom-1)/2);cam.x=clamp(cam.x,-m,m);cam.y=clamp(cam.y,-m,m);
+    if(!layout)return;
+    let ext=layout.extent;
+    if(!region){
+      const m=area(),b=shapeBox(m),r=Math.min(b.w,b.h)*.47;
+      const x=b.x+b.w/2-m.w/2,y=b.y+b.h/2-m.h/2;
+      ext=[(x-r)/m.w,(x+r)/m.w,(y-r)/m.h,(y+r)/m.h];
+    }
+    // Bring either extreme to the middle of the plot, with a little room beyond
+    // it for a finger/tooltip. Offsets are fractions of the viewport, not of zoom.
+    const limit=(v,lo,hi)=>clamp(v,Math.min(0,-hi*cam.zoom)-.12,Math.max(0,-lo*cam.zoom)+.12);
+    cam.x=limit(cam.x,ext[0],ext[1]);cam.y=limit(cam.y,ext[2],ext[3]);
   }
   function invalidate(){inspector.dismiss();dirty=true;queue();}
   function magnify(f,anchor,pan={x:0,y:0}){
@@ -452,6 +465,10 @@ export function mountLensMap(host,scene,onPick){
     const active=inspector.active;
     if(['+','=','-','Home','0'].includes(e.key)){
       if(e.key==='Home'||e.key==='0')resetView();else magnify(e.key==='-'?1/1.4:1.4);
+    }else if(e.shiftKey&&['ArrowRight','ArrowLeft','ArrowDown','ArrowUp'].includes(e.key)&&(region||current)){
+      if(e.key==='ArrowRight')cam.x+=.12;if(e.key==='ArrowLeft')cam.x-=.12;
+      if(e.key==='ArrowDown')cam.y+=.12;if(e.key==='ArrowUp')cam.y-=.12;
+      bound();invalidate();
     }else if(region&&['ArrowRight','ArrowLeft'].includes(e.key)){
       refreshFrame();const list=layout.segments;if(!list.length)return;
       edgeCursor=(edgeCursor+(e.key==='ArrowRight'?1:-1)+list.length)%list.length;
@@ -475,13 +492,45 @@ export function mountLensMap(host,scene,onPick){
     if(hit?.edge)inspector.pin(hit.edge,pt);
     else if(hit){inspector.dismiss();onPick(hit.node,{x:e.clientX,y:e.clientY});}else inspector.dismiss();
   }
+  function pickFromDirectory(hit){
+    if(dead||!layout)return;refreshFrame();
+    const u=layout.lookup.get(hit.edge?hit.edge.a:hit.node),v=hit.edge?layout.lookup.get(hit.edge.b):u;
+    if(!u||!v)return;
+    const pad=Math.min(44,width/8,height/8);
+    const inside=p=>p.x>=pad&&p.x<=width-pad&&p.y>=pad&&p.y<=height-pad;
+    if(!inside(u)||!inside(v)){
+      if(hit.edge)cam.zoom=clamp(Math.min(cam.zoom,(width-2*pad)/Math.max(1,Math.abs(u.homeX-v.homeX)),
+        (height-2*pad)/Math.max(1,Math.abs(u.homeY-v.homeY))),.65,6);
+      cam.x=(.5-(u.homeX+v.homeX)/(2*width))*cam.zoom;cam.y=(.5-(u.homeY+v.homeY)/(2*height))*cam.zoom;
+      bound();dirty=true;paint();
+    }
+    const p={x:(u.x+v.x)/2,y:(u.y+v.y)/2};
+    if(hit.edge){inspector.pin(hit.edge,p);return;}
+    const r=host.getBoundingClientRect();onPick(hit.node,{x:r.left+p.x*r.width/width,y:r.top+p.y*r.height/height});
+  }
+  function directory(){
+    // Use the map's selectable cell set and its actual directed pairs, even
+    // outside the camera. Faint density marks are not navigable neurons.
+    const selectable=ids.filter(i=>connected.has(i)).sort((a,b)=>scene.degree(b)-scene.degree(a)||scene.rows[a][0]-scene.rows[b][0]);
+    const info=new Map(selectable.map(i=>{
+      const id=String(scene.rows[i][0]),group=scene.groupName(i),name=scene.morph?.(i)?.type||group;
+      return [i,{id,name,terms:(name+' '+group+' 编号 '+id).normalize('NFKC').toLowerCase()}];
+    }));
+    const nodes=selectable.map(i=>{const {id,name,terms}=info.get(i);return {hit:{node:i},title:name,
+      detail:'编号 '+id+' · '+scene.degree(i)+' 个相连神经元',search:terms};});
+    const edges=connections.map(edge=>{
+      const a=info.get(edge.a),b=info.get(edge.b),arrow=edge.both?' ↔ ':' → ',dir=edge.both?'双向':'单向';
+      return {hit:{edge},title:a.name+arrow+b.name,detail:dir+' · '+a.id+arrow+b.id,search:a.terms+' '+b.terms+' '+dir};
+    });
+    return {nodes,edges,pick:pickFromDirectory};
+  }
   const handlers=[['pointerdown',down],['pointermove',move],['pointerleave',()=>inspector.hide()],['lostpointercapture',up],
     ['click',plotClick],['keydown',key],['wheel',wheel,{passive:false}],
     ...['gesturestart','gesturechange','gestureend'].map(k=>[k,safari,{passive:false}])];
   for(const h of handlers)host.addEventListener(...h);
   window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
   const obs=new ResizeObserver(()=>render());obs.observe(host);render();
-  return {refresh:()=>render(true),dismiss:()=>inspector.dismiss(true),destroy(){
+  return {directory:region?directory:null,refresh:()=>render(true),dismiss:()=>inspector.dismiss(true),destroy(){
     dead=true;obs.disconnect();cancelAnimationFrame(raf);pointers.clear();inspector.destroy();zoom.destroy();
     for(const [type,fn] of handlers)host.removeEventListener(type,fn);
     window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);
