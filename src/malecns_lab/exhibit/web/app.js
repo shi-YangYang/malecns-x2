@@ -256,7 +256,7 @@ function render(){
   if(!state)return;
   const focused=document.activeElement;
   buildMenu();
-  const cur=state.current, ready=state.sim==='ready'&&state.brain==='ready', pending=busy();
+  const cur=state.current, ready=state.target_status==='ready'&&state.brain==='ready', pending=busy();
   const active=connected&&!state.halted&&interruptible.has(cur?.phase);
   if(!pending||state.halted||stoppingId!==cur?.id)stoppingId=null;
   const unavailable=!connected||!ready||state.halted, locked=!!submission||pending;
@@ -266,24 +266,39 @@ function render(){
   text('readiness',cur?.phase==='stopping'?(drift?'方向偏了，正在收步…':'正在停止…'):state.halted?'互动已暂停':
     cue?'本轮动作：'+label[cue]:!unavailable&&expired?'按住信号中断，松开后再按':!unavailable&&drift&&cur?.phase==='stopped'?'已站稳，松开再按就能继续':!unavailable?'按住方向键，松开停':'');
   for(const b of document.querySelectorAll('[data-cue]')){
-    setKeyLock(b,unavailable,locked);
+    const presetLocked=state.mode==='real' && b.closest('#presetActions') && !state.real_presets_ready;
+    setKeyLock(b,unavailable||!!presetLocked,locked);
     b.classList.toggle('chosen',active&&cur.cue===b.dataset.cue);
   }
   if($('stop'))$('stop').disabled=!active||stoppingId===cur?.id;
   for(const id of ['start','resume'])if($(id))setKeyLock($(id),!connected,sendingControls.has(id));
   show('resume',state.halted&&!pending&&ready);
-  show('start',state.brain==='ready'&&['error','off'].includes(state.sim)&&!pending);
+  show('start',state.brain==='ready'&&['error','off'].includes(state.target_status)&&!pending);
   // These controls can disappear under a visitor's finger or keyboard focus.
   // Return to the status, not to a key that Enter could inadvertently execute.
   if(['start','resume','stop'].includes(focused?.id)&&(focused.hidden||focused.disabled)&&
      (document.activeElement===focused||document.activeElement===document.body))
     $('readiness').parentElement.focus({preventScroll:true});
   text('decoded',cur?.decoded?label[cur.decoded]||'—':cur?.phase==='held'?'没听清':'—');
-  text('feedback',!connected?'正在连接':state.brain==='error'||state.sim==='error'?'暂时离线':!cur?(state.halted?'互动已暂停':'等待互动'):cur.cue==='idle'&&cur.phase==='sent'?'正在站稳':phaseText[cur.phase]||'等待回应');
+  text('feedback',!connected?'正在连接':state.brain==='error'||state.target_status==='error'?'暂时离线':!cur?(state.halted?'互动已暂停':'等待互动'):cur.cue==='idle'&&cur.phase==='sent'?'正在站稳':phaseText[cur.phase]||'等待回应');
   document.body.dataset.requestId=cur?.id??'';document.body.dataset.phase=cur?.phase??'idle';
   if($('atlas'))document.body.toggleAttribute('data-atlas-idle',connected&&state.brain==='ready'&&!pending);
   if(!connected||!ready){show('camera',false);show('cameraOff',true);cameraOK=false;}
-  text('cameraNote',!connected?'正在连接机器人':state.sim==='off'?'点「开始体验」唤醒机器人':state.sim==='error'?'重新开始体验':ready?'正在接收画面':'机器人正在准备');
+  const real=state.mode==='real';
+  text('targetLabel',real?'实机':'仿真画面');
+  text('cameraNote',real
+    ? (!connected?'正在连接':ready?(state.real_presets_ready?'请看现场的灵犀 X2':'手柄优先 · 可按住方向键测试'):state.target_status==='error'?'真机连接未就绪':state.target_error||'正在连接真机')
+    : !connected?'正在连接机器人':state.target_status==='off'?'点「开始体验」唤醒机器人':state.target_status==='error'?'重新开始体验':ready?'正在接收画面':'机器人正在准备');
+}
+function directionNotice(d){
+  const reason=d?.message;
+  if(state.mode==='real' && typeof reason==='string'){
+    if(reason.includes('起步')||reason.includes('持续行走'))return '机器人没能持续行走，本轮已结束。';
+    if(reason.includes('首条指令未收到'))return '机器人没有确认本次控制权，本轮已结束。';
+    if(reason.includes('偏航'))return '机器人偏离了开始时的朝向，已停止发送方向指令。';
+    if(reason.startsWith('已停稳，未确认'))return reason;
+  }
+  return d?.phase==='failed'?'这次没能确认动作完成，请稍后再试。':'';
 }
 function apply(ev){
   if(ev.kind==='snapshot'){if(ev.data.instance!==state.instance){location.reload();return;}adoptSnapshot(ev.data);render();return;}
@@ -309,7 +324,7 @@ function apply(ev){
     if(ev.kind==='decoded'){c.decoded=d.decoded;c.phase='decoded';}
     if(ev.kind==='dispatched') c.phase='sent';
     if(ev.kind==='feedback'){c.feedback=d;c.phase=d.phase;}
-    if(ev.kind==='terminal'){drivePad?.end(rid);c.phase=d.phase;c.result=d;if(d.phase==='failed')text('actionError','这次没能确认动作完成，请稍后再试。');}
+    if(ev.kind==='terminal'){drivePad?.end(rid);c.phase=d.phase;c.result=d;text('actionError',directionNotice(d));}
   }
   render();
 }
@@ -346,8 +361,8 @@ for(const id of ['stop','resume','start']) if($(id)) $(id).addEventListener('cli
   finally{sendingControls.delete(id);render();}
 });
 async function camera(){
-  if(!$('camera')||(document.hidden && cameraOK)||cameraBusy) return;
-  if(!connected||state?.sim!=='ready'){show('camera',false);show('cameraOff',true);return;}
+  if(!$('camera')||state?.mode==='real'||(document.hidden && cameraOK)||cameraBusy) return;
+  if(!connected||state?.target_status!=='ready'){show('camera',false);show('cameraOff',true);return;}
   cameraBusy=true;
   try{
     const url='/api/frame.png?t='+Date.now();
@@ -355,7 +370,7 @@ async function camera(){
     await new Promise((resolve,reject)=>{im.onload=resolve;im.onerror=reject;im.src=url;});
     cameraOK=true;
   }catch{cameraOK=false;}
-  finally{cameraOK=cameraOK&&connected&&state?.sim==='ready';show('camera',cameraOK);show('cameraOff',!cameraOK);cameraBusy=false;}
+  finally{cameraOK=cameraOK&&connected&&state?.target_status==='ready';show('camera',cameraOK);show('cameraOff',!cameraOK);cameraBusy=false;}
 }
 async function main(){
   const r=await fetch('/api/state');if(!r.ok)throw new Error('控制服务未连接');

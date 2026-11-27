@@ -38,12 +38,23 @@ def qualified(key, evidence):
 
 
 def read_decision(root, rid):
-    """Select commands from our fixed catalog only, never caller-supplied motion fields."""
+    """Simulation entry point: never accept a hardware session."""
+    return _decision(root, rid, "dev")
+
+
+def read_robot_decision(root, rid):
+    """The physical sender accepts only a decision from a separately launched real session."""
+    return _decision(root, rid, "real")
+
+
+def _decision(root, rid, mode):
     root = Path(root).resolve(strict=True)
     reg = json.loads((root / "bridge_registration.json").read_text())
-    if (not re.fullmatch(r"[0-9a-f]{32}", rid) or root.name != "live-" + reg["session_id"]
-            or not reg.get("simulation_only") or reg.get("mode") != "interactive"):
-        raise ValueError("Not an interactive simulator request")
+    sim = mode == "dev"
+    if (not re.fullmatch(r"[0-9a-f]{32}", rid) or root.name != ("live-" if sim else "robot-") + reg["session_id"]
+            or reg.get("simulation_only") is not sim or reg.get("target", "dev") != mode
+            or reg.get("mode") != "interactive"):
+        raise ValueError("Wrong execution target or session")
     case = root / "requests" / rid
     d = json.loads((case / "decision.json").read_text())
     if (case.resolve().parent != root / "requests" or d.get("schema") != "malecns.live-decision.v2"

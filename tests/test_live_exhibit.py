@@ -136,6 +136,37 @@ class InteractionGates(unittest.TestCase):
         self.assertEqual(self.app.state["current"]["phase"],"stopped")
         self.assertEqual(self.app.state["current"]["result"]["end"],"expired")
 
+    def test_stalled_real_turn_revokes_only_its_grip_before_settle(self):
+        from malecns_lab.exhibit.live import atomic, load
+        from malecns_lab.exhibit.drive import Grip, TURN_STALLED
+        import time
+        app=self.app;app.mode="real";app.active=self.rid
+        app.case=app.simroot/"requests"/self.rid;app.case.mkdir()
+        app.grip=Grip(self.key,time.monotonic()+.7,1)
+        app.state["current"]=dict(id=self.rid,cue="right",decoded="right",phase="sent")
+        atomic(app.case/"feedback.json",dict(request_id=self.rid,t=1.,measured=False,drive_end=TURN_STALLED))
+        def settle(_):
+            self.assertEqual(app.state["current"]["phase"],"stopping");self.assertFalse(app.renew_drive(self.rid,self.key,2))
+            self.assertEqual(load(app.case/"drive-end.json")["reason"],TURN_STALLED)
+            atomic(app.case/"done.json",dict(request_id=self.rid,session="test",target="real",phase="stopped",
+                                            stopped=True,end=TURN_STALLED,message="已停稳，未确认持续转向。"))
+        with patch("malecns_lab.exhibit.live.time.sleep",settle):app._await_feedback(self.rid,app.case,app.simroot,"right")
+        self.assertEqual(app.state["current"]["phase"],"stopped");self.assertFalse(app.state["halted"])
+
+    def test_sim_stall_must_match_direction_and_confirm_braking(self):
+        from malecns_lab.exhibit.drive import LINEAR_STALLED, TURN_STALLED
+        from malecns_lab.exhibit.contract import BASE
+        done=dict(started=True,exit_code=0)
+        for key,end in (("right",TURN_STALLED),("backward",LINEAR_STALLED)):
+            row=dict(skill=BASE[key]["skill"],forward_m=0.,lateral_m=0.,yaw_rad=0.,stopped=True)
+            body=dict(request_id=self.rid,drive_end=end,failure=None,final_stop=True,sent_motion=True,actions=[row])
+            with patch.object(self.app,"_finish") as finish:
+                self.app._drive_result(self.rid,key,done,body)
+                self.assertEqual(finish.call_args.args[1],"stopped")
+            for bad in (dict(final_stop=False),dict(sent_motion=False),
+                        dict(drive_end=LINEAR_STALLED if key=="right" else TURN_STALLED)):
+                with self.assertRaises(RuntimeError):self.app._drive_result(self.rid,key,done,{**body,**bad})
+
     def test_invalid_guard_is_never_a_recoverable_receipt(self):
         from malecns_lab.exhibit.drive import HEADING_GUARD
         body=dict(request_id=self.rid,drive_end=HEADING_GUARD,failure=None,final_stop=True,sent_motion=True,

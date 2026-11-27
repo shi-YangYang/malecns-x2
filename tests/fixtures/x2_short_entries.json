@@ -1,0 +1,67 @@
+{
+  "timebase": "Milliseconds since the first nonzero exhibit command received on SOC0; native MC sample receipt on the same SOC0 recorder. Source roles anonymised. No live commands.",
+  "fields": ["ms", "fsm", "mode", "status", "body", "player", "source_role"],
+  "cases": {
+    "forward": {
+      "native_return_ms": 281,
+      "wire_nonzero": 1,
+      "mc": [
+        [95, 4, "STAND_DEFAULT", 200, 1, 0, "exhibit"],
+        [196, 4, "LOCOMOTION_DEFAULT", 100, 1, 0, "exhibit"],
+        [296, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [396, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [496, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [596, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [696, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [804, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [896, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"]
+      ],
+      "attitude0": [-0.09103449, -0.68885677, -0.07860748, 0.71484959],
+      "attitude800": [-0.11325064, -0.69680196, -0.0997001, 0.7012141],
+      "torso0": [-0.00268927, -0.02934997, 0.12854488, -0.99126565],
+      "torso800": [0.0123505, -0.0015582, 0.13407254, -0.99089336],
+      "max_reported_wz": 0.0
+    },
+    "right": {
+      "native_return_ms": 256,
+      "wire_nonzero": 1,
+      "mc": [
+        [45, 4, "STAND_DEFAULT", 100, 1, 0, "exhibit"],
+        [143, 4, "LOCOMOTION_DEFAULT", 100, 1, 0, "exhibit"],
+        [243, 4, "LOCOMOTION_DEFAULT", 100, 1, 0, "exhibit"],
+        [344, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [444, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [543, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [643, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [791, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [843, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"]
+      ],
+      "attitude0": [-0.10121251, -0.68813878, -0.08446565, 0.71350305],
+      "attitude800": [-0.07934263, -0.70323024, -0.0597372, 0.70399108],
+      "torso0": [-0.00076982, -0.03379256, 0.12242229, -0.99190235],
+      "torso800": [0.00880511, -0.00051764, 0.11099084, -0.99378222],
+      "max_reported_wz": 0.0
+    },
+    "left": {
+      "native_return_ms": 238,
+      "wire_nonzero": 1,
+      "mc": [
+        [5, 4, "STAND_DEFAULT", 100, 1, 0, "exhibit"],
+        [104, 4, "STAND_DEFAULT", 200, 1, 0, "exhibit"],
+        [204, 4, "LOCOMOTION_DEFAULT", 100, 1, 0, "exhibit"],
+        [304, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [406, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [506, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [604, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [704, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [804, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"],
+        [904, 5, "LOCOMOTION_DEFAULT", 200, 1, 0, "exhibit"]
+      ],
+      "attitude0": [-0.07603454, -0.6915555, -0.06243812, 0.71559152],
+      "attitude800": [-0.11046352, -0.70070033, -0.09633948, 0.69823747],
+      "torso0": [0.00134563, -0.03283615, 0.10507973, -0.99392062],
+      "torso800": [0.00835434, 0.00309045, 0.12907939, -0.99159425],
+      "max_reported_wz": 0.0
+    }
+  }
+}

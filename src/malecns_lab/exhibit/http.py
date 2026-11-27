@@ -1,4 +1,4 @@
-"""Loopback-only dual-screen HTTP/SSE interface. Deliberately has no hardware backend."""
+"""Loopback-only dual-screen HTTP/SSE interface. Only the launcher selects the target."""
 from __future__ import annotations
 
 import hmac
@@ -53,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path=="/api/state": return self.reply(200,{**app.snapshot(),"token":self.server.token})
         if url.path=="/api/frame.png":
             frame=app.camera()
-            return self.reply(200,frame,"image/png") if frame else self.reply(503,{"error":"仿真画面未就绪"})
+            return self.reply(200,frame,"image/png") if frame else self.reply(503,{"error":"没有可用画面"})
         if url.path=="/api/events":
             try: cursor=int(self.headers.get("Last-Event-ID") or parse_qs(url.query).get("since",["0"])[0])
             except ValueError: return self.reply(400,{"error":"无效事件编号"})
@@ -101,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(202 if fresh else 200,{"request_id":rid,"new":fresh})
             if self.path=="/api/stop": return self.reply(200,{"request_id":app.stop()})
             if self.path=="/api/resume": app.resume(); return self.reply(200,{"ok":True})
-            if self.path=="/api/start": return self.reply(202,{"session":app.start_sim()})
+            if self.path=="/api/start": return self.reply(202,{"session":app.start_target()})
             return self.reply(404,{"error":"未找到"})
         except Unavailable as e: return self.reply(409,{"error":str(e)})
         except (ValueError,TypeError): return self.reply(400,{"error":"无效的控制请求"})

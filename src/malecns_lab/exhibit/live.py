@@ -1,4 +1,4 @@
-"""Request-scoped interaction: live brain → qualified intent → official simulator feedback."""
+"""One brain, interaction lifecycle and event stream, independent of execution target."""
 from __future__ import annotations
 
 from collections import deque
@@ -9,12 +9,14 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import threading
 import time
 import uuid
 
 from .codec import observe_action
-from .drive import DIRECTIONS, Grip, HEADING_GUARD, LEASE_SECONDS, heading_tripped
+from .drive import DIRECTIONS, Grip, HEADING_GUARD, TURN_STALLED, LINEAR_STALLED, LEASE_SECONDS, heading_tripped, stall_reason
+from .session_history import exit_receipt
 from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
 
 def load(path):
@@ -29,7 +31,11 @@ class Unavailable(ValueError):
     pass
 
 class LiveExhibit:
-    def __init__(self, reference, sim_prefix, launcher, output, idle_seconds=300, *, auto_start=True):
+    def __init__(self, reference, sim_prefix, launcher, output, idle_seconds=300, *, auto_start=True,
+                 mode="dev", ros_python="/usr/bin/python3"):
+        if mode not in ("dev","real"): raise ValueError("Unknown execution target")
+        self.mode, self.ros_python = mode, str(ros_python)
+        self.stop_marker = "sim-stop" if mode=="dev" else "stop"
         self.reference, self.prefix, self.launcher = Path(reference), Path(sim_prefix), Path(launcher)
         self.output = Path(output)
         self.output.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -38,7 +44,7 @@ class LiveExhibit:
         self.history = deque(maxlen=512)
         self.seen = {}
         self.seq = 0
-        self.state = dict(instance=uuid.uuid4().hex, brain="warming", sim="off", halted=False,
+        self.state = dict(instance=uuid.uuid4().hex, mode=mode, brain="warming", sim="off", halted=False,
                           current=None, messages=[], graph=None, session=None, sim_error=None, catalog=MENU)
         self.journal = (self.output/"events.jsonl").open("x", buffering=1)
         self.grip = None
@@ -68,7 +74,8 @@ class LiveExhibit:
 
     def snapshot(self):
         with self.cv:
-            return dict(seq=self.seq,**deepcopy(self.state))
+            return dict(seq=self.seq,target_status=self.state["sim"],target_error=self.state["sim_error"],
+                        **deepcopy(self.state))
 
     def events_after(self,cursor):
         with self.cv:
@@ -92,7 +99,7 @@ class LiveExhibit:
                            connections=int(brain.net.W.nnz))
                 self.state.update(brain="ready",graph=graph)
                 self._event("system",brain="ready",graph=graph)
-            if self.auto_start: self.start_sim()
+            if self.auto_start: self.start_target()
         except Exception as e:
             with self.cv:
                 if self.closing.is_set(): return
@@ -101,22 +108,28 @@ class LiveExhibit:
                     self._event("system",brain="error",brain_error=str(e))
                 else: self._sim_status("error",str(e))
 
-    def _sim_status(self, status, reason=None):
+    def _sim_status(self, status, reason=None, *, presets_ready=False):
         self.state.update(sim=status,sim_error=reason)
-        self._event("system",sim=status,sim_error=reason,session=self.state["session"])
+        # Keep the legacy sim fields in the API for existing control clients.
+        extra = {"real_presets_ready": presets_ready} if self.mode=="real" else {}
+        self.state.update(extra)
+        self._event("system",target_status=status,target_error=reason,sim=status,sim_error=reason,session=self.state["session"],**extra)
 
-    def start_sim(self):
+    def start_target(self):
         with self.cv:
             if self.closing.is_set() or self.state["brain"]!="ready": raise Unavailable("脑模型尚未就绪")
-            if self.proc is not None or self.active: raise Unavailable("仿真已启动或正在退出")
+            if self.proc is not None or self.active: raise Unavailable("执行端已启动或正在退出")
             key=uuid.uuid4().hex
-            root=self.output/("live-"+key); root.mkdir(mode=0o700); (root/"requests").mkdir()
-            atomic(root/"bridge_registration.json",dict(mode="interactive",simulation_only=True,run_id=root.name,
+            dev=self.mode=="dev"
+            root=self.output/(("live-" if dev else "robot-")+key); root.mkdir(mode=0o700); (root/"requests").mkdir()
+            atomic(root/"bridge_registration.json",dict(mode="interactive",target=self.mode,simulation_only=dev,run_id=root.name,
                    session_id=key,graph_sha256=self.brain.graph_hash))
             (root/"heartbeat").touch()
             self.stream=(root/"launch.log").open("x")
             try:
-                self.proc=subprocess.Popen([str(self.launcher),str(self.prefix),str(root)],stdin=subprocess.DEVNULL,
+                argv=([str(self.launcher),str(self.prefix),str(root)] if dev else
+                      [self.ros_python,str(self.launcher),str(root)])
+                self.proc=subprocess.Popen(argv,stdin=subprocess.DEVNULL,
                     stdout=self.stream,stderr=subprocess.STDOUT,start_new_session=True)
             except BaseException:
                 self.stream.close(); self.stream=None; raise
@@ -126,6 +139,11 @@ class LiveExhibit:
             self._sim_status("starting")
             return key
 
+    def _note_reaped(self, root, code):
+        if self.mode == "real" and type(code) is int:
+            try: atomic(root/"worker-exit.json", exit_receipt(root.name[6:], code))
+            except OSError: pass  # no receipt is not permission to recover
+
     def _monitor(self):
         while not self.closing.wait(.25):
             with self.cv:
@@ -133,14 +151,22 @@ class LiveExhibit:
                 proc,root=self.proc,self.simroot
                 if proc is None: continue
                 if proc.poll() is not None:
+                    self._note_reaped(root, proc.returncode)
                     self.stream.close(); self.stream=None; self.proc=None
                     if self.state["sim"]=="sleeping" and proc.returncode==0: self._sim_status("off")
                     else:
                         f=root/"failure.json"
-                        reason=load(f)["error"] if f.is_file() else (self.state["sim_error"] or "仿真进程已退出；详见 launch.log")
+                        reason=load(f)["error"] if f.is_file() else (self.state["sim_error"] or "执行端已退出；详见 launch.log")
+                        if self.mode=="real": print("X2 实机连接："+reason,file=sys.stderr,flush=True)
                         self._sim_status("error",reason)
                     continue
                 (root/"heartbeat").touch()
+                if self.mode=="real":
+                    if not (root/"shutdown").exists():
+                        status,reason,presets=self._robot_status()
+                        if (status,reason,presets)!=(self.state["sim"],self.state["sim_error"],self.state.get("real_presets_ready",False)):
+                            self._sim_status(status,reason,presets_ready=presets)
+                    continue
                 if self.state["sim"]=="starting" and (root/"ready.json").exists():
                     ready=load(root/"ready.json")
                     if ready.get("session")==self.state["session"] and ready.get("sim_only"):
@@ -148,9 +174,21 @@ class LiveExhibit:
                 if self.state["sim"]=="ready" and not self.active and time.monotonic()-self.last_use>self.idle_seconds:
                     (root/"shutdown").touch(); self._sim_status("sleeping")
 
+    def _robot_status(self):
+        try:
+            link=load(self.simroot/"link.json")
+            if (link["mode"]=="real" and link["session"]==self.state["session"]
+                    and 0<=time.monotonic()-link["t"]<1):
+                if link["ready"] is True: return "ready",None,link.get("presets_ready") is True
+                return "waiting",link["reason"],False
+        except (OSError,ValueError,KeyError,TypeError):
+            pass
+        return "waiting","等待真机反馈",False
+
     def _available(self):
         return (self.state["brain"]=="ready" and self.state["sim"]=="ready" and self.proc is not None
-                and self.proc.poll() is None and not (self.simroot/"shutdown").exists() and not self.closing.is_set())
+                and self.proc.poll() is None and not (self.simroot/"shutdown").exists() and not self.closing.is_set()
+                and (self.mode=="dev" or self._robot_status()[0]=="ready"))
 
     def _end_drive(self, reason):
         # Caller owns cv. A release is not the independent, session-latching Stop.
@@ -198,7 +236,9 @@ class LiveExhibit:
                 if self.seen[rid] != cue: raise Unavailable("该互动编号已用于另一种刺激")
                 return False
             if not self._available() or self.active or self.state["halted"]:
-                raise Unavailable("仿真未就绪、正在执行，或已停止")
+                raise Unavailable("执行端未就绪、正在执行，或已停止")
+            if self.mode=="real" and cue in PRESETS and not self._robot_status()[2]:
+                raise Unavailable("尚未确认本场控制源，暂不开放预设动作")
             self.seen[rid]=cue; self.active=rid; self.stop_flag.clear(); self.last_use=time.monotonic()
             self.grip=Grip(grip,time.monotonic()+LEASE_SECONDS) if grip is not None else None
             self.case=self.simroot/"requests"/rid; self.case.mkdir()
@@ -213,7 +253,7 @@ class LiveExhibit:
             self.stop_flag.set()
             rid=self.active
             if rid and self.state["current"]["phase"] in ("stimulus","decoded","sent","measured","stopping"):
-                (self.case/"sim-stop").touch()
+                (self.case/self.stop_marker).touch()
                 self.state["current"]["phase"]="stopping"
             else:
                 rid=None
@@ -222,7 +262,7 @@ class LiveExhibit:
 
     def resume(self):
         with self.cv:
-            if self.active or not self._available(): raise Unavailable("请等待仿真就绪并确认停稳")
+            if self.active or not self._available(): raise Unavailable("请等待执行端就绪并确认停稳")
             self.state["halted"]=False; self._event("system",halted=False)
 
     def _interact(self,rid,cue,case,root):
@@ -248,7 +288,9 @@ class LiveExhibit:
                 self._event("decoded",rid,decoded=decoded,**details)
                 if decoded!=cue or not qualified(decoded,details):
                     self._finish(rid,"held","这次输入没有形成与请求一致的信号，没有发送动作。");return
-                if not self._available(): raise Unavailable("仿真已离线，未发送动作")
+                if not self._available(): raise Unavailable("执行端已离线，未发送动作")
+                if self.mode=="real" and decoded in PRESETS and not self._robot_status()[2]:
+                    raise Unavailable("控制源已变更，没有发送预设动作")
                 decision=dict(schema="malecns.live-decision.v2",session=self.state["session"],request_id=rid,
                               decoded=decoded,intent=intent_for(decoded),**details,
                               graph_sha256=self.brain.graph_hash,created_mono=time.monotonic(),activity=trace)
@@ -266,8 +308,9 @@ class LiveExhibit:
         except Exception as e:
             with self.cv:
                 if dispatched:
-                    (case/"sim-stop").touch(); (root/"shutdown").touch()
-                    self.state["halted"]=True; self._sim_status("closing","动作反馈未确认，需要重开仿真")
+                    (case/self.stop_marker).touch(); (root/"shutdown").touch()
+                    self.state["halted"]=True
+                    self._sim_status("closing" if self.proc and self.proc.poll() is None else "error","动作反馈未确认，需要重新连接")
                 self._finish(rid,"failed",str(e))
         finally:
             with self.cv:
@@ -279,7 +322,7 @@ class LiveExhibit:
         last=None
         while not (case/"done.json").is_file():
             if time.monotonic()>deadline or self.proc is None or self.proc.poll() is not None:
-                raise RuntimeError("未收到本次仿真动作的终态")
+                raise RuntimeError("未收到本次动作的终态")
             if (case/"feedback.json").exists():
                 msg=load(case/"feedback.json")
                 if msg["request_id"]!=rid: raise RuntimeError("动作反馈编号不一致")
@@ -292,9 +335,13 @@ class LiveExhibit:
                                 raise RuntimeError("本次偏航保护反馈无效")
                             if not self.stop_flag.is_set():
                                 self._end_drive(HEADING_GUARD)  # revoke the held input while braking
+                        if msg.get("drive_end") in (TURN_STALLED,LINEAR_STALLED):
+                            if decoded not in DIRECTIONS or msg["drive_end"]!=stall_reason(decoded) or not self.grip:
+                                raise RuntimeError("本次方向收步反馈无效")
+                            if not self.stop_flag.is_set(): self._end_drive(msg["drive_end"])
                         if self.grip and not self.grip.ended and not self.stop_flag.is_set():
                             deadline=time.monotonic()+47  # only fresh bridge feedback extends supervision
-                        moved=(msg.get("measured",False) if decoded in PRESETS else
+                        moved=(msg.get("measured",False) if self.mode=="real" or decoded in PRESETS else
                                msg["forward_m"]>.015 if decoded=="forward" else
                                msg["forward_m"]<-.015 if decoded=="backward" else
                                msg["yaw_deg"]>2 if decoded=="left" else
@@ -305,6 +352,15 @@ class LiveExhibit:
         done=load(case/"done.json")
         if done["request_id"]!=rid: raise RuntimeError("动作终态编号不一致")
         with self.cv:
+            if self.mode=="real":
+                if done.get("target")!="real" or done.get("session")!=self.state["session"]:
+                    raise RuntimeError("真机回执场次不匹配")
+                phase=done["phase"]
+                if phase=="failed": raise RuntimeError(done["message"])
+                if phase not in ("completed","stopped","cancelled") or (phase!="cancelled" and done.get("stopped") is not True):
+                    raise RuntimeError("真机未确认停稳")
+                self._finish(rid,phase,done["message"],stopped=done.get("stopped",False),end=done.get("end"))
+                return
             if (not done["started"] and self.grip and not self.stop_flag.is_set()
                     and done.get("drive_end") in ("release","expired")):
                 self._finish(rid,"cancelled","按住已结束，未发送运动指令。",end=done["drive_end"]); return
@@ -334,13 +390,15 @@ class LiveExhibit:
 
     def _drive_result(self,rid,key,done,body):
         end=body.get("drive_end")
-        if (done["exit_code"]!=0 or body["failure"] or end not in ("release","expired",HEADING_GUARD)
+        if (done["exit_code"]!=0 or body["failure"] or end not in ("release","expired",HEADING_GUARD,stall_reason(key))
                 or body.get("request_id")!=rid or (body["sent_motion"] and not body["final_stop"])):
             raise RuntimeError("仿真未确认收步："+str(body["failure"] or "缺少停稳反馈"))
         if end==HEADING_GUARD and (key not in ("forward","backward") or done.get("started") is not True
                 or body["sent_motion"] is not True or body["final_stop"] is not True
                 or not heading_tripped(body.get("trip_yaw_rad"))):
             raise RuntimeError("本次偏航保护缺少有效的里程计证据")
+        if end in (TURN_STALLED,LINEAR_STALLED) and (not done.get("started") or not body["sent_motion"]):
+            raise RuntimeError("缺少本次方向收步的运动记录")
         if not body["sent_motion"]:
             self._finish(rid,"cancelled","没有发出运动指令。",end=end); return
         row,=body["actions"]
@@ -349,6 +407,8 @@ class LiveExhibit:
         f,side,yaw=row["forward_m"],row["lateral_m"],math.degrees(row["yaw_rad"])
         if not all(math.isfinite(x) for x in (f,side,yaw)): raise RuntimeError("无效的里程计反馈")
         metrics=dict(end=end,stopped=True,forward_m=f,lateral_m=side,yaw_deg=yaw)
+        if end==stall_reason(key):
+            self._finish(rid,"stopped","未确认持续移动，仿真已停稳。请松开方向键。",**metrics); return
         if end==HEADING_GUARD:
             self._finish(rid,"stopped","偏航保护已收步，运控和里程计已确认停稳。",
                          **metrics,trip_yaw_rad=body["trip_yaw_rad"]); return
@@ -395,7 +455,9 @@ class LiveExhibit:
         # Visitors hear the outcome, not a ROS error, an identifier or joint diagnostics.
         # Keep the full measurement/reason on the terminal event and in the request journal.
         key=cur.get("decoded")
-        if phase=="completed" and key=="forward":
+        if self.mode=="real" and phase=="completed" and key in DIRECTIONS:
+            line="收到运动反馈，松手后机器人停稳了。"
+        elif phase=="completed" and key=="forward":
             line=f"机器人往前走了 {metrics['forward_m']*100:.0f} 厘米，站稳了！"
         elif phase=="completed" and key=="backward":
             line=f"机器人往后退了 {-metrics['forward_m']*100:.0f} 厘米，站稳了！"
@@ -404,6 +466,8 @@ class LiveExhibit:
         elif phase=="completed" and key=="idle": line="机器人站稳了。"
         elif phase=="completed" and key in PRESETS: line=f"看，机器人做完了「{PRESETS[key]['label']}」！"
         elif metrics.get("end")==HEADING_GUARD and not self.state["halted"]: line="我有点走偏了，已经站稳。松开方向键，再按就能继续。"
+        elif metrics.get("end")==TURN_STALLED and metrics.get("stopped"): line="没有持续向这个方向转动，机器人已停稳。请松开方向键。"
+        elif metrics.get("end")==LINEAR_STALLED and metrics.get("stopped"): line="没有持续向这个方向移动，机器人已停稳。请松开方向键。"
         elif metrics.get("end")=="expired": line="按住信号中断了，我停下来了。" if metrics.get("stopped") else "按住信号中断了，这次没有启动。"
         elif phase=="cancelled" and metrics.get("end")=="release": line="松手了，这次没有启动。"
         elif phase=="stopped" and metrics.get("stopped"): line="收到，机器人已经停稳了。"
@@ -414,20 +478,21 @@ class LiveExhibit:
 
     def camera(self):
         with self.cv:
-            if not self._available(): return None
+            if self.mode=="real" or not self._available(): return None
             p=self.simroot/"frame.png"
             return p.read_bytes() if p.is_file() and time.time()-p.stat().st_mtime<2 else None
 
     def close(self):
         with self.cv:
             self.closing.set(); self.stop_flag.set()
-            if self.case: (self.case/"sim-stop").touch()
+            if self.case: (self.case/self.stop_marker).touch()
             if self.simroot: (self.simroot/"shutdown").touch()
             self.cv.notify_all()
         if self.worker: self.worker.join(timeout=35)
         if self.proc:
             try: self.proc.wait(timeout=20)
             except subprocess.TimeoutExpired: self.proc.terminate(); self.proc.wait(timeout=8)
+            self._note_reaped(self.simroot, self.proc.returncode)
         self.monitor.join(timeout=2); self.boot.join(timeout=20)
         if self.stream: self.stream.close()
         self.journal.close()

@@ -1,0 +1,312 @@
+"""Physical execution adapter. The browser, brain decision and grip lease are shared with dev mode."""
+import math
+from pathlib import Path
+import re
+import time
+
+from .contract import PRESETS, read_robot_decision
+from .drive import DIRECTIONS, DrivePermit, heading_tripped, stall_reason
+from .live import atomic, load
+from .handoff import ACK_WINDOW, STILL_FOR, WALK_ENTRY_WINDOW, heading_delta
+from .joystick import HeldStick
+
+
+def chest_forward_xy(attitude):
+    # Commissioned leg_odom / lidar_imu_chest_front, NOT the simulator FLU frame.
+    # Sensor -Z points forward; its horizontal projection agrees with the
+    # archived torso IMU +X. Reject a near-vertical projection rather than guessing a yaw.
+    x, y, z, w = attitude
+    dx, dy = -2*(x*z + w*y), -2*(y*z - w*x)
+    length = math.hypot(dx, dy)
+    if not math.isfinite(length) or length < .90:
+        raise ValueError("未确认胸部里程计的前进轴")
+    return dx/length, dy/length
+
+
+def registration(root):
+    reg = load(root/"bridge_registration.json")
+    sid = reg["session_id"]
+    if (not re.fullmatch("[0-9a-f]{32}", sid) or root.name != "robot-"+sid
+            or reg.get("run_id") != root.name or reg.get("target")!="real"
+            or reg.get("mode")!="interactive" or reg.get("simulation_only") is not False):
+        raise ValueError("不是实机场次")
+    return sid
+
+
+def result(phase, message, **kwargs):
+    return dict(phase=phase, message=message, stopped=phase in ("completed","stopped"), **kwargs)
+
+
+class RobotSession:
+    def __init__(self, root, sid, link, *, clock=time.monotonic):
+        self.root, self.sid, self.link, self.clock = root, sid, link, clock
+        self.last_status = self.last_sample = -math.inf
+        self.running = True
+        self.seen = set()
+        self.case = self.permit = None
+        self.gate = "standby"
+        self.epoch = None
+
+    def alive(self):
+        return (self.running and not (self.root/"shutdown").exists()
+                and -.5 <= time.time()-(self.root/"heartbeat").stat().st_mtime < 1.5)
+
+    def end(self):
+        if not self.alive() or (self.case/"stop").exists(): return "stop"
+        if self.permit and not self.permit.read(): return self.permit.ended or "expired"
+        return None
+
+    def tick(self):
+        self.link.spin()
+        now = self.clock()
+        if now-self.last_status >= .18:
+            why = self.link.reason(idle=self.case is None,gate=self.gate)
+            if self.epoch is not None and self.epoch != self.link.rc.epoch:
+                why = why or "手柄或运控状态已变更，本次按住已结束"
+            atomic(self.root/"link.json",dict(mode="real",session=self.sid,t=now,ready=not why,
+                   reason=why,presets_ready=self.case is None and not why and self.link.owns()))
+            self.last_status = now
+
+    def feedback(self, measured, **metrics):
+        now = self.clock()
+        if now-self.last_sample >= .1:
+            atomic(self.case/"feedback.json",dict(request_id=self.case.name,t=now,measured=measured,**metrics))
+            self.last_sample=now
+
+    def guard(self, idle=False):
+        why=self.link.reason(idle=idle,gate=self.gate)
+        if self.epoch is not None and self.epoch != self.link.rc.epoch:
+            why=(why or "手柄或运控状态已变更")+"；本次不会重新启动"
+        if why: self.reject(why,idle=idle)
+
+    def reject(self, why, *, idle=False):
+        atomic(self.case/"guard-rejection.json",dict(request_id=self.case.name, gate=self.gate,
+               idle=idle, t=self.clock(), reason=why, frame=self.link.rejection_frame()))
+        raise RuntimeError(why)
+
+    def before_send(self, d):
+        if self.end(): raise InterruptedError()
+        if not 0 <= self.clock()-d["created_mono"] < 5: raise RuntimeError("动作决定已过期")
+        self.guard(idle=True)
+
+    def register(self, d):
+        # The official example falls back to ENABLE only after an explicit ADD rejection.
+        # Never replay a timed-out service request.
+        ops=self.link.Op
+        attempts=(ops.INPUTACTION_ENABLE,) if self.link.registered else (ops.INPUTACTION_ADD,ops.INPUTACTION_ENABLE)
+        for op in attempts:
+            self.before_send(d)
+            future=self.link.registration(op)
+            deadline=self.clock()+1.2
+            while not future.done() and self.clock()<deadline:
+                self.tick()
+            if not future.done(): raise RuntimeError("真机控制源应答超时")
+            if future.result().response.header.code==0:
+                self.link.registered=True
+                return
+        raise RuntimeError("真机未接受此控制源")
+
+    def may_stop_own_command(self):
+        return self.epoch == self.link.rc.epoch and self.link.can_brake()
+
+    def drive(self, key, d):
+        self.before_send(d)
+        attitude0,xy0=self.link.odom[3:5]
+        try:
+            stick=HeldStick(key,self.link.mc[1])
+            axis=None if stick.turn else chest_forward_xy(attitude0)
+            entry=stick.command(self.clock(),self.link.mc,self.link.odom[0],walking=False,progress=0.)
+        except ValueError as exc: self.reject(str(exc))
+        forward,_,turn=stick.vector(entry)
+        stalled=stall_reason(key)
+        previous_yaw=yaw=0.
+        def travel():
+            nonlocal previous_yaw,yaw
+            pose=self.link.odom
+            angle=heading_delta(attitude0,pose[3])
+            yaw+=math.remainder(angle-previous_yaw, math.tau)
+            previous_yaw=angle
+            if axis is None: return stick.sign*yaw
+            return stick.sign*((pose[4][0]-xy0[0])*axis[0] + (pose[4][1]-xy0[1])*axis[1])
+        frame=self.link.mc[0]; first=self.clock(); limit=first+ACK_WINDOW
+        end=None; measured=False; saw_entry=False; sent=0
+        if self.end(): raise InterruptedError()
+        try:
+            # DDS arbitration needs a nonzero command. Only the visitor's live, decoded
+            # direction may supply it. Never probe at startup or retry against the RC.
+            self.link.velocity(forward,turn); sent+=1
+            self.gate="await_owner"
+            while True:
+                self.tick()
+                end=end or self.end()
+                if self.clock() >= limit:
+                    self.reject("首条指令未收到本场控制源确认，本次不重发")
+                if self.link.mc and self.link.mc[0] > frame and self.link.owns():
+                    self.gate="drive_start"
+                    break
+                self.guard()   # listen only; not seeing our name is not permission to keep sending
+            while True:
+                end=end or self.end()
+                if end: self.gate="drive_settle"
+                self.guard()
+                progress=travel()
+                displaced=progress>stick.checkpoint
+                if forward and heading_tripped(yaw):
+                    self.reject("检测到偏航，已停止发送速度")
+                if self.gate=="drive_start":
+                    if self.clock()-first >= WALK_ENTRY_WINDOW:
+                        self.reject("未在起步时限内确认持续行走，本轮已结束")
+                    if self.link.moving_confirmed():
+                        self.gate="drive"
+                        self.guard()
+                    elif self.link.entering_walk():
+                        # Native LOCOMOTION is already running. It needs this same
+                        # held input to survive until the slower FSM reports MOVING.
+                        saw_entry=True
+                    elif saw_entry:
+                        self.reject("机器人已退出起步状态，本轮不再续发")
+                    else:
+                        self.tick()
+                        continue
+                if self.gate=="drive" and displaced and (not forward or self.link.odom[1]>.035):
+                    measured=True
+                if end: break
+                try: rate=stick.command(self.clock(),self.link.mc,self.link.odom[0],
+                                        walking=self.gate=="drive",progress=progress)
+                except ValueError as exc: self.reject(str(exc))
+                if rate is None:
+                    end=stalled
+                    self.gate="drive_settle"
+                    break
+                linear,_,angular=stick.vector(rate)
+                # Never publish a ramp step after a release, expiry or stop.
+                end=self.end()
+                if end:
+                    self.gate="drive_settle"
+                    break
+                self.link.velocity(linear,angular); sent+=1
+                self.feedback(measured,gate=self.gate,nonzero_sent=sent,forward_m_s=linear,angular_rad_s=angular,
+                              travel_m=round(math.dist(xy0,self.link.odom[4]),4),yaw_deg=round(math.degrees(yaw),2))
+                self.tick()
+        finally:
+            if self.may_stop_own_command():
+                self.link.velocity(0.,0.)
+        # Do not keep publishing zero over somebody else's control. Confirm the
+        # stop using independent fresh samples; no branch here can re-arm the grip.
+        stopped_at=self.clock(); deadline=stopped_at+8.; quiet=None
+        if end==stalled:
+            atomic(self.case/"feedback.json",dict(request_id=self.case.name,t=stopped_at,measured=measured,
+                   drive_end=stalled,gate=self.gate,nonzero_sent=sent,yaw_deg=round(math.degrees(yaw),2)))
+        while self.clock()<deadline:
+            self.tick(); self.guard()
+            displaced=travel()>stick.checkpoint
+            sample=min(self.link.mc[0],self.link.odom[0])
+            if sample>stopped_at and self.link.stationary() and self.link.standing_confirmed():
+                if quiet is None:quiet=sample
+                if sample-quiet>=STILL_FOR:
+                    if self.end()=="stop":end="stop"
+                    completed=end=="release" and measured and displaced
+                    message=("真机已反馈停稳。" if completed or end!="release" else
+                             "已停稳，未确认持续位移。" if forward else "已停稳，未确认向所选方向转动。")
+                    if end==stalled: message="未确认持续向所选方向移动，已停稳。请松开方向键。"
+                    return result("completed" if completed else "stopped",message,end=end)
+            else:quiet=None
+        raise RuntimeError("未确认真机停稳")
+
+    def gesture(self, key, d):
+        row=PRESETS[key]; names=[j["joint"] for j in row["feedback"]]
+        baseline=[p for p,_ in self.link.joint_values(names)]
+        self.before_send(d)
+        reply=self.link.preset(row)
+        started=self.clock(); limit=started+row["duration_ms"]/1000+8
+        cancel=None; cancel_at=None; interrupted_at=None; playing=moved=False; quiet=None
+        def matches(m):
+            return (m.control_area.value==row["area"] and m.type.value==1 and
+                    Path(m.motion).name in (str(row["motion"]),row["asset"],Path(row["asset"]).stem))
+        def interrupt():
+            nonlocal cancel,cancel_at
+            if cancel_at is None:
+                mc=self.link.mc[1] if self.link.mc else None
+                if (not self.may_stop_own_command() or not mc
+                        or (mc.motion_status.player_state.value in (1,2) and not matches(mc.motion_status))):
+                    raise RuntimeError("控制源或播放器已变更，未中断其他动作")
+                if reply.done() and reply.result().response.header.code!=0:
+                    raise RuntimeError("真机未接受预设")
+                cancel_at=self.clock()   # never send an interrupt twice, even on timeout
+                cancel=self.link.preset(row,cancel=True)
+        try:
+            while self.clock()<limit:
+                self.tick()
+                if self.end() and cancel_at is None: interrupt()
+                self.guard()
+                for future,since in ((reply,started),(cancel,cancel_at)):
+                    if future is None: continue
+                    if not future.done():
+                        if self.clock()-since>2: raise RuntimeError("预设应答超时")
+                    else:
+                        ack=future.result().response
+                        if ack.header.code!=0 or ack.state.value!=400: raise RuntimeError("真机未接受预设")
+                m=self.link.mc[1].motion_status; player=m.player_state.value
+                if player in (1,2):
+                    if not matches(m):
+                        raise RuntimeError("真机播放的不是本次预设")
+                    playing |= player==2
+                elif player==3 and (cancel_at is not None and self.link.mc[0]>=cancel_at and
+                                     m.control_area.value==row["area"] and m.type.value==1 and m.motion=="0"):
+                    interrupted_at=self.link.mc[0]
+                elif player!=0:
+                    raise RuntimeError("真机播放器状态异常")
+                joints=self.link.joint_values(names)
+                moved |= playing and any(abs(p-b)>.045 for (p,_),b in zip(joints,baseline))
+                self.feedback(bool(moved))
+                idle=(self.link.mc[0]>started and player==0 and self.link.stationary()
+                      and all(abs(v)<.09 for _,v in joints))
+                if idle and reply.done() and ((interrupted_at is not None and cancel.done()
+                        and cancel.result().response.task_id!=reply.result().response.task_id
+                        and self.link.mc[0]>interrupted_at) or (cancel_at is None and playing and moved)):
+                    if quiet is None: quiet=self.clock()
+                    if self.clock()-quiet>=.5:
+                        return result("stopped" if cancel is not None else "completed","播放器已结束，关节已停稳。")
+                else: quiet=None
+            raise RuntimeError("未确认真机预设结束")
+        except BaseException:
+            if self.may_stop_own_command():
+                interrupt()  # scoped to this source and area; no mode switch or global stop
+                self.link.spin()
+            raise
+
+    def handle(self, rid):
+        d,case=read_robot_decision(self.root,rid)
+        self.case=case
+        key=d["decoded"]
+        self.permit=DrivePermit(case,rid) if key in DIRECTIONS else None
+        self.gate="preset" if key in PRESETS else "standby"
+        self.epoch=self.link.rc.epoch
+        self.last_sample=-math.inf
+        try:
+            self.before_send(d)
+            if key=="idle": return result("completed","真机保持静止。")
+            self.register(d)
+            return self.drive(key,d) if key in DIRECTIONS else self.gesture(key,d)
+        except InterruptedError:
+            return result("cancelled","本次没有发出动作。",end=self.end())
+        finally:
+            self.case=self.permit=None
+            self.gate="standby"; self.epoch=None
+
+    def run(self):
+        while self.alive():
+            self.tick()
+            path=self.root/"next.json"
+            if not path.exists(): continue
+            msg=load(path);path.unlink()
+            rid=msg["request_id"]
+            if (msg["session"]!=self.sid or not re.fullmatch("[0-9a-f]{32}",rid)
+                    or rid in self.seen): raise RuntimeError("无效或重复的实机请求")
+            self.seen.add(rid)
+            try: out=self.handle(rid)
+            except Exception as exc: out=result("failed",str(exc))
+            atomic(self.root/"requests"/rid/"done.json",dict(request_id=rid,session=self.sid,target="real",**out))
+            if out["phase"]=="failed":
+                atomic(self.root/"failure.json",{"error":out["message"]})
+                return   # reconnect explicitly; never replay a command

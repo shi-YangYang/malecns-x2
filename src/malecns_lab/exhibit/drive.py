@@ -1,4 +1,4 @@
-"""Request-specific dead-man permit, shared by the exhibit and its isolated simulator."""
+"""Request-specific dead-man permit shared by both execution targets."""
 from dataclasses import dataclass
 import json
 import math
@@ -8,7 +8,15 @@ import time
 DIRECTIONS = frozenset(("forward", "backward", "left", "right"))
 LEASE_SECONDS = .75
 HEADING_GUARD = "heading_guard"
+TURN_STALLED = "turn_stalled"
+LINEAR_STALLED = "linear_stalled"
 STRAIGHT_YAW_LIMIT = .5  # unchanged hard limit in radians, relative to this press
+
+
+def stall_reason(key):
+    if key in ("forward", "backward"): return LINEAR_STALLED
+    if key in ("left", "right"): return TURN_STALLED
+    raise ValueError("未知方向")
 
 
 def heading_tripped(angle):
@@ -38,7 +46,7 @@ class Grip:
     ended: str | None = None
 
 
-class SimPermit:
+class DrivePermit:
     """Missing, expired or revoked permits stay dead for this request, even after reconnect."""
     def __init__(self, case: Path, rid: str):
         self.case, self.rid = case, rid
@@ -52,7 +60,7 @@ class SimPermit:
             if end.exists():
                 msg = json.loads(end.read_text())
                 self.ended = (msg["reason"] if msg["id"] == self.rid and
-                              msg["reason"] in ("release", HEADING_GUARD) else "expired")
+                              msg["reason"] in ("release", HEADING_GUARD, TURN_STALLED, LINEAR_STALLED) else "expired")
             else:
                 msg = json.loads((self.case / "drive-lease.json").read_text())
                 now = time.monotonic()
@@ -68,6 +76,9 @@ class SimPermit:
         except (OSError, ValueError, TypeError, KeyError):
             self.ended = "expired"
         return 0.
+
+
+SimPermit = DrivePermit  # Existing isolated simulator snapshots use this name.
 
 
 class RenewedVelocity:

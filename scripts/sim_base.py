@@ -38,6 +38,17 @@ class EndGrip(Exception):
     """Normal release or dead-man expiry, not a failed motion."""
 
 
+def held_sim_target(core, stick, sensor, now, progress, trim=0.):
+    """Only the interactive simulator uses this adapter; finite diagnostic skills are unchanged."""
+    if not sensor or not core.odom or not core.mc or core._active_reason(now):
+        raise RuntimeError("Interactive simulation feedback or ownership lost")
+    walking = (core.state == "FORWARD" and core.mc.mode == "LOCOMOTION_DEFAULT"
+               and core.mc.action_status == 100 and core.ready_reason(now) is None)
+    rate = stick.command(now, sensor, core.odom.received, walking=walking, progress=progress)
+    if rate is None: return None
+    return stick.vector(rate, trim)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("run", type=Path)
@@ -63,7 +74,8 @@ def main():
         import sys
         sys.path.insert(0, "/")
         from exhibit.contract import BASE, read_decision
-        from exhibit.drive import DIRECTIONS, HEADING_GUARD, RenewedVelocity, SimPermit, straight_steering
+        from exhibit.drive import DIRECTIONS, HEADING_GUARD, RenewedVelocity, SimPermit, stall_reason, straight_steering
+        from exhibit.joystick import HeldStick, speed_bounds
         decision, root = read_decision(session, args.request)
         if decision["decoded"] in DIRECTIONS:
             permit = SimPermit(root, args.request)
@@ -94,6 +106,7 @@ def main():
     last_yaw = None
     total_turn = 0.
     drive_end = trip_yaw = None
+    stick = speed_frame = None
     stream = (root/"base-samples.jsonl").open("x", buffering=1)
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -130,8 +143,10 @@ def main():
             total_turn += angle_delta(current, last_yaw)
             last_yaw = current
     def mc(msg):
-        core.update_mc(msg.input_source.name, msg.action_info.action_desc,
-                       msg.body_status.value, msg.action_info.status.value)
+        nonlocal speed_frame
+        ok = core.update_mc(msg.input_source.name, msg.action_info.action_desc,
+                            msg.body_status.value, msg.action_info.status.value)
+        speed_frame = (core.mc.received, msg) if ok and core.mc else None
     node.create_subscription(Odometry, "/aima/hal/odom/state", odom, qos_profile_sensor_data)
     node.create_subscription(McCommonState, "/aima/mc/common/state", mc, qos_profile_sensor_data)
     core.arm()
@@ -155,14 +170,24 @@ def main():
             if not until: raise EndGrip(permit.ended)
             if core.intent_deadline is not None and not core.follow_permit(until):
                 raise EndGrip("expired")  # never restart an expired motor segment
-            if origin and active in LINEAR_SIGN and core.intent_deadline is not None:
-                trim = straight_steering(total_turn)
-                if trim is None:
-                    if not sent_motion or core.failures or core.ready_reason() is not None:
-                        raise RuntimeError("Unhealthy motion at heading limit")
-                    trip_yaw = total_turn
-                    raise EndGrip(HEADING_GUARD)  # brake before another nonzero publish
-                core.target = (core.target[0], 0., trim)
+            if stick and core.intent_deadline is not None:
+                f, _, angle = displacement()
+                trim = 0.
+                if not stick.turn:
+                    trim = straight_steering(total_turn)
+                    if trim is None:
+                        if not sent_motion or core.failures or core.ready_reason() is not None:
+                            raise RuntimeError("Unhealthy motion at heading limit")
+                        trip_yaw = total_turn
+                        raise EndGrip(HEADING_GUARD)
+                    if trim and speed_frame:
+                        lo, hi = speed_bounds(speed_frame[1], "angular_bounds")
+                        trim = max(lo, min(hi, trim))
+                target = held_sim_target(core, stick, speed_frame, time.monotonic(),
+                                         stick.sign*(angle if stick.turn else f), trim)
+                if target is None:
+                    raise EndGrip(stall_reason(decision["decoded"]))
+                core.target = target
         result = core.tick()
         o = core.odom
         if o is not None:
@@ -177,6 +202,11 @@ def main():
                             v_m_s=math.hypot(*o.linear[:2]), yaw_rate=o.angular[2])
                 if trip_yaw is not None:
                     snap.update(drive_end=HEADING_GUARD, trip_yaw_rad=trip_yaw)
+                elif permit and drive_end == stall_reason(decision["decoded"]):
+                    snap["drive_end"] = drive_end
+                if stick and result["attempts"]:
+                    v, _, w = result["attempts"][-1]["command"]
+                    snap.update(forward_m_s=v, angular_rad_s=w)
                 (root/"feedback.tmp").write_text(json.dumps(snap, allow_nan=False))
                 (root/"feedback.tmp").replace(root/"feedback.json")
                 last_snapshot = tic
@@ -241,9 +271,14 @@ def main():
                 return (dx*math.cos(heading)+dy*math.sin(heading), -dx*math.sin(heading)+dy*math.cos(heading),
                         total_turn if permit else angle_delta(yaw(core.odom.quaternion), heading))
             if permit:
+                if not speed_frame: raise RuntimeError("No simulator speed bounds")
+                stick = HeldStick(decision["decoded"], speed_frame[1])
+                entry = stick.command(time.monotonic(), speed_frame, core.odom.received, walking=False, progress=0.)
                 remaining = permit.read() - time.monotonic()
                 if remaining <= 0: raise EndGrip(permit.ended or "expired")
-                if not request_motion(core, active, remaining):
+                core.target = stick.vector(entry)
+                core.base_motion_requested = True
+                if not core.request_forward(remaining):
                     raise RuntimeError("Hold admission failed: "+core.reason)
                 while True:
                     tick()  # only fresh press events extend authority

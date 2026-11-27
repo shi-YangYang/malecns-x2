@@ -1,0 +1,303 @@
+"""Read-only evidence for a supervised X2 handoff; importing this module does not open ROS."""
+from collections import deque
+import math
+import time
+from .mc_profile import MC, ODOM, STABLE, MOVING, SAFE
+
+VELOCITY = "/aima/mc/locomotion/velocity"
+FRESH = .55
+RC_GAP = .30                 # The hand controller sends ~50 Hz on this X2.
+STILL_FOR = .45              # Independent pose and odometry evidence before starting.
+SDK_PRIORITY = 40            # Never raise above the physical controller.
+ACK_WINDOW = .45             # One deliberate first command, never retry to obtain ownership.
+SOURCE_TIMEOUT_MS = 1000
+WALK_ENTRY_WINDOW = .70       # Hard deadline for full MOVING confirmation, even during an entry stream.
+ENTRY_FRAME_AGE = .15         # Native MC publishes at 10 Hz; don't bridge a missing entry frame.
+
+
+def heading_delta(before, after):
+    """World-vertical twist of q_now * inverse(q_start), independent of the fixed IMU mount."""
+    x,y,z,w = after
+    a,b,c,d = before
+    vertical = -w*c - x*b + y*a + z*d
+    scalar = w*d + x*a + y*b + z*c
+    if math.hypot(vertical, scalar) < 1e-6:
+        raise ValueError("里程计姿态未确认")
+    return math.remainder(2*math.atan2(vertical, scalar), math.tau)
+
+
+def stamp_ns(m):
+    return m.header.stamp.sec * 10**9 + m.header.stamp.nanosec
+
+
+class RcNeutral:
+    """A name or silence is not a neutral stick. Require a continuous, dated stream of zeros."""
+    def __init__(self):
+        self.last = self.start = None         # (local monotonic receipt, robot stamp in ns)
+        self.epoch = 0
+
+    def invalidate(self):
+        self.epoch += 1
+        self.start = None
+
+    def receive(self, msg):
+        if msg.source != "rc":
+            return
+        now, stamp = time.monotonic(), stamp_ns(msg)
+        if stamp <= 0 or (self.last and stamp <= self.last[1]):
+            self.invalidate()
+            return
+        if self.last and (now - self.last[0] > RC_GAP or (stamp-self.last[1])*1e-9 > RC_GAP):
+            self.invalidate()
+        self.last = now, stamp
+        if not all(v == 0. for v in (msg.forward_velocity, msg.lateral_velocity, msg.angular_velocity)):
+            self.invalidate()                  # NaN and any nonzero input both revoke this round.
+        elif self.start is None:
+            self.start = self.last
+
+    def reason(self, mc_stamp, timeout_ms):
+        if (not self.last or not 0 <= time.monotonic()-self.last[0] <= RC_GAP
+                or abs(self.last[1]-mc_stamp) > FRESH*1e9):
+            return "等待手柄的新鲜速度反馈"
+        if self.start is None:
+            return "手柄正在操作或采样异常，已让出控制"
+        duration = max(1., timeout_ms / 1000.) + .20
+        if min(self.last[0]-self.start[0], (self.last[1]-self.start[1])*1e-9) < duration:
+            return "等待手柄持续回中"
+        return None
+
+
+class RetiredSource:
+    """Standby evidence only. A previous sender is never the owner of a new grip."""
+    def __init__(self, proof):
+        self.proof = proof
+        self.initial = None
+        self.name = self.since = self.last = None
+        self.veto = False
+
+    def select(self, name, own):
+        if self.initial is None:
+            self.initial = name
+            if name not in ("", "rc", own) and self.proof and self.proof(name):
+                self.name = name
+        if self.name and name != self.name and not self.veto:
+            self.veto = True  # never re-arm if a previous name reappears
+            return name != own
+        return False
+
+    def traffic(self, msg, own):
+        if msg.source in (own, "rc") or self.veto: return False
+        nonzero = any(v != 0. for v in (msg.forward_velocity, msg.lateral_velocity, msg.angular_velocity))
+        if ((self.initial is None and self.proof and (nonzero or msg.source.startswith("node.malecns_")))
+                or (self.name and (msg.source == self.name or nonzero))):
+            self.veto = True
+            return True
+        return False
+
+    def graph(self, publishers):
+        if not self.name or self.veto: return False
+        now = time.monotonic()
+        seen = self.since is not None
+        if not publishers or "malecns_x2_" + self.name.removeprefix("node.malecns_") in publishers:
+            self.since = None
+        elif self.last is None or now - self.last > FRESH or not seen:
+            self.since = now
+        self.last = now
+        return seen and self.since is None
+
+    def reason(self, src):
+        if src.name != self.name: return "其他控制源正在使用机器人"
+        if self.veto: return "检测到控制源活动或切换，未接管上场连接"
+        if (src.priority, src.timeout) != (SDK_PRIORITY, SOURCE_TIMEOUT_MS):
+            return "上场控制源参数与本机记录不符"
+        now = time.monotonic()
+        if (self.since is None or self.last is None or now-self.last > FRESH
+                or self.last-self.since < SOURCE_TIMEOUT_MS/1000. + .20):
+            return "正在确认上场发送器已退出"
+        return None
+
+
+def fsm_state(msg):
+    return getattr(getattr(msg, "fsm_state", None), "current_state", None)
+
+
+class PhysicalFeedback:
+    """The worker and --check use exactly the same telemetry and action gates."""
+    def __init__(self, source=None, *, retired_proof=None, wire_profile=None):
+        self.source = source
+        self.mc = self.odom = None
+        self.stamps = {}
+        self.attitudes = deque()
+        self.unique = False
+        self.wire_profile, self.profile_ok = wire_profile, False
+        self.rc = RcNeutral()
+        self.retired = RetiredSource(retired_proof)
+        self.rc_timeout = 1000
+        self.stand_since = self.still_since = None
+
+    def _new(self, key, msg):
+        ns = stamp_ns(msg)
+        if ns <= self.stamps.get(key, 0):
+            return False
+        self.stamps[key] = ns
+        return True
+
+    def _mc(self, msg):
+        if not self.profile_ok: return
+        if self._new(MC, msg):
+            src = msg.input_source
+            if self.retired.select(src.name, self.source):
+                self.rc.invalidate()
+            if self.mc and fsm_state(self.mc[1]) in (STABLE, MOVING) and fsm_state(msg) not in (STABLE, MOVING):
+                self.rc.invalidate()  # protection cannot clear and revive a held direction
+            if self.mc and self.mc[1].input_source.name != src.name:
+                old = self.mc[1].input_source.name
+                if old == self.source or src.name not in ("", "rc", self.source):
+                    self.rc.invalidate()       # Even a short takeover invalidates the old grip.
+            if src.name == "rc":
+                self.rc_timeout = src.timeout
+            now = time.monotonic()
+            if not (msg.body_status.value == 1 and msg.action_info.action_desc == "STAND_DEFAULT"
+                    and msg.action_info.status.value == 100 and msg.motion_status.player_state.value == 0
+                    and fsm_state(msg) == STABLE):
+                self.stand_since = None
+            elif self.stand_since is None or not self.mc or now-self.mc[0]>FRESH:
+                self.stand_since = now
+            self.mc = now, msg
+
+    def velocity_sample(self, msg):
+        if not self.profile_ok: return
+        if self.retired.traffic(msg, self.source): self.rc.invalidate()
+        self.rc.receive(msg)
+
+    def sample_graph(self, node):
+        self.unique = all(node.count_publishers(t) == 1 for t in (MC, ODOM))
+        matched = bool(self.unique and self.wire_profile and self.wire_profile.matches(node))
+        if self.profile_ok != matched:
+            self.profile_ok = matched
+            self.rc.invalidate()
+            self.mc = self.odom = self.stand_since = self.still_since = None
+            self.retired.since = self.retired.last = None
+            self.stamps.clear()
+            self.attitudes.clear()
+        if self.profile_ok and self.retired.name and not self.retired.veto:
+            publishers = {p.node_name for p in node.get_publishers_info_by_topic(VELOCITY)}
+            if self.retired.graph(publishers): self.rc.invalidate()
+
+    def rejection_frame(self):
+        if not self.mc: return {}
+        m = self.mc[1]
+        return dict(mc_stamp_ns=stamp_ns(m), body=m.body_status.value, mode=m.action_info.action_desc,
+                    status=m.action_info.status.value, fsm=fsm_state(m), player=m.motion_status.player_state.value,
+                    selected=m.input_source.name, own=self.source,
+                    vxy=self.odom[1] if self.odom else None, yaw_rate=self.odom[2] if self.odom else None)
+
+    def _odom(self, msg):
+        if not self.profile_ok: return
+        if not self._new(ODOM, msg):
+            return
+        old = self.odom
+        self.odom = None
+        if not old: self.attitudes.clear()
+        if (msg.header.frame_id, msg.child_frame_id) != ("leg_odom", "lidar_imu_chest_front"):
+            self.still_since = None
+            return
+        q = msg.pose.pose.orientation
+        v, w = msg.twist.twist.linear, msg.twist.twist.angular
+        pos = msg.pose.pose.position
+        if (not all(map(math.isfinite, (v.x,v.y,w.z,q.x,q.y,q.z,q.w,pos.x,pos.y)))
+                or abs(math.hypot(q.x,q.y,q.z,q.w)-1) > .025):
+            self.still_since = None
+            return
+        # The chest LiDAR IMU's X axis is almost vertical on this robot. Its
+        # absolute Euler yaw swings wildly during a step; angular.z also stays zero.
+        attitude = (q.x,q.y,q.z,q.w)
+        now, stamp = time.monotonic(), stamp_ns(msg)*1e-9
+        if old and now-old[0]>FRESH: self.attitudes.clear()
+        samples=self.attitudes
+        while samples and stamp-samples[0][0]>.30: samples.popleft()
+        samples.append((stamp,attitude))
+        # Use a short physical-time baseline so sensor noise isn't differentiated at 200 Hz.
+        while len(samples)>1 and stamp-samples[1][0]>=.16: samples.popleft()
+        rate=None
+        if stamp-samples[0][0]>=.12:
+            try: rate=heading_delta(samples[0][1],attitude)/(stamp-samples[0][0])
+            except ValueError:
+                samples.clear();self.still_since=None;return
+        self.odom = now, math.hypot(v.x,v.y), w.z, attitude, (pos.x,pos.y), rate
+        if not self.stationary(): self.still_since = None
+        elif self.still_since is None or not old or now-old[0]>FRESH: self.still_since=now
+
+    def stationary(self):
+        return (self.odom is not None and self.odom[1] < .025 and abs(self.odom[2]) < .04
+                and self.odom[5] is not None and abs(self.odom[5]) < .04)
+
+    def owns(self):
+        return bool(self.source and self.mc and self.mc[1].input_source.name == self.source)
+
+    def _running(self, fsm, mode):
+        if not self.profile_ok or not self.mc: return False
+        m = self.mc[1]
+        return (fsm_state(m) == fsm and m.action_info.action_desc == mode and m.action_info.status.value == 100
+                and m.body_status.value == 1 and m.motion_status.player_state.value == 0)
+
+    def moving_confirmed(self):
+        return self._running(MOVING, "LOCOMOTION_DEFAULT")
+
+    def entering_walk(self):
+        # This is not a general ready state or authority to initiate a command.
+        return (self.owns() and self._running(STABLE, "LOCOMOTION_DEFAULT")
+                and 0 <= time.monotonic()-self.mc[0] <= ENTRY_FRAME_AGE)
+
+    def standing_confirmed(self):
+        return self._running(STABLE, "STAND_DEFAULT")
+
+    def ready_reason(self, *, idle=False, gate="standby"):
+        now = time.monotonic()
+        if self.unique and not self.profile_ok: return "未匹配已核验的 X2 运控发布端，动作未开放"
+        if not self.unique or not self.mc or not self.odom or now-min(self.mc[0],self.odom[0]) > FRESH:
+            return "等待单台 X2 的新鲜运控和腿部里程计反馈"
+        m = self.mc[1]
+        if gate == "await_owner": gate = "drive_start" if self.owns() else "standby"
+        if gate not in ("standby","drive_start","drive","drive_settle","preset"): return "未知实机请求"
+        passive = gate in ("drive_start", "drive_settle") and self.owns() and not idle
+        locomotion = not idle and (passive or gate == "drive") and self.owns()
+        fsm = fsm_state(m)
+        if fsm == SAFE: return f"X2 运控报告 SAFE（{SAFE}），动作未放行"
+        if (m.body_status.value != 1 or not (m.action_info.status.value == 100 or (passive and m.action_info.status.value == 200))
+                or not (m.action_info.action_desc == "STAND_DEFAULT" or (locomotion and m.action_info.action_desc == "LOCOMOTION_DEFAULT"))):
+            return f"真机尚未确认站姿（姿态 {m.body_status.value}，模式 {m.action_info.action_desc}，状态 {m.action_info.status.value}）"
+        if not (fsm == STABLE or (fsm == MOVING and locomotion)):
+            return f"等待 X2 运控就绪（FSM={fsm}）"
+        src = m.input_source
+        prior = src.name not in ("", "rc", self.source)
+        if prior:
+            why = self.retired.reason(src)
+            if why: return why
+        if src.name == "rc" and not SDK_PRIORITY < src.priority <= 100: return "未确认遥控器优先级"
+        if not 0 < self.rc_timeout <= 10000: return "未确认遥控器的超时配置"
+        why = self.rc.reason(stamp_ns(m), self.rc_timeout)
+        if why: return why
+        if gate != "standby" and not self.owns():
+            return "预设需要本场已确认的控制源" if gate == "preset" else "本场未持有速度控制权"
+        if (idle or gate != "preset") and m.motion_status.player_state.value != 0:
+            return "等待机器人结束当前动作"
+        if gate == "drive" and not self.moving_confirmed():
+            return "未收到行走运行确认，不续发速度"
+        still_for = SOURCE_TIMEOUT_MS/1000. + .20 if prior else STILL_FOR
+        if (idle or prior) and (not self.stationary() or self.still_since is None or self.stand_since is None
+                     or min(self.mc[0]-self.stand_since, self.odom[0]-self.still_since) < still_for):
+            return "等待机器人持续站稳"
+        return None
+
+    def can_brake(self):
+        # A zero may affect other sources too. Do not send it over an operator takeover.
+        return (self.unique and self.profile_ok and self.owns() and fsm_state(self.mc[1]) in (STABLE, MOVING) and time.monotonic()-self.mc[0] <= FRESH
+                and self.rc.reason(stamp_ns(self.mc[1]), self.rc_timeout) is None)
+
+
+def external_velocity_readers(node):
+    # We now observe the velocity topic ourselves. Neither our own reader nor --check
+    # (or a second exhibit observer) is evidence that the robot has a receiver.
+    return sum(i.topic_type == "aimdk_msgs/msg/McLocomotionVelocity" and not i.node_name.startswith("malecns_")
+               for i in node.get_subscriptions_info_by_topic(VELOCITY))
