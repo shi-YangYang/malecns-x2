@@ -14,6 +14,7 @@ import time
 import uuid
 
 from .codec import observe_action
+from .drive import DIRECTIONS, Grip, HEADING_GUARD, LEASE_SECONDS, heading_tripped
 from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
 
 def load(path):
@@ -40,6 +41,7 @@ class LiveExhibit:
         self.state = dict(instance=uuid.uuid4().hex, brain="warming", sim="off", halted=False,
                           current=None, messages=[], graph=None, session=None, sim_error=None, catalog=MENU)
         self.journal = (self.output/"events.jsonl").open("x", buffering=1)
+        self.grip = None
         self.stop_flag = threading.Event()
         self.closing = threading.Event()
         self.proc = self.simroot = self.case = self.active = self.worker = None
@@ -127,6 +129,7 @@ class LiveExhibit:
     def _monitor(self):
         while not self.closing.wait(.25):
             with self.cv:
+                self._expire_drive()
                 proc,root=self.proc,self.simroot
                 if proc is None: continue
                 if proc.poll() is not None:
@@ -149,8 +152,47 @@ class LiveExhibit:
         return (self.state["brain"]=="ready" and self.state["sim"]=="ready" and self.proc is not None
                 and self.proc.poll() is None and not (self.simroot/"shutdown").exists() and not self.closing.is_set())
 
-    def submit(self,cue,rid):
+    def _end_drive(self, reason):
+        # Caller owns cv. A release is not the independent, session-latching Stop.
+        g=self.grip
+        if not g or g.ended: return
+        g.ended=reason
+        atomic(self.case/"drive-end.json",dict(id=self.active,reason=reason))
+        cur=self.state["current"]
+        if cur["phase"] in ("stimulus","decoded","sent","measured"):
+            cur.update(phase="stopping",stop_reason=reason)
+            self._event("release",self.active,reason=reason)
+        self.cv.notify_all()
+
+    def _expire_drive(self):
+        if self.grip and not self.grip.ended and time.monotonic() >= self.grip.until:
+            self._end_drive("expired")
+
+    def renew_drive(self,rid,key,seq):
+        if type(seq) is not int or not 0 < seq <= 2**53-1: raise ValueError("无效的按住序号")
+        with self.cv:
+            self._expire_drive()
+            g=self.grip
+            if (rid!=self.active or not g or g.key!=key or g.ended or self.stop_flag.is_set()
+                    or not self._available() or self.state["halted"] or seq<=g.seq):
+                return False
+            g.seq=seq; g.until=time.monotonic()+LEASE_SECONDS
+            atomic(self.case/"drive-lease.json",dict(id=rid,seq=seq,until=g.until))
+            self.cv.notify_all()
+            return True
+
+    def release_drive(self,rid,key):
+        with self.cv:
+            if rid!=self.active or not self.grip or self.grip.key!=key: return False
+            self._expire_drive()
+            self._end_drive("release")
+            return True
+
+    def submit(self,cue,rid,*,grip=None):
         if cue not in ACTIONS or not re.fullmatch("[a-f0-9]{32}",rid): raise ValueError("无效的互动请求")
+        if ((cue in DIRECTIONS) != (grip is not None)
+                or grip is not None and (not isinstance(grip,str) or not re.fullmatch("[a-f0-9]{32}",grip))):
+            raise ValueError("方向键需要按住；手势只需点按")
         with self.cv:
             if rid in self.seen:
                 if self.seen[rid] != cue: raise Unavailable("该互动编号已用于另一种刺激")
@@ -158,6 +200,7 @@ class LiveExhibit:
             if not self._available() or self.active or self.state["halted"]:
                 raise Unavailable("仿真未就绪、正在执行，或已停止")
             self.seen[rid]=cue; self.active=rid; self.stop_flag.clear(); self.last_use=time.monotonic()
+            self.grip=Grip(grip,time.monotonic()+LEASE_SECONDS) if grip is not None else None
             self.case=self.simroot/"requests"/rid; self.case.mkdir()
             self.state["current"]=dict(id=rid,cue=cue,phase="stimulus",frames=[],decoded=None,feedback=None)
             self._event("stimulus",rid,cue=cue,session=self.state["session"])
@@ -184,24 +227,32 @@ class LiveExhibit:
 
     def _interact(self,rid,cue,case,root):
         dispatched=False
+        def cancelled():
+            with self.cv:
+                self._expire_drive()
+                return self.stop_flag.is_set() or bool(self.grip and self.grip.ended)
         def frame(sample):
             with self.cv:
-                if self.stop_flag.is_set(): raise InterruptedError()
+                if cancelled(): raise InterruptedError()
                 self.state["current"]["frames"].append(sample)
                 self._event("activity",rid,**sample)
         try:
-            decoded,details,trace=observe_action(self.brain,self.decoder,cue,on_frame=frame,cancelled=self.stop_flag.is_set)
+            decoded,details,trace=observe_action(self.brain,self.decoder,cue,on_frame=frame,cancelled=cancelled)
             with self.cv:
+                # Delayed press/ACK or release overtaking it can never wake a moving body.
+                while self.grip and not self.grip.seq and not cancelled():
+                    self.cv.wait(max(0.,self.grip.until-time.monotonic()))
+                if cancelled(): raise InterruptedError()
                 cur=self.state["current"]
                 cur.update(decoded=decoded,phase="decoded",symbols=details["symbols"])
                 self._event("decoded",rid,decoded=decoded,**details)
-                if self.stop_flag.is_set(): raise InterruptedError()
                 if decoded!=cue or not qualified(decoded,details):
                     self._finish(rid,"held","这次输入没有形成与请求一致的信号，没有发送动作。");return
                 if not self._available(): raise Unavailable("仿真已离线，未发送动作")
                 decision=dict(schema="malecns.live-decision.v2",session=self.state["session"],request_id=rid,
                               decoded=decoded,intent=intent_for(decoded),**details,
                               graph_sha256=self.brain.graph_hash,created_mono=time.monotonic(),activity=trace)
+                if self.grip: decision["control"]="hold"
                 atomic(case/"decision.json",decision)
                 atomic(root/"next.json",dict(session=self.state["session"],request_id=rid))
                 dispatched=True;cur["phase"]="sent"
@@ -209,7 +260,9 @@ class LiveExhibit:
                 self._message(rid,f"收到啦！我把「{ACTIONS[decoded]['label']}」的信号传给机器人了。")
             self._await_feedback(rid,case,root,decoded)
         except InterruptedError:
-            with self.cv: self._finish(rid,"cancelled","这次刺激已停止，未发送动作。")
+            with self.cv:
+                end=self.grip.ended if self.grip and not self.stop_flag.is_set() else None
+                self._finish(rid,"cancelled","按住已结束，未发送动作。" if end else "这次刺激已停止，未发送动作。",end=end)
         except Exception as e:
             with self.cv:
                 if dispatched:
@@ -218,7 +271,7 @@ class LiveExhibit:
                 self._finish(rid,"failed",str(e))
         finally:
             with self.cv:
-                self.active=None; self.case=None; self.last_use=time.monotonic()
+                self.active=None; self.case=None; self.grip=None; self.last_use=time.monotonic()
                 self.cv.notify_all()
 
     def _await_feedback(self,rid,case,root,decoded):
@@ -234,8 +287,16 @@ class LiveExhibit:
                     last=msg["t"]
                     with self.cv:
                         cur=self.state["current"]; cur["feedback"]=msg
+                        if msg.get("drive_end")==HEADING_GUARD:
+                            if not self.grip or decoded not in ("forward","backward") or not heading_tripped(msg.get("trip_yaw_rad")):
+                                raise RuntimeError("本次偏航保护反馈无效")
+                            if not self.stop_flag.is_set():
+                                self._end_drive(HEADING_GUARD)  # revoke the held input while braking
+                        if self.grip and not self.grip.ended and not self.stop_flag.is_set():
+                            deadline=time.monotonic()+47  # only fresh bridge feedback extends supervision
                         moved=(msg.get("measured",False) if decoded in PRESETS else
                                msg["forward_m"]>.015 if decoded=="forward" else
+                               msg["forward_m"]<-.015 if decoded=="backward" else
                                msg["yaw_deg"]>2 if decoded=="left" else
                                msg["yaw_deg"]< -2 if decoded=="right" else False)
                         if moved and cur["phase"]=="sent": cur["phase"]="measured"
@@ -244,6 +305,9 @@ class LiveExhibit:
         done=load(case/"done.json")
         if done["request_id"]!=rid: raise RuntimeError("动作终态编号不一致")
         with self.cv:
+            if (not done["started"] and self.grip and not self.stop_flag.is_set()
+                    and done.get("drive_end") in ("release","expired")):
+                self._finish(rid,"cancelled","按住已结束，未发送运动指令。",end=done["drive_end"]); return
             if not done["started"] and self.stop_flag.is_set():
                 self._finish(rid,"cancelled","这次动作在发出前已停止。"); return
             if decoded in PRESETS:
@@ -251,22 +315,54 @@ class LiveExhibit:
                 return
             if not (case/"base-feedback.json").is_file(): raise RuntimeError("缺少本次仿真身体反馈")
             body=load(case/"base-feedback.json")
-            if (self.stop_flag.is_set() and body["interrupted"] and
-                    (body["final_stop"] or not body["sent_motion"])):
+            if body.get("request_id")!=rid: raise RuntimeError("动作身体回执编号不一致")
+            interrupted=(body["interrupted"] or
+                         (self.grip and body.get("drive_end") in ("release","expired")))
+            if self.stop_flag.is_set() and interrupted and (body["final_stop"] or not body["sent_motion"]):
                 self._finish(rid,"stopped","仿真里程计与运控已确认停稳。" if body["final_stop"]
                              else "停止已生效，本次没有发出运动指令。",stopped=body["final_stop"]);return
+            if decoded in DIRECTIONS:
+                self._drive_result(rid,decoded,done,body)
+                return
             rows=body["actions"]
             if (done["exit_code"]!=0 or body["failure"] or not body["final_stop"] or len(rows)!=1
                     or rows[0]["skill"]!=BASE[decoded]["skill"] or not rows[0]["passed"] or not rows[0]["stopped"]):
                 raise RuntimeError("仿真未确认动作完成："+str(body.get("failure") or "无终态"))
             r=rows[0]; forward=r["forward_m"]; yaw=math.degrees(r["yaw_rad"])
-            if decoded=="idle":
-                summary=f"我保持静止，停稳观测期间平面漂移 {math.hypot(forward,r['lateral_m'])*1000:.1f} 毫米。"
-            elif decoded=="forward":
-                summary=f"我向前走了 {forward:.2f} 米，停稳了。"
-            else:
-                summary=f"我向{'左' if decoded=='left' else '右'}转了 {abs(yaw):.1f}°，停稳了。"
+            summary=f"我保持静止，停稳观测期间平面漂移 {math.hypot(forward,r['lateral_m'])*1000:.1f} 毫米。"
             self._finish(rid,"completed",summary,forward_m=forward,yaw_deg=yaw,stopped=True)
+
+    def _drive_result(self,rid,key,done,body):
+        end=body.get("drive_end")
+        if (done["exit_code"]!=0 or body["failure"] or end not in ("release","expired",HEADING_GUARD)
+                or body.get("request_id")!=rid or (body["sent_motion"] and not body["final_stop"])):
+            raise RuntimeError("仿真未确认收步："+str(body["failure"] or "缺少停稳反馈"))
+        if end==HEADING_GUARD and (key not in ("forward","backward") or done.get("started") is not True
+                or body["sent_motion"] is not True or body["final_stop"] is not True
+                or not heading_tripped(body.get("trip_yaw_rad"))):
+            raise RuntimeError("本次偏航保护缺少有效的里程计证据")
+        if not body["sent_motion"]:
+            self._finish(rid,"cancelled","没有发出运动指令。",end=end); return
+        row,=body["actions"]
+        if row["skill"]!=BASE[key]["skill"] or row["stopped"] is not True:
+            raise RuntimeError("方向或停稳回执不匹配")
+        f,side,yaw=row["forward_m"],row["lateral_m"],math.degrees(row["yaw_rad"])
+        if not all(math.isfinite(x) for x in (f,side,yaw)): raise RuntimeError("无效的里程计反馈")
+        metrics=dict(end=end,stopped=True,forward_m=f,lateral_m=side,yaw_deg=yaw)
+        if end==HEADING_GUARD:
+            self._finish(rid,"stopped","偏航保护已收步，运控和里程计已确认停稳。",
+                         **metrics,trip_yaw_rad=body["trip_yaw_rad"]); return
+        if end=="expired":
+            # A short stride may sway the other way during braking. A lost grip is
+            # not a successful direction claim, and is not loss of the simulator.
+            self._finish(rid,"stopped","按住信号已中断，仿真已确认停稳。",**metrics); return
+        signed={"forward":f,"backward":-f,"left":yaw,"right":-yaw}[key]
+        noise=.015 if key in ("forward","backward") else 2.
+        if signed < -noise:
+            self._finish(rid,"failed","仿真已停稳，但运动方向与读出不一致。",**metrics); return
+        if signed<=noise:
+            self._finish(rid,"stopped","按住结束，仿真已停稳。",**metrics); return
+        self._finish(rid,"completed","里程计已确认运动方向和停稳。",**metrics)
 
     def _preset_result(self,rid,case,key,done):
         if not (case/"preset-feedback.json").is_file():
@@ -301,10 +397,15 @@ class LiveExhibit:
         key=cur.get("decoded")
         if phase=="completed" and key=="forward":
             line=f"机器人往前走了 {metrics['forward_m']*100:.0f} 厘米，站稳了！"
+        elif phase=="completed" and key=="backward":
+            line=f"机器人往后退了 {-metrics['forward_m']*100:.0f} 厘米，站稳了！"
         elif phase=="completed" and key in ("left","right"):
             line=f"机器人向{'左' if key=='left' else '右'}转了 {abs(metrics['yaw_deg']):.0f}°，站稳了！"
         elif phase=="completed" and key=="idle": line="机器人站稳了。"
         elif phase=="completed" and key in PRESETS: line=f"看，机器人做完了「{PRESETS[key]['label']}」！"
+        elif metrics.get("end")==HEADING_GUARD and not self.state["halted"]: line="我有点走偏了，已经站稳。松开方向键，再按就能继续。"
+        elif metrics.get("end")=="expired": line="按住信号中断了，我停下来了。" if metrics.get("stopped") else "按住信号中断了，这次没有启动。"
+        elif phase=="cancelled" and metrics.get("end")=="release": line="松手了，这次没有启动。"
         elif phase=="stopped" and metrics.get("stopped"): line="收到，机器人已经停稳了。"
         elif phase in ("stopped","cancelled"): line="这次动作取消了。"
         elif phase=="held": line="这次信号没听清，机器人没有动。"

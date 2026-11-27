@@ -15,7 +15,8 @@
     {"key": "forward", "label": "前进", "intent": ["advance", 1], "skill": "ADVANCE"},
     {"key": "left", "label": "左转", "intent": ["turn", 1], "skill": "TURN_LEFT"},
     {"key": "right", "label": "右转", "intent": ["turn", -1], "skill": "TURN_RIGHT"},
-    {"key": "idle", "label": "保持静止", "intent": ["hold", 0], "skill": "HOLD"}
+    {"key": "backward", "label": "倒退", "intent": ["advance", -1], "skill": "RETREAT"},
+    {"key": "idle", "label": "保持静止", "intent": ["hold", 0], "skill": "HOLD", "diagnostic": true}
   ],
   "presets": [
     {

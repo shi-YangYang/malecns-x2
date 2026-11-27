@@ -130,6 +130,11 @@ for (const s of [-1,1]) {
   wings.push({faces,lines,middle:rows[6][2]});
 }
 
+// Frame the mesh once around a fixed pivot between the wing fan and the body.
+// The bounding sphere fits every orientation, including the wingtips on a narrow display.
+const pivotZ = -.44;
+const orbitRadius = V.reduce((r,[x,y,z])=>Math.max(r,Math.hypot(x,y,z-pivotZ)),0);
+
 /** All camera rotations come from the brain. The fly needs no animation loop. */
 export function createFlyModel(canvas) {
   const ctx=canvas.getContext("2d");
@@ -189,25 +194,20 @@ export function createFlyModel(canvas) {
       const width=Math.max(1,Math.round(canvas.clientWidth*density)), height=Math.max(1,Math.round(canvas.clientHeight*density));
       if (w!==width || h!==height) {
         canvas.width=w=width;canvas.height=h=height;
+        scale=.47*Math.min(w,h)/orbitRadius;
         pixels=ctx.createImageData(w,h);data=pixels.data;depth=new Float32Array(w*h);
       } else if (yaw===lastYaw && pitch===lastPitch) return;
       lastYaw=yaw;lastPitch=pitch;data.fill(0);depth.fill(-Infinity);
-      let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+      const ox=w*.5, oy=h*.5;
       for (let i=0;i<V.length;i++) {
-        const [x,y,rawZ,nx,ny,nz]=V[i], z=rawZ+.11;
-        const sx=x*cy+z*sy, dz=-x*sy+z*cy, v=y*cp-dz*sp, front=y*sp+dz*cp;
-        const perspective=1/(1-.10*front), u=sx*perspective, up=v*perspective;
-        tx[i]=u;ty[i]=-up;tz[i]=front;
-        minX=Math.min(minX,u);maxX=Math.max(maxX,u);minY=Math.min(minY,-up);maxY=Math.max(maxY,-up);
+        const [x,y,rawZ,nx,ny,nz]=V[i], z=rawZ-pivotZ;
+        const sx=x*cy+z*sy, dz=-x*sy+z*cy, v=y*cp-dz*sp;
+        // Orthographic in the inset: depth controls occlusion, not magnification.
+        tx[i]=ox+sx*scale;ty[i]=oy-v*scale;tz[i]=y*sp+dz*cp;
         const mx=nx*cy+nz*sy, mz=-nx*sy+nz*cy, my=ny*cp-mz*sp, f=ny*sp+mz*cp;
         light[i]=.54+.46*Math.max(0,-.40*mx+.72*my+.57*f)+.12*Math.max(0,.82*mx-.22*my+.33*f);
         sheen[i]=Math.pow(Math.max(0,-.225*mx+.407*my+.885*f),19);
       }
-      scale=Math.min(w*.40,h*.51,w*.92/(maxX-minX),h*.90/(maxY-minY));
-      // Fixed framing normally; nudge only at extremes to keep every wingtip in view.
-      const ox=Math.max(w*.04-minX*scale,Math.min(w*.96-maxX*scale,w*.50));
-      const oy=Math.max(h*.05-minY*scale,Math.min(h*.95-maxY*scale,h*.48));
-      for (let i=0;i<V.length;i++) {tx[i]=ox+tx[i]*scale;ty[i]=oy+ty[i]*scale;}
       for (const f of body) face(f,false);
       for (const seg of details) line(seg);
       const first=tz[wings[0].middle]<=tz[wings[1].middle]?0:1;

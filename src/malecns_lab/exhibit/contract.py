@@ -5,13 +5,15 @@ from pathlib import Path
 import re
 import time
 
+from .drive import DIRECTIONS
 from .codec import IDLE_NORM_LIMIT, symbols_for
 
 CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text())
 BASE = {item["key"]: item for item in CATALOG["base"]}
 PRESETS = {item["key"]: item for item in CATALOG["presets"]}
 ACTIONS = {**BASE, **PRESETS}
-MENU = [dict(key=k, label=v["label"], group=v.get("group", "基础动作")) for k, v in ACTIONS.items()]
+MENU = [dict(key=k, label=v["label"], group=v.get("group", "基础动作"))
+        for k, v in ACTIONS.items() if not v.get("diagnostic")]
 
 
 def intent_for(key):
@@ -47,6 +49,7 @@ def read_decision(root, rid):
     if (case.resolve().parent != root / "requests" or d.get("schema") != "malecns.live-decision.v2"
             or d.get("session") != reg["session_id"] or d.get("request_id") != rid
             or d.get("graph_sha256") != reg["graph_sha256"] or not qualified(d.get("decoded"), d)
+            or d.get("control") != ("hold" if d["decoded"] in DIRECTIONS else None)
             or d.get("intent") != intent_for(d["decoded"])
             or not 0 <= time.monotonic() - d["created_mono"] < 5):
         raise ValueError("Foreign, expired or unqualified brain decision")

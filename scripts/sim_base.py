@@ -1,4 +1,4 @@
-"""Finite, odometry-gated base motions. Only run inside the dedicated official X2 simulator."""
+"""Hold-to-drive interaction and finite offline diagnostics with measured stopping. Only run inside the dedicated official X2 simulator."""
 import argparse
 import json
 import math
@@ -7,6 +7,35 @@ from pathlib import Path
 import re
 import signal
 import time
+
+
+LINEAR_SIGN = {"ADVANCE": 1, "RETREAT": -1}
+
+
+def request_motion(core, skill, ttl):
+    if skill != "RETREAT":
+        return core.request_velocity(skill, 1., ttl)
+    # The private transport calls its guarded segment state "FORWARD" even for turns.
+    # Give that state an explicit signed target, without changing transport or SDK.
+    if not 0 < ttl <= 2.:
+        core.request_stop("invalid_retreat_ttl", failure=True)
+        return False
+    core.base_motion_requested = True
+    core.target = (-.30, 0., 0.)
+    return core.request_forward(ttl)
+
+
+def measured_motion(skill, forward, lateral, angle):
+    if skill in LINEAR_SIGN:
+        travel = LINEAR_SIGN[skill] * forward
+        return travel > .10 and abs(lateral) < travel and abs(angle) < .5
+    if skill in ("TURN_LEFT", "TURN_RIGHT"):
+        return (angle if skill == "TURN_LEFT" else -angle) >= .20
+    return skill == "HOLD" and math.hypot(forward, lateral) < .025 and abs(angle) < .035
+
+
+class EndGrip(Exception):
+    """Normal release or dead-man expiry, not a failed motion."""
 
 
 def main():
@@ -26,7 +55,7 @@ def main():
             or not Path(f"/proc/{int(startup['simulator_pid'])}").exists()):
         raise ValueError("Missing owned and reset official simulator")
     session = root
-    decision = None
+    decision = permit = None
     if args.request:
         if (not re.fullmatch(r"[0-9a-f]{32}", args.request) or registration.get("mode") != "interactive"
                 or startup["process_identity"].get("translated") is not False):
@@ -34,12 +63,15 @@ def main():
         import sys
         sys.path.insert(0, "/")
         from exhibit.contract import BASE, read_decision
+        from exhibit.drive import DIRECTIONS, HEADING_GUARD, RenewedVelocity, SimPermit, straight_steering
         decision, root = read_decision(session, args.request)
+        if decision["decoded"] in DIRECTIONS:
+            permit = SimPermit(root, args.request)
         skill = BASE[decision["decoded"]]["skill"]
         actions = [skill]
     else:
         actions = registration["decoded_skills"]
-    if not actions or any(a not in ("ADVANCE", "TURN_LEFT", "TURN_RIGHT", "HOLD") for a in actions):
+    if not actions or any(a not in (*LINEAR_SIGN, "TURN_LEFT", "TURN_RIGHT", "HOLD") for a in actions):
         raise ValueError("Unsupported base intent")
 
     import rclpy
@@ -59,6 +91,9 @@ def main():
     interrupt_state = None
     origin = None
     last_snapshot = 0.
+    last_yaw = None
+    total_turn = 0.
+    drive_end = trip_yaw = None
     stream = (root/"base-samples.jsonl").open("x", buffering=1)
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -67,18 +102,33 @@ def main():
     pub = node.create_publisher(McLocomotionVelocity, "/aima/mc/locomotion/velocity", 10)
 
     def publish(value):
+        nonlocal sent_motion
+        if permit and value != ZERO and (not permit.read() or cancelled or (root/"sim-stop").exists()):
+            value = ZERO
         msg = McLocomotionVelocity()
         msg.header.stamp = node.get_clock().now().to_msg()
         msg.source = SOURCE
         msg.forward_velocity, msg.lateral_velocity, msg.angular_velocity = value
         pub.publish(msg)
+        if value != ZERO: sent_motion = True
+        return value
 
-    core = VelocityCore(publish, fixed_turn=True, feedback_turn=True,
+    core_type = VelocityCore
+    if permit:
+        class HeldCore(RenewedVelocity, VelocityCore):
+            pass
+        core_type = HeldCore
+    core = core_type(publish, fixed_turn=True, feedback_turn=True,
                         turn_velocities={"TURN_LEFT": .8, "TURN_RIGHT": -.8})
     def odom(msg):
+        nonlocal last_yaw, total_turn
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         v, w = msg.twist.twist.linear, msg.twist.twist.angular
-        core.update_odom((p.x, p.y, p.z), (q.x, q.y, q.z, q.w), (v.x, v.y, v.z), (w.x, w.y, w.z))
+        ok = core.update_odom((p.x, p.y, p.z), (q.x, q.y, q.z, q.w), (v.x, v.y, v.z), (w.x, w.y, w.z))
+        if ok and permit and last_yaw is not None:
+            current = yaw(core.odom.quaternion)
+            total_turn += angle_delta(current, last_yaw)
+            last_yaw = current
     def mc(msg):
         core.update_mc(msg.input_source.name, msg.action_info.action_desc,
                        msg.body_status.value, msg.action_info.status.value)
@@ -87,7 +137,7 @@ def main():
     core.arm()
 
     def tick(stopping=False):
-        nonlocal interrupt_state, last_snapshot
+        nonlocal interrupt_state, last_snapshot, trip_yaw
         tic = time.monotonic()
         for i in range(64):
             if time.monotonic()-tic >= .009:
@@ -100,6 +150,19 @@ def main():
                                    pos=core.odom.position if core.odom else None)
             core.request_stop("independent_sim_stop")
             raise InterruptedError("independent_sim_stop")
+        if permit and not stopping:
+            until = permit.read()
+            if not until: raise EndGrip(permit.ended)
+            if core.intent_deadline is not None and not core.follow_permit(until):
+                raise EndGrip("expired")  # never restart an expired motor segment
+            if origin and active in LINEAR_SIGN and core.intent_deadline is not None:
+                trim = straight_steering(total_turn)
+                if trim is None:
+                    if not sent_motion or core.failures or core.ready_reason() is not None:
+                        raise RuntimeError("Unhealthy motion at heading limit")
+                    trip_yaw = total_turn
+                    raise EndGrip(HEADING_GUARD)  # brake before another nonzero publish
+                core.target = (core.target[0], 0., trim)
         result = core.tick()
         o = core.odom
         if o is not None:
@@ -110,8 +173,10 @@ def main():
                 x,y,h = origin
                 dx,dy = o.position[0]-x,o.position[1]-y
                 snap = dict(request_id=args.request, t=tic, forward_m=dx*math.cos(h)+dy*math.sin(h),
-                            yaw_deg=math.degrees(angle_delta(yaw(o.quaternion), h)), state=core.state,
+                            yaw_deg=math.degrees(total_turn if permit else angle_delta(yaw(o.quaternion), h)), state=core.state,
                             v_m_s=math.hypot(*o.linear[:2]), yaw_rate=o.angular[2])
+                if trip_yaw is not None:
+                    snap.update(drive_end=HEADING_GUARD, trip_yaw_rad=trip_yaw)
                 (root/"feedback.tmp").write_text(json.dumps(snap, allow_nan=False))
                 (root/"feedback.tmp").replace(root/"feedback.json")
                 last_snapshot = tic
@@ -136,13 +201,28 @@ def main():
     try:
         client = node.create_client(SetMcInputSource, "/aimdk_5Fmsgs/srv/SetMcInputSource")
         wait(client.service_is_ready, 10, "MC registration unavailable")
+        if permit:
+            # Service discovery can precede the data/reply endpoints on a cold MC.
+            wait(lambda: core.odom is not None and core.mc is not None, 3, "No live MC/odometry")
         for op in (McInputAction.INPUTACTION_ADD, McInputAction.INPUTACTION_ENABLE):
-            r = SetMcInputSource.Request()
-            r.request.header.stamp = node.get_clock().now().to_msg()
-            r.action.value = op
-            r.input_source.name, r.input_source.priority, r.input_source.timeout = SOURCE, 40, 1000
-            future = client.call_async(r)
-            wait(future.done, 3, "Registration timed out")
+            for attempt in range(2 if permit else 1):
+                r = SetMcInputSource.Request()
+                r.request.header.stamp = node.get_clock().now().to_msg()
+                r.action.value = op
+                r.input_source.name, r.input_source.priority, r.input_source.timeout = SOURCE, 40, 1000
+                future = client.call_async(r)
+                if not permit:
+                    wait(future.done, 3, "Registration timed out")
+                else:
+                    deadline = min(decision["created_mono"] + 4.8,
+                                   time.monotonic() + (1.25 if attempt == 0 else 2.5))
+                    while not future.done() and time.monotonic() < deadline:
+                        tick()  # zero only; release/expiry still aborts admission
+                if future.done(): break
+                future.cancel()
+                if attempt or time.monotonic() >= decision["created_mono"] + 4.8:
+                    raise TimeoutError("Registration timed out")
+                print("Retrying input-source registration before motion", flush=True)
             if future.result().response.header.code == 0:
                 break
         else:
@@ -155,17 +235,27 @@ def main():
                 raise InterruptedError("Motion admission expired or stopped")
             xy, heading = core.odom.position[:2], yaw(core.odom.quaternion)
             origin = (*xy, heading)
+            if permit: last_yaw = heading
             def displacement():
                 dx, dy = (core.odom.position[i]-xy[i] for i in range(2))
                 return (dx*math.cos(heading)+dy*math.sin(heading), -dx*math.sin(heading)+dy*math.cos(heading),
-                        angle_delta(yaw(core.odom.quaternion), heading))
+                        total_turn if permit else angle_delta(yaw(core.odom.quaternion), heading))
+            if permit:
+                remaining = permit.read() - time.monotonic()
+                if remaining <= 0: raise EndGrip(permit.ended or "expired")
+                if not request_motion(core, active, remaining):
+                    raise RuntimeError("Hold admission failed: "+core.reason)
+                while True:
+                    tick()  # only fresh press events extend authority
+                    f, side, angle = displacement()
+                    if active.startswith("TURN_") and math.hypot(f,side) > .40:
+                        raise RuntimeError("Unexpected cross-axis drift while driving")
             if active != "HOLD":
                 turn = active.startswith("TURN_")
                 direction = -1 if active == "TURN_RIGHT" else 1
-                budget = 4. if turn else 1.4
-                if not core.request_velocity(active, 1., budget+.15):
+                budget = 4. if turn else 1.8 if active == "RETREAT" else 1.4
+                if not request_motion(core, active, budget+.15):
                     raise RuntimeError("Motion not admitted: "+core.reason)
-                sent_motion = True
                 while time.monotonic()-start < budget:
                     tick()
                     f, side, angle = displacement()
@@ -175,7 +265,7 @@ def main():
                     if (math.hypot(f,side) > (0.40 if turn else .8)
                             or abs(angle) > (1.35 if turn else .5)):
                         raise RuntimeError("Exceeded simulation motion envelope")
-                    if (turn and angle*direction >= .65) or (not turn and f >= .32):
+                    if (turn and angle*direction >= .65) or (not turn and f*LINEAR_SIGN[active] >= .32):
                         break
             core.request_stop("zero_and_observe")
             # A visible HOLD is confirmed by new stationary samples, not by sending zero.
@@ -191,15 +281,16 @@ def main():
             else:
                 wait(stopped, 14, "Stop not confirmed by odometry and MC")
             f, side, angle = displacement()
-            ok = (f > .10 and abs(side) < f) if active == "ADVANCE" else (
-                 (angle if active == "TURN_LEFT" else -angle) >= .20
-                 if active.startswith("TURN_") else math.hypot(f,side)<.025 and abs(angle)<.035)
+            ok = measured_motion(active, f, side, angle)
             records.append(dict(skill=active, start=start, end=time.monotonic(), forward_m=f,
                 lateral_m=side, yaw_rad=angle, stopped=stopped() or (not sent_motion and standing()),
                 passed=bool(ok)))
             print(records[-1], flush=True)
             if not ok:
                 raise RuntimeError("Final measured direction/displacement did not match "+active)
+    except EndGrip as end:
+        drive_end = str(end)
+        last_snapshot = 0.  # report autonomous braking on the first stop tick
     except Exception as exc:
         failure = repr(exc)
     finally:
@@ -212,8 +303,14 @@ def main():
         except Exception as exc:
             failure = failure or repr(exc)
         publish(ZERO)
+        if trip_yaw is not None and (core.failures or not stopped() or not standing()):
+            failure = failure or "Heading guard stop not confirmed by healthy MC and odometry"
+        if permit and drive_end and sent_motion and origin and core.odom:
+            f, side, angle = displacement()
+            records.append(dict(skill=active, start=start, end=time.monotonic(), forward_m=f,
+                                lateral_m=side, yaw_rad=angle, stopped=stopped()))
         (root/"base-feedback.json").write_text(json.dumps(dict(actions=records, failure=failure, interrupted=interrupt_state,
-            sent_motion=sent_motion,
+            sent_motion=sent_motion, drive_end=drive_end, trip_yaw_rad=trip_yaw, request_id=args.request,
             closed_at=time.monotonic(),
             final_stop=stopped() if sent_motion else standing()), indent=2, allow_nan=False))
         stream.close()

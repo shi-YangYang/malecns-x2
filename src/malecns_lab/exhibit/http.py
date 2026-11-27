@@ -4,14 +4,16 @@ from __future__ import annotations
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 from pathlib import Path
 import secrets
 from urllib.parse import urlsplit, parse_qs
 
+from .drive import DIRECTIONS
 from .live import Unavailable
 
 WEB=Path(__file__).with_name("web")
-STATIC={"app.js":"text/javascript","atlas.js":"text/javascript","atlas.json":"application/json",
+STATIC={"drive-pad.js":"text/javascript","app.js":"text/javascript","atlas.js":"text/javascript","atlas.json":"application/json",
         "fly-model.js":"text/javascript","brain-gl.js":"text/javascript",
         "atlas-explorer.js":"text/javascript","lens-map.js":"text/javascript",
         "atlas-guide.js":"text/javascript","neurite-view.js":"text/javascript","morphologies.json":"application/json",
@@ -85,10 +87,17 @@ class Handler(BaseHTTPRequestHandler):
             body=json.loads(self.rfile.read(length))
             if not isinstance(body,dict): raise ValueError("请求格式不符")
             app=self.server.app
-            if self.path=="/api/cue":
-                cue,rid=body.get("cue"),body.get("id")
-                if not isinstance(cue,str) or not isinstance(rid,str): raise ValueError("缺少刺激或请求编号")
-                fresh=app.submit(cue,rid)
+            if self.path in ("/api/cue","/api/press","/api/renew","/api/release"):
+                rid,key=body.get("id"),body.get("grip")
+                if not isinstance(rid,str) or not re.fullmatch("[a-f0-9]{32}",rid): raise ValueError("无效编号")
+                if self.path!="/api/cue" and (not isinstance(key,str) or not re.fullmatch("[a-f0-9]{32}",key)):
+                    raise ValueError("无效的按键")
+                if self.path=="/api/renew": return self.reply(200,{"live":app.renew_drive(rid,key,body.get("seq"))})
+                if self.path=="/api/release": return self.reply(200,{"matched":app.release_drive(rid,key)})
+                cue=body.get("cue")
+                if not isinstance(cue,str) or (cue in DIRECTIONS)!=(self.path=="/api/press"):
+                    raise ValueError("方向键需要按住")
+                fresh=app.submit(cue,rid,grip=key if self.path=="/api/press" else None)
                 return self.reply(202 if fresh else 200,{"request_id":rid,"new":fresh})
             if self.path=="/api/stop": return self.reply(200,{"request_id":app.stop()})
             if self.path=="/api/resume": app.resume(); return self.reply(200,{"ok":True})

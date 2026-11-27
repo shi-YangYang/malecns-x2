@@ -16,6 +16,7 @@ _ALPHABET = {"F": "forward", "L": "left", "R": "right", "W": "wave", "I": "idle"
 # left/right/both where a gesture is offered for different arms.
 _WORDS = {
     "forward": "F", "left": "L", "right": "R", "wave": "W", "idle": "I",
+    "backward": "LR",  # A complete two-symbol frame, never silence or a sign flip on F.
     "preset_1001_1": "FFL", "preset_1001_2": "FFR",  # raise arm
     "preset_1002_1": "WWL",                         # left wave; 'wave' is right
     "preset_1003_1": "FLL", "preset_1003_2": "FLR",  # handshake

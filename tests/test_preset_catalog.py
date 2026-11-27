@@ -31,7 +31,8 @@ class PresetCatalog(unittest.TestCase):
         manual = ROOT / source["sdk_document"]
         self.assertEqual(hashlib.sha256(manual.read_bytes()).hexdigest(), source["document_versions"]["1.0.0"])
         self.assertEqual([(p["label"], p["motion"], p["area"]) for p in presets], list(document_rows(manual)))
-        self.assertEqual([p["key"] for p in base], ["forward", "left", "right", "idle"])
+        self.assertEqual([p["key"] for p in base if not p.get("diagnostic")], ["forward", "left", "right", "backward"])
+        self.assertEqual([p["key"] for p in base if p.get("diagnostic")], ["idle"])
         self.assertEqual(len({p["key"] for p in base + presets}), len(base) + len(presets))
         self.assertEqual([(p["motion"], p["area"]) for p in presets if p["key"] == "wave"], [(1002, 2)])
         for p in presets:

@@ -26,6 +26,13 @@ class TemporalReadout(unittest.TestCase):
         self.assertEqual(info["symbols"], ["forward", "left", "left"])
         self.assertEqual([r["segment"] for r in trace], [1, 2, 3])
 
+    def test_reverse_requires_both_active_symbols(self):
+        left, right = ("left", "left"), ("right", "right")
+        self.assertEqual(self.run_word("backward", [left, right])[0], "backward")
+        for other in (("idle", "idle"), left, ("left", "right")):
+            with self.subTest(other=other):
+                self.assertNotEqual(self.run_word("backward", [left, other])[0], "backward")
+
     def test_one_conflicting_window_rejects_the_word(self):
         outcome, info, _ = self.run_word("preset_1003_2", [
             ("forward", "forward"), ("left", "right"), ("right", "right")])

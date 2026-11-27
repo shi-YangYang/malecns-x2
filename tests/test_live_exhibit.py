@@ -20,17 +20,18 @@ class InteractionGates(unittest.TestCase):
         app.proc=Mock(); app.proc.poll.return_value=None
         app.brain=Mock(); app.brain.graph_hash="test"
         app.decoder=Mock()
-        self.rid="f"*32
+        self.rid="f"*32; self.key="e"*32
 
     def test_mismatch_is_not_dispatched_and_retry_is_idempotent(self):
         self.app.brain.observe.return_value=([],[{"spikes":2}])
         self.app.decoder.classify.return_value=("left",{"window_votes":["left","left"]})
-        self.assertTrue(self.app.submit("forward",self.rid))
+        self.assertTrue(self.app.submit("forward",self.rid,grip=self.key))
+        self.assertTrue(self.app.renew_drive(self.rid,self.key,1))
         self.app.worker.join(3)
         self.assertEqual(self.app.snapshot()["current"]["phase"],"held")
         self.assertFalse((self.app.simroot/"next.json").exists())
-        self.assertFalse(self.app.submit("forward",self.rid))
-        with self.assertRaises(Unavailable): self.app.submit("left",self.rid)
+        self.assertFalse(self.app.submit("forward",self.rid,grip=self.key))
+        with self.assertRaises(Unavailable): self.app.submit("left",self.rid,grip=self.key)
         self.app.brain.observe.assert_called_once()
 
     def test_stop_during_inference_cannot_become_motion(self):
@@ -40,18 +41,121 @@ class InteractionGates(unittest.TestCase):
             if cancelled(): raise InterruptedError()
             raise AssertionError("stop did not arrive")
         self.app.brain.observe.side_effect=observe
-        self.app.submit("forward",self.rid); self.assertTrue(entered.wait(3))
+        self.app.submit("forward",self.rid,grip=self.key); self.assertTrue(entered.wait(3))
         self.assertEqual(self.app.stop(),self.rid); again.set(); self.app.worker.join(3)
         self.assertEqual(self.app.snapshot()["current"]["phase"],"cancelled")
         self.assertTrue(self.app.snapshot()["halted"])
         self.assertFalse((self.app.simroot/"next.json").exists())
         self.app.decoder.classify.assert_not_called()
 
+    def test_release_during_inference_does_not_latch_or_dispatch(self):
+        entered, finish=threading.Event(),threading.Event()
+        def observe(cue,*,on_frame,cancelled):
+            entered.set(); finish.wait(2)
+            if cancelled(): raise InterruptedError()
+            raise AssertionError("release missed")
+        self.app.brain.observe.side_effect=observe
+        self.app.submit("backward",self.rid,grip=self.key)
+        self.assertTrue(entered.wait(2))
+        self.assertTrue(self.app.renew_drive(self.rid,self.key,1))
+        self.assertFalse(self.app.release_drive(self.rid,"0"*32))
+        self.assertTrue(self.app.release_drive(self.rid,self.key))
+        self.assertFalse(self.app.renew_drive(self.rid,self.key,2))
+        finish.set();self.app.worker.join(2)
+        self.assertFalse((self.app.simroot/"next.json").exists())
+        self.assertEqual(self.app.state["current"]["result"]["end"],"release")
+        self.assertFalse(self.app.state["halted"])
+
+    def test_release_before_press_ack_never_authorises_motion(self):
+        self.assertFalse(self.app.release_drive(self.rid,self.key))
+        self.app.brain.observe.return_value=([],[])
+        self.app.decoder.classify.return_value=("left",{"window_votes":["left","left"]})
+        self.app.submit("left",self.rid,grip=self.key)
+        self.app.worker.join(2)
+        self.assertFalse((self.app.simroot/"next.json").exists())
+        self.assertEqual(self.app.state["current"]["result"]["end"],"expired")
+        self.assertFalse(self.app.renew_drive(self.rid,self.key,1))
+
+    def test_stale_release_or_repeat_renewal_does_not_grant_time(self):
+        with patch.object(threading.Thread,"start"):
+            self.app.submit("right",self.rid,grip=self.key)
+        self.assertFalse(self.app.renew_drive(self.rid,"9"*32,1))
+        self.assertTrue(self.app.renew_drive(self.rid,self.key,1))
+        old=self.app.grip.until
+        self.assertFalse(self.app.renew_drive(self.rid,self.key,1))
+        self.assertEqual(self.app.grip.until,old)
+        self.assertFalse(self.app.release_drive("0"*32,self.key))
+        self.app.grip.until=0
+        self.assertFalse(self.app.renew_drive(self.rid,self.key,2))
+        self.assertEqual(self.app.grip.ended,"expired")
+        self.assertFalse(self.app.state["halted"])
+
+    def test_legacy_click_does_not_move_and_grip_cannot_trigger_a_gesture(self):
+        with self.assertRaises(ValueError):self.app.submit("forward", self.rid)
+        with self.assertRaises(ValueError):self.app.submit("wave", self.rid, grip=self.key)
+
     def test_stop_after_terminal_does_not_invent_an_active_motion(self):
         self.app.active=self.rid
         self.app.state["current"]={"id":self.rid,"phase":"completed"}
         self.assertIsNone(self.app.stop())
         self.assertEqual(self.app.state["current"]["phase"],"completed")
+
+    def test_heading_guard_revokes_press_and_only_a_confirmed_stop_reopens_control(self):
+        from malecns_lab.exhibit.drive import HEADING_GUARD
+        from malecns_lab.exhibit.live import atomic
+        rid=self.rid
+        with patch.object(threading.Thread,"start"):
+            self.app.submit("backward",rid,grip=self.key)
+            self.assertTrue(self.app.renew_drive(rid,self.key,1))
+            case=self.app.case
+            evidence=dict(symbols=["left","right"],window_votes=[["left","left"],["right","right"]])
+            atomic(case/"feedback.json",dict(request_id=rid,t=1.,forward_m=-.67,yaw_deg=28.7,
+                                           drive_end=HEADING_GUARD,trip_yaw_rad=.501))
+            def brake(_):
+                self.assertEqual(self.app.state["current"]["phase"],"stopping")
+                self.assertFalse(self.app.renew_drive(rid,self.key,2))
+                with self.assertRaises(Unavailable): self.app.submit("forward","b"*32,grip="c"*32)
+                atomic(case/"base-feedback.json",dict(request_id=rid,sent_motion=True,final_stop=True,
+                       drive_end=HEADING_GUARD,trip_yaw_rad=.501,failure=None,interrupted=None,
+                       actions=[dict(skill="RETREAT",forward_m=-.69,lateral_m=-.16,yaw_rad=.56,stopped=True)]))
+                atomic(case/"done.json",dict(request_id=rid,started=True,exit_code=0))
+            with patch("malecns_lab.exhibit.live.observe_action",return_value=("backward",evidence,[])), \
+                 patch("malecns_lab.exhibit.live.time.sleep",side_effect=brake):
+                self.app.worker.run()
+            self.assertEqual(self.app.state["current"]["phase"],"stopped")
+            self.assertFalse(self.app.state["halted"] or (self.app.simroot/"shutdown").exists())
+            self.assertTrue(self.app.submit("forward","b"*32,grip="c"*32))
+
+    def test_expiry_while_taking_first_step_reports_stop_not_direction_success(self):
+        # The simulated base can rock forwards a few cm while braking out of reverse.
+        body=dict(request_id=self.rid,drive_end="expired",failure=None,final_stop=True,sent_motion=True,
+                  actions=[dict(skill="RETREAT",forward_m=.032,lateral_m=.022,yaw_rad=-.047,stopped=True)])
+        self.app.state["current"]=dict(id=self.rid,cue="backward",decoded="backward")
+        with self.app.cv:
+            self.app._drive_result(self.rid,"backward",dict(started=True,exit_code=0),body)
+        self.assertEqual(self.app.state["current"]["phase"],"stopped")
+        self.assertEqual(self.app.state["current"]["result"]["end"],"expired")
+
+    def test_invalid_guard_is_never_a_recoverable_receipt(self):
+        from malecns_lab.exhibit.drive import HEADING_GUARD
+        body=dict(request_id=self.rid,drive_end=HEADING_GUARD,failure=None,final_stop=True,sent_motion=True,
+                  trip_yaw_rad=-.52,actions=[dict(skill="RETREAT",forward_m=-.7,lateral_m=0.,yaw_rad=-.55,stopped=True)])
+        done=dict(started=True,exit_code=0)
+        for change in (dict(final_stop=False),dict(failure="MC unavailable"),dict(request_id="0"*32),
+                       dict(trip_yaw_rad=-.49),dict(trip_yaw_rad=float("nan")),dict(sent_motion=False)):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                self.app._drive_result(self.rid,"backward",done,{**body,**change})
+
+
+
+class BaseFeedback(unittest.TestCase):
+    def test_reverse_requires_signed_body_travel(self):
+        from scripts.sim_base import measured_motion
+        self.assertTrue(measured_motion("RETREAT", -.18, .02, .03))
+        for dx,dy,yaw in [(+.18,0.,0.),(-.06,0.,0.),(-.18,.2,0.),(-.18,0.,2.9)]:
+            with self.subTest(dx=dx,dy=dy,yaw=yaw):
+                self.assertFalse(measured_motion("RETREAT", dx, dy, yaw))
+        self.assertFalse(measured_motion("ADVANCE", -.18, .02, .03))
 
 
 class CatalogAdmission(unittest.TestCase):

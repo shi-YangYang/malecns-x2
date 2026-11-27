@@ -54,6 +54,7 @@ function createHelp(scene,win,context,settle){
   }
   function close(){if(dialog.open)dialog.close();}
   function closed(){
+    if(dialog.open)return; // A queued close must not tear down a reopened guide.
     if(body)observer.unobserve(body);body=null;const b=trigger;trigger=null;
     b?.setAttribute("aria-expanded","false");if(b?.isConnected&&b.offsetWidth)b.focus({preventScroll:true});
   }
@@ -76,11 +77,11 @@ function createRegionFinder(trigger,getSource){
   const title=dialog.querySelector("#finderTitle");
   const input=dialog.querySelector("#finderQuery"),list=dialog.querySelector("#finderRows"),empty=dialog.querySelector("#finderEmpty");
   const prev=dialog.querySelector("#finderPrev"),next=dialog.querySelector("#finderNext"),count=dialog.querySelector("#finderCount");
-  const kinds=[...dialog.querySelectorAll(".finder-kinds button")],pageSize=12;
+  const rail=dialog.querySelector(".finder-kinds"),kinds=[...rail.querySelectorAll("button")],pageSize=12;
   const normal=s=>s.normalize("NFKC").trim().toLowerCase();
   const events=new AbortController(),opts={signal:events.signal};
   let source=null,visible=[];
-  function render(){
+  function render(reveal=false){
     if(!source)return;
     const s=source.state,all=source[s.kind],words=normal(s.query).split(/\s+/).filter(Boolean);
     const matches=words.length?all.filter(row=>words.every(word=>row.search.includes(word))):all;
@@ -89,6 +90,7 @@ function createRegionFinder(trigger,getSource){
     for(const b of kinds)b.setAttribute("aria-pressed",String(b.dataset.kind===s.kind));
     const prompt=s.kind==="edges"?"搜任一端神经元的类型或编号":"搜神经元类型或编号";
     input.placeholder=prompt;input.setAttribute("aria-label",prompt);
+    list.toggleAttribute("data-reveal",reveal);
     list.replaceChildren(...visible.map((row,idx)=>{
       const li=element("li",""),b=element("button","finder-row");b.type="button";b.dataset.choice=String(idx);
       b.append(element("strong","",row.title),element("small","",row.detail));li.append(b);return li;
@@ -103,13 +105,23 @@ function createRegionFinder(trigger,getSource){
     if(dialog.open)return;
     source=getSource();if(!source)return;
     title.textContent=source.name+"图鉴";dialog.style.setProperty("--lens-accent",source.accent);
-    input.value=source.state.query;render();trigger.focus({preventScroll:true});trigger.setAttribute("aria-expanded","true");
+    rail.removeAttribute("data-glide");input.value=source.state.query;render();trigger.focus({preventScroll:true});trigger.setAttribute("aria-expanded","true");
     dialog.showModal();title.focus({preventScroll:true});
   }
   trigger.addEventListener("click",open,opts);
-  for(const b of kinds)b.addEventListener("click",()=>{if(source&&source.state.kind!==b.dataset.kind){source.state.kind=b.dataset.kind;source.state.page=0;render();}},opts);
+  function chooseKind(b){
+    if(!source||source.state.kind===b.dataset.kind)return;
+    rail.setAttribute("data-glide","");source.state.kind=b.dataset.kind;source.state.page=0;render(true);
+  }
+  for(const b of kinds)b.addEventListener("click",()=>chooseKind(b),opts);
+  rail.addEventListener("keydown",e=>{
+    const i=kinds.indexOf(e.target),n=kinds.length;
+    if(i<0||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    const j={ArrowRight:(i+1)%n,ArrowLeft:(i+n-1)%n,Home:0,End:n-1}[e.key];
+    if(j===undefined)return;e.preventDefault();kinds[j].focus({preventScroll:true});chooseKind(kinds[j]);
+  },opts);
   input.addEventListener("input",()=>{if(source){source.state.query=input.value;source.state.page=0;render();}},opts);
-  for(const [b,d] of [[prev,-1],[next,1]])b.addEventListener("click",()=>{if(source){source.state.page+=d;render();}},opts);
+  for(const [b,d] of [[prev,-1],[next,1]])b.addEventListener("click",()=>{if(source){source.state.page+=d;render(true);}},opts);
   list.addEventListener("click",e=>{
     const b=e.target.closest("button[data-choice]"),row=b&&visible[Number(b.dataset.choice)];
     if(!source||!row)return;const pick=source.pick;close();pick(row.hit);
@@ -118,7 +130,9 @@ function createRegionFinder(trigger,getSource){
   dialog.addEventListener("click",e=>{if(e.target!==dialog)return;const r=dialog.getBoundingClientRect();
     if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
   },opts);
-  dialog.addEventListener("close",()=>{if(!dialog.open){source=null;visible=[];list.replaceChildren();trigger.setAttribute("aria-expanded","false");}},opts);
+  // Keep the twelve painted rows for the visual exit; the native dialog has
+  // already released focus. The next open replaces the rows before showing.
+  dialog.addEventListener("close",()=>{if(!dialog.open){source=null;visible=[];trigger.setAttribute("aria-expanded","false");}},opts);
   return {close,destroy(){close();events.abort();}};
 }
 
@@ -328,7 +342,7 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     finder.close();
     const sheet=active,focus=opener;active=opener=null;stack=[];closing=false;
     delete root.dataset.mode;delete root.dataset.bodyId;delete root.dataset.region;
-    scene.classList.remove("lens-open");pins.inert=canvas.inert=false;
+    scene.classList.remove("lens-open");pins.inert=canvas.inert=win.inert=false;
     if(root.open)root.close();
     sheet?.dispose();mark?.remove();mark=null;
     if(lastView)update(lastView);focus?.focus({preventScroll:true});
@@ -338,10 +352,14 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
   function settleHidden(){if(document.hidden)stopped();}
   function close(){
     if(!stack.length||closing)return;
-    stopped();closing=true;
+    // Reverse from the visible pose if the visitor backs out during entry.
+    const style=getComputedStyle(win),first={transform:style.transform,opacity:style.opacity,borderRadius:style.borderRadius};
+    const dim=getComputedStyle(shade).opacity;
+    stopped();closing=true;win.inert=true;root.focus({preventScroll:true});
     const from=client(stack[0].origin,scene.getBoundingClientRect()),r=win.getBoundingClientRect();
     const at={x:(from.x-r.x)/r.width,y:(from.y-r.y)/r.height};
-    motion([[win,focusFrames(win,at).reverse(),380],[shade,[{opacity:1},{opacity:0}],380]],restoreOverview);
+    const last=focusFrames(win,at)[0];last.opacity=0;
+    motion([[win,[first,last],245],[shade,[{opacity:dim},{opacity:0}],245]],restoreOverview);
   }
   function escapeLens(e){
     if(e.defaultPrevented||!stack.length||(e.type==="keydown"&&(e.key!=="Escape"||e.isComposing)))return;
@@ -349,7 +367,7 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     e.preventDefault();e.stopPropagation();
     if(closing){exitNow();return;}
     if(active?.dismiss())return;
-    if(stack.length===1)exitNow();else back();
+    if(stack.length===1)close();else back();
   }
   function pinKey(e){
     const b=e.target.closest(".atlas-pin");if(b && e.detail===0)openRegion(b.dataset.region,center(b),b);

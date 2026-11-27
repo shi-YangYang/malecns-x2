@@ -1,7 +1,7 @@
 /* The regional cloud uses source coordinates. Insets are individual portraits,
  * not measured arbor sizes at this scale. Connectivity stays separate from
  * the selected neuron's 3-D structure; neither is an activity animation. */
-import {drawNeuron,neuronGeometry,restingPose} from "./neurite-view.js";
+import {createArborSurface,drawNeuron,neuronGeometry,restingPose} from "./neurite-view.js";
 const TAU=2*Math.PI;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const rgba=(rgb,a)=>'rgba('+rgb.join(',')+','+a+')';
@@ -21,25 +21,27 @@ function glow(g,x,y,r,c,a){
   g.fillStyle=light;g.fillRect(x-r,y-r,2*r,2*r);
 }
 function plate(g,w,h,tint){
-  const bg=g.createLinearGradient(0,0,w,h);
-  bg.addColorStop(0,'#101719');bg.addColorStop(.5,'#172125');bg.addColorStop(1,'#0e1518');
+  // The slide is lit from its rim, not through the data. Keep its middle dark
+  // so a structural fiber and an actual stimulus never compete with the finish.
+  const bg=g.createLinearGradient(0,0,w*.64,h);
+  bg.addColorStop(0,'#151e23');bg.addColorStop(.42,'#0e151b');bg.addColorStop(1,'#070b10');
   g.fillStyle=bg;g.fillRect(0,0,w,h);
-  glow(g,w*.42,h*.60,Math.max(w*.49,h*.72),tint,.11);
+  glow(g,w*.27,-h*.26,Math.max(w*.55,h*.84),[98,227,220],.065);
   const tick=clamp(Math.round(w/13),24,45);
-  g.strokeStyle=rgba(tint,.065);g.lineWidth=.65;g.beginPath();
+  g.strokeStyle=rgba(tint,.046);g.lineWidth=.65;g.beginPath();
   for(let x=(w*.5)%tick;x<w;x+=tick)line(g,x,0,x,h);
   for(let y=(h*.5)%tick;y<h;y+=tick)line(g,0,y,w,y);
   g.stroke();
   // Short registration marks along the margin of the instrument, not sample points.
-  g.strokeStyle=rgba(tint,.30);g.beginPath();
-  for(let x=tick;x<w-tick/2;x+=tick)line(g,x,0,x,3);
-  for(let y=tick;y<h-tick/2;y+=tick)line(g,0,y,3,y);
+  g.strokeStyle=rgba(tint,.32);g.lineWidth=1;g.beginPath();
+  for(let x=tick,i=1;x<w-tick/2;x+=tick,i++)line(g,x+.5,0,x+.5,i%4?3:7);
+  for(let y=tick,i=1;y<h-tick/2;y+=tick,i++)line(g,0,y+.5,i%4?3:7,y+.5);
   g.stroke();
 }
 function targeting(g,p,tint){
   const {x,y}=p, r=11;
   glow(g,x,y,25,tint,.30);
-  circle(g,x,y,9,'rgba(16,25,22,.94)');g.lineWidth=1.3;g.strokeStyle=rgba(tint,.95);
+  circle(g,x,y,9,'rgba(12,21,27,.96)');g.lineWidth=1.3;g.strokeStyle=rgba(tint,.95);
   for(let n=0;n<3;n++)arc(g,x,y,r,-.25+n*TAU/3,1.25+n*TAU/3);
   g.strokeStyle=rgba(ice,.65);g.lineWidth=.8;g.beginPath();
   for(let n=0;n<4;n++){const a=Math.PI/4+n*Math.PI/2;line(g,x+Math.cos(a)*13,y+Math.sin(a)*13,x+Math.cos(a)*16.5,y+Math.sin(a)*16.5);}
@@ -150,7 +152,7 @@ const visiblePin=(p,w,h)=>p.x>=20&&p.x<=w-20&&p.y>=20&&p.y<=h-20;
 function portrait(g,p,model,tint,size){
   if(!model)return false;
   const {x,y}=p,r=size/2;
-  g.lineWidth=1;circle(g,x,y,r+1,'#121d19');g.strokeStyle=rgba(tint,.51);arc(g,x,y,r,0,TAU);
+  g.lineWidth=1;circle(g,x,y,r+1,'#10191f');g.strokeStyle=rgba(tint,.51);arc(g,x,y,r,0,TAU);
   g.save();g.beginPath();g.arc(x,y,r-.6,0,TAU);g.clip();
   drawNeuron(g,model,{x:x-r*.81,y:y-r*.79,w:r*1.62,h:r*1.58},restingPose(),mix(tint,ice,.24),true);g.restore();
   g.strokeStyle=rgba(ice,.85);for(let i=0;i<2;i++)arc(g,x,y,r+.75,i*Math.PI+.35,i*Math.PI+.88);
@@ -172,7 +174,9 @@ function cellLayout(ids,w,h,page){
 const direction=flags=>flags===3?'双向':flags===1?'传出':'传入';
 function drawRail(g,layout,tint){
   const {vertical:v,main,width:w,height:h}=layout;
-  g.fillStyle='rgba(20,27,30,.96)';if(v)g.fillRect(main.w,0,w-main.w,h);else g.fillRect(0,main.h,w,h-main.h);
+  const alloy=v?g.createLinearGradient(main.w,0,w,0):g.createLinearGradient(0,main.h,0,h);
+  alloy.addColorStop(0,'#1a252b');alloy.addColorStop(.08,'#111a20');alloy.addColorStop(1,'#0b1116');
+  g.fillStyle=alloy;if(v)g.fillRect(main.w,0,w-main.w,h);else g.fillRect(0,main.h,w,h-main.h);
   g.beginPath();g.strokeStyle=rgba(tint,.30);g.lineWidth=.85;
   if(v)line(g,main.w,0,main.w,h);else line(g,0,main.h,w,main.h);g.stroke();
   g.fillStyle=rgba(ice,.92);g.font='600 13px system-ui,sans-serif';g.textBaseline='middle';g.textAlign=v?'left':'center';
@@ -194,7 +198,7 @@ function placeLabel(el,at,host){
 function createInspector(host,scene,onPick,redraw){
   const tip=makeElement('div','lens-tooltip'),title=makeElement('strong',''),detail=makeElement('span','');
   tip.id='lens-tooltip-'+ ++inspectorId;tip.setAttribute('role','tooltip');tip.hidden=true;tip.append(title,detail);host.append(tip);
-  const card=makeElement('div','lens-link-card');card.hidden=true;card.setAttribute('role','region');card.setAttribute('aria-label','连接两端');host.append(card);
+  const card=makeElement('div','lens-link-card');card.hidden=card.inert=true;card.setAttribute('role','region');card.setAttribute('aria-label','连接两端');host.append(card);
   const id=i=>String(scene.rows[i][0]),type=i=>scene.morph?.(i)?.type,name=i=>type(i)||'神经元 '+id(i);
   let over=null,pinned=null,owner=null;
   function detach(){if(owner)owner.removeAttribute('aria-describedby');owner=null;}
@@ -202,7 +206,8 @@ function createInspector(host,scene,onPick,redraw){
     if(tip.hidden)return;tip.hidden=true;over=null;detach();host.removeAttribute('data-point');redraw();
   }
   function unpin(focus=false){
-    if(!pinned)return;pinned=null;card.hidden=true;card.replaceChildren();redraw();if(focus)host.focus({preventScroll:true});
+    if(!pinned)return;pinned=null;if(focus)host.focus({preventScroll:true});
+    card.hidden=card.inert=true;redraw();
   }
   function show(hit,at,button=null){
     if(!hit||pinned){hide();return;}
@@ -232,7 +237,7 @@ function createInspector(host,scene,onPick,redraw){
       b.append(makeElement('small','',label),makeElement('strong','',type(i)||'神经元'),makeElement('span','','编号 '+id(i)));
       b.addEventListener('click',e=>{const r=b.getBoundingClientRect();unpin();onPick(i,e.detail?{x:e.clientX,y:e.clientY}:{x:r.left+r.width/2,y:r.top+r.height/2});});ends.append(b);
     }
-    card.append(head,ends);card.hidden=false;placeLabel(card,at,host);ends.querySelector('button').focus({preventScroll:true});redraw();
+    card.append(head,ends);card.hidden=card.inert=false;placeLabel(card,at,host);ends.querySelector('button').focus({preventScroll:true});redraw();
   }
   return {show,hide,pin,get active(){return pinned||over;},get pinned(){return !!pinned;},
     // Hover and keyboard-focus tips are not a layer in the navigation stack.
@@ -262,11 +267,14 @@ export function mountLensMap(host,scene,onPick){
   }
   const connections=[...pairs.values()],model=id=>neuronGeometry(scene.morph?.(id));
   const cam=scene.camera??{zoom:1,x:0,y:0},pose=(cam.pose??=restingPose()),pointers=new Map();
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  let travel=null;
   let targets=[],layout=null,page=0,width=0,height=0,dpr=0,dead=false,dragged=false,raf=0,current=null,dirty=false,gesture=false;
+  let arbor=null,arborTried=false;
   host.dataset.kind=scene.kind;
   host.setAttribute('role','region');host.tabIndex=0;
   host.setAttribute('aria-label',region?'神经区域图。拖动平移，滚轮或加减键缩放；Shift 加方向键平移，左右键选择神经连接，回车查看两端，Home 复位。':'神经元形态和相连神经元');
-  const inspector=createInspector(host,scene,onPick,queue),zoom=zoomBar(host,f=>magnify(f),resetView);
+  const inspector=createInspector(host,scene,onPick,queue),zoom=zoomBar(host,stepZoom,resetView);
   function button(p,label,click){
     const b=document.createElement('button');b.type='button';b.className='lens-star';b.setAttribute('aria-label',label);
     if(p.id!=null)b.dataset.node=String(p.id);else b.dataset.mapPage='';
@@ -318,12 +326,15 @@ export function mountLensMap(host,scene,onPick){
   }
   function paint(){
     if(dead||!ctx||!layout)return;refreshFrame();
-    ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(layer,0,0);
+    ctx.setTransform(1,0,0,1,0,0);
+    if(arbor)ctx.clearRect(0,0,canvas.width,canvas.height);else ctx.drawImage(layer,0,0);
     ctx.setTransform(dpr,0,0,dpr,0,0);
     if(!region&&current){
       const m=layout.main,b=shapeBox(m),z=cam.zoom;
       const box={x:m.w*(.5+cam.x)+(b.x-m.w/2)*z,y:m.h*(.5+cam.y)+(b.y-m.h/2)*z,w:b.w*z,h:b.h*z};
-      ctx.save();ctx.beginPath();ctx.rect(0,0,m.w,m.h);ctx.clip();drawNeuron(ctx,current,box,pose,tint,false,pointers.size>0&&dragged);ctx.restore();
+      ctx.save();ctx.beginPath();ctx.rect(0,0,m.w,m.h);ctx.clip();
+      if(!arbor?.draw(ctx,box,pose,tint,m,dpr))drawNeuron(ctx,current,box,pose,tint);
+      ctx.restore();
     }
     const hit=inspector.active;
     if(region&&hit){
@@ -334,7 +345,7 @@ export function mountLensMap(host,scene,onPick){
       }else{const p=layout.lookup.get(hit.node);if(p)arc(ctx,p.x,p.y,7,0,TAU);}
     }
   }
-  function queue(){if(!raf&&!dead)raf=requestAnimationFrame(()=>{raf=0;paint();});}
+  function queue(){if(!raf&&!dead)raf=requestAnimationFrame(now=>{raf=0;advanceView(now);paint();if(travel)queue();});}
   function render(force=false){
     if(dead)return;
     const w=host.clientWidth,h=host.clientHeight,ratio=Math.min(2,window.devicePixelRatio||1);
@@ -355,7 +366,12 @@ export function mountLensMap(host,scene,onPick){
       const state=current?'reconstruction':scene.morphState?.()==='loading'?'loading':'unavailable';
       host.dataset.morphology=state;
       if(current){
-        host.tabIndex=0;host.setAttribute('aria-label','神经元三维形态，拖动或方向键旋转，滚轮或加减键缩放，Home 复位');
+        // Static plate, depth-tested specimen, then the transparent label/interaction canvas.
+        if(!arborTried){
+          arborTried=true;arbor=createArborSurface(current,queue);layer.className='lens-plate';layer.setAttribute('aria-hidden','true');
+          if(arbor)canvas.before(layer,arbor.canvas);
+        }
+        host.tabIndex=0;host.setAttribute('aria-label','神经元三维形态，拖动或方向键旋转，Shift 加拖动或方向键平移，滚轮或加减键缩放，Home 复位');
       }else host.removeAttribute('tabindex');
       if(g){
         drawRail(g,layout,tint);
@@ -399,14 +415,39 @@ export function mountLensMap(host,scene,onPick){
     cam.x=limit(cam.x,ext[0],ext[1]);cam.y=limit(cam.y,ext[2],ext[3]);
   }
   function invalidate(){inspector.dismiss();dirty=true;queue();}
+  // Ease discrete +/- and reset only. The canvas, picking geometry and zoom
+  // readout are painted from the same camera on each frame; gestures stay 1:1.
+  const viewNow=()=>({zoom:cam.zoom,x:cam.x,y:cam.y,yaw:pose.yaw,pitch:pose.pitch});
+  function applyView(v){cam.zoom=v.zoom;cam.x=v.x;cam.y=v.y;pose.yaw=v.yaw;pose.pitch=v.pitch;bound();dirty=true;}
+  function finishView(){if(travel){const {to}=travel;travel=null;applyView(to);queue();}}
+  function motionSetting(){if(reduced.matches||document.hidden)finishView();}
+  function moveView(to){
+    const from=viewNow(),angle=to.yaw-from.yaw;
+    inspector.dismiss();travel={from,to,start:performance.now(),yaw:Math.atan2(Math.sin(angle),Math.cos(angle))};
+    if(reduced.matches||document.hidden)finishView();else queue();
+  }
+  function advanceView(now){
+    if(!travel)return;
+    if(host.closest('[inert]')){travel=null;return;}
+    const {from,to,start,yaw}=travel,t=clamp((now-start)/185,0,1);
+    if(t===1){travel=null;applyView(to);return;}
+    const k=1-(1-t)**3,mix=(a,b)=>a+(b-a)*k;
+    applyView({zoom:mix(from.zoom,to.zoom),x:mix(from.x,to.x),y:mix(from.y,to.y),yaw:from.yaw+yaw*k,pitch:mix(from.pitch,to.pitch)});
+  }
+  function stepZoom(f){
+    if(!layout||(!region&&!current))return;
+    const v=travel?.to??viewNow(),z=clamp(v.zoom*f,.65,6);
+    if(z!==v.zoom)moveView({...v,zoom:z,x:v.x*z/v.zoom,y:v.y*z/v.zoom});
+  }
+  function resetView(){moveView({zoom:1,x:0,y:0,...restingPose()});}
   function magnify(f,anchor,pan={x:0,y:0}){
     if(!layout||(!region&&!current))return;
+    travel=null;
     const m=area(),z=clamp(cam.zoom*f,.65,6),ratio=z/cam.zoom;
     const ax=(anchor?anchor.x/m.w:.5)-.5,ay=(anchor?anchor.y/m.h:.5)-.5;
     cam.x=ax+(cam.x-ax)*ratio+pan.x/m.w;cam.y=ay+(cam.y-ay)*ratio+pan.y/m.h;cam.zoom=z;
     bound();invalidate();
   }
-  function resetView(){Object.assign(cam,{zoom:1,x:0,y:0});Object.assign(pose,restingPose());invalidate();}
   function wheel(e){
     const at=localPoint(e);if(chrome(e.target)||!inPlot(at))return;
     e.preventDefault();if(safariScale)return;
@@ -425,6 +466,7 @@ export function mountLensMap(host,scene,onPick){
   }
   function down(e){
     if(!layout||e.button!==0||chrome(e.target))return;
+    travel=null;
     if(!pointers.size){dragged=false;gesture=false;}
     const pt=localPoint(e);if(!inPlot(pt)||pointers.size>=2||(!region&&e.target.closest('button')))return;
     inspector.dismiss();pointers.set(e.pointerId,{...pt,ox:pt.x,oy:pt.y,pan:region||e.shiftKey});
@@ -462,9 +504,10 @@ export function mountLensMap(host,scene,onPick){
   function key(e){
     if(e.key==='Escape'&&inspector.dismiss(true)){e.preventDefault();e.stopPropagation();return;}
     if(e.target!==host||!layout)return;
+    if(!['+','=','-','Home','0'].includes(e.key))travel=null;
     const active=inspector.active;
     if(['+','=','-','Home','0'].includes(e.key)){
-      if(e.key==='Home'||e.key==='0')resetView();else magnify(e.key==='-'?1/1.4:1.4);
+      if(e.key==='Home'||e.key==='0')resetView();else stepZoom(e.key==='-'?1/1.4:1.4);
     }else if(e.shiftKey&&['ArrowRight','ArrowLeft','ArrowDown','ArrowUp'].includes(e.key)&&(region||current)){
       if(e.key==='ArrowRight')cam.x+=.12;if(e.key==='ArrowLeft')cam.x-=.12;
       if(e.key==='ArrowDown')cam.y+=.12;if(e.key==='ArrowUp')cam.y-=.12;
@@ -493,7 +536,7 @@ export function mountLensMap(host,scene,onPick){
     else if(hit){inspector.dismiss();onPick(hit.node,{x:e.clientX,y:e.clientY});}else inspector.dismiss();
   }
   function pickFromDirectory(hit){
-    if(dead||!layout)return;refreshFrame();
+    if(dead||!layout)return;travel=null;refreshFrame();
     const u=layout.lookup.get(hit.edge?hit.edge.a:hit.node),v=hit.edge?layout.lookup.get(hit.edge.b):u;
     if(!u||!v)return;
     const pad=Math.min(44,width/8,height/8);
@@ -529,11 +572,13 @@ export function mountLensMap(host,scene,onPick){
     ...['gesturestart','gesturechange','gestureend'].map(k=>[k,safari,{passive:false}])];
   for(const h of handlers)host.addEventListener(...h);
   window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
+  reduced.addEventListener('change',motionSetting);document.addEventListener('visibilitychange',motionSetting);
   const obs=new ResizeObserver(()=>render());obs.observe(host);render();
   return {directory:region?directory:null,refresh:()=>render(true),dismiss:()=>inspector.dismiss(true),destroy(){
-    dead=true;obs.disconnect();cancelAnimationFrame(raf);pointers.clear();inspector.destroy();zoom.destroy();
+    dead=true;travel=null;obs.disconnect();cancelAnimationFrame(raf);pointers.clear();inspector.destroy();zoom.destroy();
+    reduced.removeEventListener('change',motionSetting);document.removeEventListener('visibilitychange',motionSetting);
     for(const [type,fn] of handlers)host.removeEventListener(type,fn);
     window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);
-    targets.forEach(b=>b.remove());canvas.remove();targets=[];layout=null;
+    targets.forEach(b=>b.remove());arbor?.destroy();layer.remove();canvas.remove();targets=[];layout=null;
   }};
 }

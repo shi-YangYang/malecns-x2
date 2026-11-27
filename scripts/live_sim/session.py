@@ -38,6 +38,7 @@ def run(root):
             "Wrong session")
     sys.path.insert(0, "/")
     from exhibit.contract import CATALOG, PRESETS, read_decision
+    from exhibit.drive import DIRECTIONS, SimPermit
     from malecns_lab.experiments import x2_preset_identity as abi
     abi.verify_build(abi.LINUX_ROOT)
     assets = {str(Path(CATALOG["source"]["asset_directory"]) / a["asset"]): a["sha256"]
@@ -112,6 +113,9 @@ def run(root):
                 if (case/"sim-stop").exists() or not 0 <= time.monotonic()-decision["created_mono"] < 5:
                     atomic(case/"done.json",dict(request_id=rid,started=False,exit_code=None)); continue
                 decision,case=read_decision(root,rid)
+                grip=SimPermit(case,rid) if decision["decoded"] in DIRECTIONS else None
+                if grip and not grip.read():
+                    atomic(case/"done.json",dict(request_id=rid,started=False,exit_code=None,drive_end=grip.ended)); continue
                 preset=decision["decoded"] in PRESETS
                 runner="/scripts/live_sim/preset.py" if preset else "/scripts/sim_base.py"
                 with (case/("preset.log" if preset else "base.log")).open("xb") as log:
@@ -119,6 +123,11 @@ def run(root):
                                     stdout=log,stderr=sp.STDOUT,start_new_session=True)
                     end=time.monotonic()+32
                     while active.poll() is None and alive() and time.monotonic()<end:
+                        if grip and grip.read() and (case/"feedback.json").exists():
+                            sample=read(case/"feedback.json")
+                            now=time.monotonic()
+                            if sample["request_id"]==rid and 0 <= now-sample["t"] < 1.:
+                                end=now+32  # healthy held round; stalled worker still times out
                         time.sleep(.05)
                     if active.poll() is None:
                         (case/"sim-stop").touch()
