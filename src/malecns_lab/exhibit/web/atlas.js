@@ -1,4 +1,4 @@
-/* The home view is a registered, offline specimen. Anatomy stays still at rest;
+/* The home view is a registered specimen. Its resting animation is presentation only;
  * only observations from a matching model frame can trigger activity flashes. */
 import {createBrainLayer,canvasStructure,specimen,project,pickShell} from "./brain-gl.js";
 import {createFlyModel} from "./fly-model.js";
@@ -228,10 +228,12 @@ export async function createAtlas(canvas,url=nativeURL){
     g.setTransform(view.dpr,0,0,view.dpr,0,0);g.clearRect(0,0,view.width,view.height);
     if(frame){if(now-since<1280)activity(now);else frame=null;}
     explorer?.vncSignal(!!frame && frame.vnc>0);
+    scene.toggleAttribute('data-optics-busy',!!(moving||pointer?.drag||frame||pending.length));
     if(moving||pending.length||frame)draw();else lastDraw=0;
   }
   function draw(){if(alive&&!raf)raf=requestAnimationFrame(render);}
   function poseChanged(){
+    scene.setAttribute('data-optics-busy','');
     const yaw=target.yaw-HOME.yaw;
     if(homeKey)homeKey.hidden=Math.abs(Math.atan2(Math.sin(yaw),Math.cos(yaw)))<.008&&
       Math.abs(target.pitch-HOME.pitch)<.008&&Math.abs(target.zoom-HOME.zoom)<.005;
@@ -254,7 +256,10 @@ export async function createAtlas(canvas,url=nativeURL){
     if(!e.isPrimary||e.button!==0||pointer||!onBrain(e))return;
     const x=e.clientX,y=e.clientY,b=pinFor(e),capture=b||canvas;
     const second=tap && Math.hypot(x-tap.x,y-tap.y)<18;
-    cancelTap();pointer={id:e.pointerId,x,y,startX:x,startY:y,b,capture,second,drag:false,threshold:e.pointerType==="touch"?9:5};
+    // Remember the visible surface at press-down. The resting scale can change
+    // phase before release; a drag never needs an expensive triangle pick.
+    const hit=b||second?null:specimenPoint(x,y);
+    cancelTap();pointer={id:e.pointerId,x,y,startX:x,startY:y,b,capture,hit,second,drag:false,threshold:e.pointerType==="touch"?9:5};
     capture.setPointerCapture(e.pointerId);
   }
   function move(e){
@@ -264,17 +269,18 @@ export async function createAtlas(canvas,url=nativeURL){
     orient((e.clientX-pointer.x)*.006,(pointer.y-e.clientY)*.006);
     pointer.x=e.clientX;pointer.y=e.clientY;
   }
-  function pickAt(point){
-    const r=canvas.getBoundingClientRect();return pickShell(model,view,point.x-r.left,point.y-r.top);
+  function specimenPoint(x,y){
+    const r=surface.getBoundingClientRect();
+    return r.width&&r.height?{x:(x-r.left)*view.width/r.width,y:(y-r.top)*view.height/r.height,view:{...view}}:null;
   }
   function up(e){
     if(!pointer||pointer.id!==e.pointerId)return;
     const p=pointer;pointer=null;
     if(p.capture.hasPointerCapture(e.pointerId))p.capture.releasePointerCapture(e.pointerId);
-    canvas.style.cursor="";
+    canvas.style.cursor="";if(p.drag)draw();
     if(e.type!=="pointerup"||p.drag||!explorer||Math.hypot(e.clientX-p.startX,e.clientY-p.startY)>p.threshold)return;
     if(p.second){home();return;}
-    const point={x:e.clientX,y:e.clientY},k=p.b?.dataset.region??pickAt(point);
+    const point={x:e.clientX,y:e.clientY},k=p.b?.dataset.region??(p.hit&&pickShell(model,p.hit.view,p.hit.x,p.hit.y));
     if(p.b){explorer.openRegion(k,point,p.b);return;}
     // Leave a short double-tap window on the cloud; pinned region buttons open immediately.
     tap={...point,timer:setTimeout(()=>{tap=null;if(k)explorer.openRegion(k,point,null);},280)};
@@ -304,6 +310,7 @@ export async function createAtlas(canvas,url=nativeURL){
     setFrame(input){
       const next=windowData(a,lookup,vncIds,input);
       if(!alive||!next||next.end<=latest)return false;
+      scene.setAttribute('data-optics-busy','');
       latest=next.end;pending.push(next);if(pending.length>8)pending.shift();draw();return true;
     },clear,
     destroy(){

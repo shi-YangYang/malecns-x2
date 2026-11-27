@@ -198,7 +198,26 @@ html:has(#brainLens[open]){overflow:hidden}
 .brain-scene{position:relative;min-height:0;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 51% 53%,#172839 0%,#0e1926 39%,#09111a 70%,#050a11 100%)}
 .brain-scene::before{content:"";position:absolute;pointer-events:none;inset:11% 7%;border:1px solid #6688a62c;border-radius:50%}
 .brain-structure,#atlas{position:absolute;inset:0;display:block;width:100%;height:100%}
-.brain-structure{pointer-events:none}#atlas{z-index:1;touch-action:none;cursor:grab}#atlas:active{cursor:grabbing}
+/* A single phase drives the anatomy and both halo radii. Matching shadow
+   lists interpolate all the way back to the unlit outline on exhale. */
+@keyframes atlas-rest-breathe{
+  0%,100%{
+    transform:scale(1);
+    filter:drop-shadow(0 0 0px rgb(157 241 252 / 0%))
+           drop-shadow(0 0 0px rgb(67 203 235 / 0%));
+  }
+  50%{
+    transform:scale(1.035);
+    filter:drop-shadow(0 0 8px rgb(157 241 252 / 68%))
+           drop-shadow(0 0 clamp(48px,14vmin,168px) rgb(67 203 235 / 56%));
+  }
+}
+@media(prefers-reduced-motion:no-preference){
+  body[data-atlas-idle] .brain-scene:not(.lens-open):not([data-optics-busy])>.brain-structure{
+    animation:atlas-rest-breathe 4.8s cubic-bezier(.45,0,.55,1) infinite;
+  }
+}
+.brain-structure{pointer-events:none;transform-origin:50% 50.5%}#atlas{z-index:1;touch-action:none;cursor:grab}#atlas:active{cursor:grabbing}
 .fly-window{position:absolute;z-index:2;top:clamp(12px,1.4vw,25px);left:clamp(12px,1.4vw,25px);display:grid;justify-items:center;pointer-events:none;width:clamp(100px,10.3vw,180px);margin:0;color:var(--muted)}
 .fly-window figcaption{order:1;margin-top:4px;padding:0!important;color:inherit;font-size:clamp(.74rem,.84vw,.93rem);font-weight:600;line-height:1.4;letter-spacing:.08em}
 .fly-optics{position:relative;width:100%;aspect-ratio:1.3;border:1px solid #4f6b82;border-radius:50%;background:radial-gradient(ellipse,#1d3348,transparent 74%);box-shadow:0 0 0 3px #142332,inset 0 0 0 3px #102031}

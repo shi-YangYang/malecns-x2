@@ -251,6 +251,7 @@ function render(){
   text('decoded',cur?.decoded?label[cur.decoded]||'—':cur?.phase==='held'?'没听清':'—');
   text('feedback',!connected?'正在连接':state.brain==='error'||state.sim==='error'?'暂时离线':!cur?(state.halted?'互动已暂停':'等待互动'):cur.cue==='idle'&&cur.phase==='sent'?'正在站稳':phaseText[cur.phase]||'等待回应');
   document.body.dataset.requestId=cur?.id??'';document.body.dataset.phase=cur?.phase??'idle';
+  if($('atlas'))document.body.toggleAttribute('data-atlas-idle',connected&&state.brain==='ready'&&!pending);
   if(!connected||!ready){show('camera',false);show('cameraOff',true);cameraOK=false;}
   text('cameraNote',!connected?'正在连接机器人':state.sim==='off'?'点「开始体验」唤醒机器人':state.sim==='error'?'重新开始体验':ready?'正在接收画面':'机器人正在准备');
 }
