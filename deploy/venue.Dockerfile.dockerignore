@@ -1,0 +1,14 @@
+**
+!src/
+!src/malecns_lab/
+!src/malecns_lab/**
+!scripts/
+!scripts/start_exhibit.py
+!scripts/pc2_client.py
+!deploy/
+!deploy/venue-entry.py
+**/__pycache__/
+**/*.pyc
+**/*.pem
+**/*.key
+**/.env*

@@ -1,0 +1,49 @@
+name: malecns-x2-venue
+services:
+  screens:
+    image: malecns-x2-venue:local
+    platform: linux/amd64
+    pull_policy: never
+    build:
+      context: ..
+      dockerfile: deploy/venue.Dockerfile
+    # Keep the existing HTTP server on the Linux host's loopback, never a LAN publish.
+    network_mode: host
+    user: "${VENUE_UID:?run deploy/venue.sh}:${VENUE_GID:?run deploy/venue.sh}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    stop_grace_period: 90s
+    volumes:
+      - type: bind
+        source: ${VENUE_REFERENCE:?set reference path}
+        target: /data/full_reference.npz
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${VENUE_PAIR:?set client directory}
+        target: /run/venue-pair
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${VENUE_STATE:?set state directory}
+        target: /var/lib/malecns-x2
+        bind: {create_host_path: false}
+    healthcheck:
+      # Check brain readiness only. The robot should still be disconnected on boot.
+      test:
+        - CMD
+        - python
+        - -c
+        - >
+          import json, sys, urllib.request;
+          s=json.load(urllib.request.urlopen('http://127.0.0.1:8765/api/state',timeout=3));
+          sys.exit(not (s.get('environment')=='production' and s.get('mode')=='real' and s.get('brain')=='ready'))
+      interval: 6s
+      timeout: 5s
+      retries: 5
+      start_period: 150s
+    logging:
+      options: {max-size: "10m", max-file: "3"}

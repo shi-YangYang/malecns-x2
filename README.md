@@ -2,60 +2,77 @@
 
 English · [简体中文](README.zh-CN.md)
 
-This repository contains the full MaleCNS fly neural model ported from MaleCNS Lab and the [AgiBot X2 AimDK](vendor/aimdk-aarch64-a424add7-artifacts/README.en.md). On a prepared Ubuntu simulation host, the [live two-screen exhibit](specs/spec-001-arcade-exhibit/spec.md) offers four base actions and all 29 documented SDK motion/area presets, with live brain activity and measured X2 body feedback. Hardware uses the same screens; the new venue configuration and handset handoff still need on-site acceptance. The previous project’s trained behavior readouts are not included.
+Control an AgiBot X2 using a fruit fly connectome. A visitor selects an action, the exhibit stimulates the MaleCNS model, and a readout decodes the resulting neural activity. The action goes to the simulator or robot only if the readout matches the request.
 
-See the [X2 SDK capability and simulation guide](docs/X2-SDK能力清单.md) and the [repository layout](constitution/tech-stack.md) (both in Chinese).
+- **Control screen:** Hold a direction to move and release to stop. Watch the simulated X2 during development, or see the robot’s front camera and choose a face animation when connected to hardware.
+- **Brain display:** Rotate the 3D atlas and tap regions, neurons or connections. The display shows neural activity and a short narration from the same interaction.
 
 ## Start the two screens
 
-On a prepared Ubuntu host, run one of the following from the repository root:
+Both modes use the same [control screen](http://127.0.0.1:8765/control) and [brain display](http://127.0.0.1:8765/display). Once the service is running, open both addresses in a browser on the host.
+
+### Development: official MuJoCo simulator
+
+On x86-64 Ubuntu, set up the official X2 motion controller, MuJoCo runtime and ROS 2 Humble. The simulation runtime is not bundled with this repository. [Initialize the connectome](#initialize-the-connectome) on first use, then run from the repository root:
 
 ```bash
-.venv/bin/python scripts/start_exhibit.py                          # 9000p development: MuJoCo
-.venv/bin/python scripts/start_exhibit.py --environment production  # venue: wired X2 only
-.venv/bin/python scripts/start_exhibit.py --mode real               # supervised hardware commissioning
+.venv/bin/python scripts/start_exhibit.py
 ```
 
-Open [control](http://127.0.0.1:8765/control) and [display](http://127.0.0.1:8765/display) directly in the host's browser. Production boots the screens and brain without connecting or moving the robot. It offers the four handset-preemptible directions; all 29 presets remain available in simulation and supervised commissioning. Wired hardware mode needs ROS 2 Humble and the matching x86-64 AimDK (`v0.0.0-g14fe2e8`). Commissioning uses the site's verified Fast DDS profile; default wired production pins DDS to the designated interface without wireless or simulation fallback. For a paired onboard PC2 instead, explicitly add `--pc2-client ~/.config/malecns-x2/wifi/site.json`: the PC2, not the operator host, calls the SDK. This option is tested offline, not deployed. See the [venue deployment guide (Chinese)](docs/展厅部署.md) for hardware, setup, wireless browser access and handset handoff.
+The default connects only to the simulator. Try forward, backward, left turn or right turn, or choose from the [29 motion and body-part combinations documented in the SDK](specs/spec-001-arcade-exhibit/spec.md#能选哪些动作).
+
+### Venue: connect to an X2
+
+One x86-64 Ubuntu mini PC drives two separate touchscreens. The CPU runs the neural model; integrated graphics drive the displays. The exhibit does not require a discrete GPU. If you already have a reference graph (`full_reference.npz`), copy it to the host instead of downloading the raw dataset again.
+
+| Connection to the robot | One-time setup | Start command (choose one) |
+|---|---|---|
+| Wi-Fi to the onboard PC2 | Install Docker Engine and Compose on the mini PC. Set up and pair the PC2 receiver; it calls the SDK on the robot. | `./deploy/venue.sh pc2` |
+| Dedicated Ethernet to the X2 | Install ROS 2 Humble and an x86-64 AimDK matching the robot’s `v0.0.0-g14fe2e8` build; configure the wired interface. | `./deploy/venue.sh wired` |
+
+Install Chrome or Chromium **on the Ubuntu host**. The deployment script starts the service, not the browser. Open one page on each screen manually; automatic dual-screen Kiosk startup is not included.
+
+At opening time, use the original handset to stand the X2 upright, then tap **Start** once it is steady. Visitors can drive in four directions; the handset takes priority. Face animations are separate from motion. All 29 body presets are reserved for simulation and supervised hardware commissioning (`--mode real`). Check the wireless receiver, camera and handset takeover on site before admitting visitors.
+
+[Hardware, wiring and opening procedure](docs/展厅部署.md) · [Offline kit and one-command deployment](docs/展厅部署.md#一键部署) · [SDK capabilities and simulation coverage](docs/X2-SDK能力清单.md) (guides in Chinese)
 
 ## Initialize the connectome
 
-From the repository root:
+Use Linux or macOS with Python 3.10+ (including venv and pip), curl, and about **38 GB of free disk space**. On Ubuntu 22.04, install missing tools with `sudo apt install python3-venv curl`. From the repository root, run:
 
 ```bash
 ./init.sh
 ```
 
-You need Linux or macOS, Python 3.10+ with venv and pip, curl, and about **38 GB of free disk space**. On Ubuntu 22.04, install missing tools with `sudo apt install python3-venv curl`. To select a different interpreter, use `PYTHON=python3.11 ./init.sh`. Initialization does not require ROS, a GPU, or a robot.
-
-The script creates a project-local `.venv`, downloads the **11 MaleCNS v1.0 flat-connectome tables (31.32 GB)** from the [official Janelia release](https://male-cns.janelia.org/download/), verifies the pinned versions, sizes and MD5 checksums, then builds the reference graph. Rerun the same command to resume a download or reuse verified files. To use another drive, run `./init.sh --data-dir /path/to/malecns-data`.
+The script creates `.venv`, downloads the 11 flat-connectome tables (31.32 GB) from the [official MaleCNS v1.0 release](https://male-cns.janelia.org/download/), verifies their sizes and MD5 checksums, and builds the reference graph. Rerun the command to resume an interrupted download. To use another drive, run `./init.sh --data-dir /path/to/malecns-data`; to select an interpreter, use `PYTHON=python3.11 ./init.sh`. No GPU, ROS or robot is needed.
 
 | Default path | Contents |
 |---|---|
-| `data/malecns_v1/` | All 11 Feather tables, including full segment weights, synapse locations and partners. Traced-only and significant-only subsets do not replace the full graph. |
-| `data/malecns_v2/full_reference.npz` | 166,700 neurons, 25,582,938 directed connections and 124,177,617 synapses. Self-loops, isolated neurons and missing annotations are retained, with no additional weak-edge cutoff. |
-| `data/malecns_v2/build_report.json` | Counts, content hash, provenance and neuron identification criteria. Initialization compares the rebuilt graph and source identities with those from MaleCNS Lab. |
+| `data/malecns_v1/` | All 11 original Feather tables, including full segment weights, synapse locations and partners. |
+| `data/malecns_v2/full_reference.npz` | 166,700 neurons, 25,582,938 directed connections and 124,177,617 synapses. Self-loops and isolated neurons are retained; no additional weak-edge cutoff is applied. |
+| `data/malecns_v2/build_report.json` | Graph counts, content hash and provenance for comparison with the MaleCNS Lab reference. |
 
-“Full” refers to the published v1.0 minconf-0.5 tables, not separate EM volumes, segmentations or skeletons. Neither the downloaded data, derived graph nor virtual environment belongs in Git.
+“Full” refers to the published v1.0 minconf-0.5 tables, not the separate EM volumes, segmentations or skeletons. Raw data, generated graphs and virtual environments are not tracked in Git.
 
 ## Use the model
 
-Load the signed sparse graph and the leaky integrate-and-fire (LIF) model on CPU:
+You can run the model without the exhibit. After initialization, load the signed sparse graph and create a leaky integrate-and-fire (LIF) network on CPU:
 
 ```bash
 .venv/bin/python - <<'PY'
 from malecns_lab.brain.reference import load_reference
 from malecns_lab.brain.lif import LIFNetwork
+
 graph = load_reference("data/malecns_v2/full_reference.npz")
 brain = LIFNetwork(graph.weights)
 print(graph.n, graph.n_connections, graph.n_synapses)
 PY
 ```
 
-For the trainable core, install optional PyTorch dependencies with `.venv/bin/python -m pip install -e '.[model]'`, then use `TrainableLIF.from_reference(path, input_body_ids=[])` from `malecns_lab.brain.trainable`. This does not start training or supply a trained action policy. The original Apple MPS implementation has not been ported to CUDA.
+Training is optional. Install PyTorch dependencies with `.venv/bin/python -m pip install -e '.[model]'`, then use `TrainableLIF.from_reference(path, input_body_ids=[])` from `malecns_lab.brain.trainable`. The old project’s trained X2 behavior readout weights are not included. The original Apple MPS training implementation has not been ported to CUDA.
 
 ## Sources and licenses
 
 - The neural core comes from MaleCNS Lab commit `aac53d8`; two graph-builder files use the original `69f0711` versions to preserve source hashes. Code derived from [SpikeCalls/FlyDrones](https://github.com/SpikeCalls/FlyDrones) retains its [MIT license](licenses/MaleCNS-Lab-MIT.txt). The LIF equations are based on [Shiu et al.](https://www.nature.com/articles/s41586-024-07763-9).
 - [MaleCNS v1.0](https://male-cns.janelia.org/) is provided by HHMI Janelia FlyEM, the University of Cambridge, MRC Laboratory of Molecular Biology, Google Research and collaborators under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This repository includes the [pinned download manifest](assets/malecns-v1/upstream-manifest.json) alongside neuron identity evidence and a [sampled display atlas](src/malecns_lab/exhibit/web/atlas.json) derived from v1.0 coordinates and reference connections. The graph selects neurons by superclass and assigns edge signs by presynaptic neurotransmitter.
-- These licenses do not cover the AgiBot SDK. Its copyright notices and third-party licenses are preserved.
+- These licenses do not cover the [AgiBot X2 AimDK](vendor/aimdk-aarch64-a424add7-artifacts/README.en.md). Its copyright notices and third-party licenses are preserved.

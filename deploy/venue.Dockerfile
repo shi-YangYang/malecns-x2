@@ -1,0 +1,12 @@
+FROM python:3.12-slim-bookworm
+WORKDIR /opt/exhibit
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/exhibit/src
+# The venue reads an already-built graph. No training stack, raw tables or ROS.
+RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: numpy==2.5.5 scipy==1.18.1
+COPY src/malecns_lab/ src/malecns_lab/
+COPY scripts/start_exhibit.py scripts/pc2_client.py scripts/
+COPY deploy/venue-entry.py deploy/
+# Build contexts can contain owner-only source files; the runtime uses the host UID.
+RUN chmod -R a+rX src scripts deploy
+USER 65532:65532
+ENTRYPOINT ["python", "deploy/venue-entry.py"]
