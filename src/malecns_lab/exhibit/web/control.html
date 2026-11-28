@@ -47,6 +47,11 @@
       </div>
     </section>
     <div class="transport">
+      <div id="agentSuggestion" class="agent-suggestion" hidden>
+        <span role="status" id="suggestionNote"></span>
+        <button id="acceptSuggestion" type="button" hidden>确认动作</button>
+        <button id="skipSuggestion" type="button">忽略</button>
+      </div>
       <div class="session-slot" role="group" aria-label="体验状态" tabindex="-1"><span id="readiness" role="status"></span>
         <button id="start" class="arcade-key launch" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-power"></use></svg>开始体验</span></button>
         <button id="resume" class="arcade-key resume" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-play"></use></svg>继续体验</span></button>

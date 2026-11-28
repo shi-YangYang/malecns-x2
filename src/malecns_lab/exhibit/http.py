@@ -10,6 +10,7 @@ import secrets
 from urllib.parse import urlsplit, parse_qs
 
 from .drive import DIRECTIONS
+from .agent import VisitorAgent, confirmation
 from .live import Unavailable
 from .media import FACES
 
@@ -22,12 +23,15 @@ STATIC={"drive-pad.js":"text/javascript","app.js":"text/javascript","atlas.js":"
 
 STATIC.update({f"faces/{key}.{ext}":mime for key in FACES for ext,mime in (("mp4","video/mp4"),("png","image/png"))})
 STATIC["cockpit.js"]="text/javascript"
+STATIC["agent-chat.js"]="text/javascript"
 
 class Server(ThreadingHTTPServer):
     daemon_threads=True
-    def __init__(self, port, exhibit):
+    def __init__(self, port, exhibit, *, agent_env=None):
         self.app=exhibit
+        self.agent=VisitorAgent(agent_env)
         self.token=secrets.token_urlsafe(32)
+        self.chat_token=secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1",port),Handler)
 
 class Handler(BaseHTTPRequestHandler):
@@ -55,7 +59,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed_host(): return self.reply(403,{"error":"无效主机"})
         url=urlsplit(self.path); app=self.server.app
-        if url.path=="/api/state": return self.reply(200,{**app.snapshot(),"token":self.server.token})
+        if url.path=="/api/state":
+            chat_view=parse_qs(url.query).get("view")==["display"]
+            key=self.server.chat_token if chat_view else self.server.token
+            return self.reply(200,{**app.snapshot(),"token":key,"cloud_chat":self.server.agent.cloud})
         if url.path=="/api/frame.png":
             frame=app.camera()
             return self.reply(200,frame,"image/png") if frame else self.reply(503,{"error":"没有可用画面"})
@@ -99,8 +106,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200,data,STATIC[page])
 
     def do_POST(self):
+        key=self.server.chat_token if self.path=="/api/agent/chat" else self.server.token
         if (not self.allowed_host() or self.headers.get("Origin")!="http://"+self.headers.get("Host","")
-                or not hmac.compare_digest(self.headers.get("X-Exhibit-Token",""),self.server.token)):
+                or not hmac.compare_digest(self.headers.get("X-Exhibit-Token",""),key)):
             self.close_connection=True
             return self.reply(403,{"error":"请求不来自本机控制屏"})
         try:
@@ -109,6 +117,20 @@ class Handler(BaseHTTPRequestHandler):
             body=json.loads(self.rfile.read(length))
             if not isinstance(body,dict): raise ValueError("请求格式不符")
             app=self.server.app
+            if self.path=="/api/agent/chat":
+                state=app.snapshot()
+                answer=self.server.agent.reply(body,state)
+                if "suggest" in answer:
+                    cue=answer.pop("suggest")
+                    try:
+                        app.offer_suggestion(cue,state["seq"])
+                        offered=True
+                    except Unavailable:
+                        offered=False
+                    answer["text"]=confirmation(cue,answer["lang"],offered)
+                return self.reply(200,answer)
+            if self.path=="/api/agent/dismiss":
+                return self.reply(200,{"dismissed":app.dismiss_suggestion(body.get("id"))})
             if self.path=="/api/face": return self.reply(200,app.expression(body.get("face"),body.get("session")))
             if self.path in ("/api/cue","/api/press","/api/renew","/api/release"):
                 rid,key=body.get("id"),body.get("grip")
@@ -120,7 +142,10 @@ class Handler(BaseHTTPRequestHandler):
                 cue=body.get("cue")
                 if not isinstance(cue,str) or (cue in DIRECTIONS)!=(self.path=="/api/press"):
                     raise ValueError("方向键需要按住")
-                fresh=app.submit(cue,rid,grip=key if self.path=="/api/press" else None)
+                suggestion=body.get("suggestion")
+                if suggestion is not None and (not isinstance(suggestion,str) or not re.fullmatch("[a-f0-9]{32}",suggestion)):
+                    raise ValueError("无效的建议")
+                fresh=app.submit(cue,rid,grip=key if self.path=="/api/press" else None,**({"suggestion":suggestion} if suggestion else {}))
                 return self.reply(202 if fresh else 200,{"request_id":rid,"new":fresh})
             if self.path=="/api/stop": return self.reply(200,{"request_id":app.stop()})
             if self.path=="/api/resume": app.resume(); return self.reply(200,{"ok":True})

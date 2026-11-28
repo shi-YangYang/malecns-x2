@@ -10,6 +10,8 @@ services:
     # Keep the existing HTTP server on the Linux host's loopback, never a LAN publish.
     network_mode: host
     user: "${VENUE_UID:?run deploy/venue.sh}:${VENUE_GID:?run deploy/venue.sh}"
+    # Optional conversation provider; absent variables leave the guide offline.
+    environment: [X2_AGENT_CHAT_URL, X2_AGENT_MODEL, X2_AGENT_API_KEY]
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -17,6 +19,11 @@ services:
     restart: unless-stopped
     stop_grace_period: 90s
     volumes:
+      - type: bind
+        source: ${VENUE_AGENT_ENV:?run deploy/venue.sh}
+        target: /opt/exhibit/.env
+        read_only: true
+        bind: {create_host_path: false}
       - type: bind
         source: ${VENUE_REFERENCE:?set reference path}
         target: /data/full_reference.npz

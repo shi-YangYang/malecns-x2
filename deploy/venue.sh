@@ -23,13 +23,16 @@ free_port() {
 }
 
 if [[ $mode == pc2 ]]; then
-  export VENUE_UID VENUE_GID VENUE_REFERENCE VENUE_STATE VENUE_PAIR
+  export VENUE_UID VENUE_GID VENUE_REFERENCE VENUE_STATE VENUE_PAIR VENUE_AGENT_ENV
+  VENUE_AGENT_ENV=/dev/null
+  if [[ -e "$repo/.env" ]]; then VENUE_AGENT_ENV="$repo/.env"; fi
   VENUE_UID=$(id -u); VENUE_GID=$(id -g)
   VENUE_REFERENCE=${VENUE_REFERENCE:-$repo/data/malecns_v2/full_reference.npz}
   VENUE_STATE=${VENUE_STATE:-$HOME/.local/state/malecns-x2/pc2-screens}
   VENUE_PAIR=${VENUE_PAIR:-$HOME/.config/malecns-x2/wifi}
   # Pin the project name regardless of the caller's current directory/Compose project.
-  compose=(docker compose -p malecns-x2-venue -f "$repo/deploy/compose.venue.yaml")
+  # Treat the visitor guide's .env as a literal read-only file, not as Compose settings.
+  compose=(docker compose --env-file /dev/null -p malecns-x2-venue -f "$repo/deploy/compose.venue.yaml")
   # A Docker SSH/TCP context is not the exhibit host. Do not send it this build or stop its services.
   if [[ -n ${DOCKER_CONTEXT:-} || -z ${DOCKER_HOST:-} ]]; then
     endpoint=$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')
@@ -48,9 +51,10 @@ if [[ $mode == pc2 ]]; then
       kit="$tmp/malecns-venue"
       mkdir -p "$kit/deploy"
       cp -p "$repo/deploy/"{venue.sh,compose.venue.yaml} "$kit/deploy/"
+      cp -p "$repo/.env.example" "$kit/"  # Only the empty template travels with the kit.
       docker image inspect --format '{{.Id}}' malecns-x2-venue:local > "$kit/venue-image.id"
       docker save -o "$kit/venue-image.tar" malecns-x2-venue:local
-      tar -C "$tmp" -czf "$tmp/package.tgz" malecns-venue
+      COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$tmp/package.tgz" malecns-venue
       mv -f -- "$tmp/package.tgz" "$repo/dist/malecns-x2-venue-linux-amd64.tgz"
       echo "$repo/dist/malecns-x2-venue-linux-amd64.tgz"; exit 0;;
     status) exec "${compose[@]}" ps --all;;

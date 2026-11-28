@@ -66,6 +66,8 @@ class LiveExhibit:
         self.proc = self.simroot = self.case = self.active = self.worker = None
         self.stream = None
         self.last_use = time.monotonic()
+        self.suggestion_until = 0.
+        self.suggestion_source = None
         self.monitor = threading.Thread(target=self._monitor, daemon=True)
         self.monitor.start()
         self.boot = threading.Thread(target=self._load_brain, daemon=True)
@@ -89,6 +91,36 @@ class LiveExhibit:
         with self.cv:
             return dict(seq=self.seq,target_status=self.state["sim"],target_error=self.state["sim_error"],
                         **deepcopy(self.state))
+
+    def _suggestion_key(self, cue, link=None):
+        if self.active or self.state["halted"] or cue not in {r["key"] for r in self.state["catalog"]}:
+            return None
+        if link is None: link = self._robot_frame() if self.mode=="real" and self.simroot else {}
+        if not self._available(link) or (self.mode=="real" and cue in PRESETS and not self._robot_status(link)[2]):
+            return None
+        return (self.state["session"], link.get("handset_generation"), link.get("pc2_session"))
+
+    def offer_suggestion(self, cue, seq):
+        """Publish an expiring note to the control screen. No stimulus, lease or motion."""
+        with self.cv:
+            stamp = self._suggestion_key(cue)
+            if not stamp or seq != self.seq: raise Unavailable("现在不适合发动作建议")
+            self.suggestion_source = stamp
+            self.suggestion_until = time.monotonic()+30
+            item = dict(id=uuid.uuid4().hex, cue=cue, expires=time.time()+30)
+            self.state["suggestion"] = item
+            self._event("suggestion", suggestion=item)
+
+    def dismiss_suggestion(self, key):
+        with self.cv:
+            item = self.state.get("suggestion")
+            if not item or item["id"]!=key: return False
+            self.state["suggestion"] = self.suggestion_source = None
+            self._event("suggestion", suggestion=None)
+            return True
+
+    def _forget_suggestion(self):
+        if item := self.state.get("suggestion"): self.dismiss_suggestion(item["id"])
 
     def events_after(self,cursor):
         with self.cv:
@@ -122,6 +154,7 @@ class LiveExhibit:
                 else: self._sim_status("error",str(e))
 
     def _sim_status(self, status, reason=None, *, presets_ready=False):
+        self._forget_suggestion()
         self.state.update(sim=status,sim_error=reason)
         # Keep the legacy sim fields in the API for existing control clients.
         extra = {"real_presets_ready": presets_ready} if self.mode=="real" else {}
@@ -164,6 +197,10 @@ class LiveExhibit:
         while not self.closing.wait(.25):
             with self.cv:
                 self._expire_drive()
+                item = self.state.get("suggestion")
+                if item and (time.monotonic()>=self.suggestion_until or
+                             self._suggestion_key(item["cue"])!=self.suggestion_source):
+                    self._forget_suggestion()
                 proc,root=self.proc,self.simroot
                 if proc is None: continue
                 if proc.poll() is not None:
@@ -254,7 +291,7 @@ class LiveExhibit:
             self._end_drive("release")
             return True
 
-    def submit(self,cue,rid,*,grip=None):
+    def submit(self,cue,rid,*,grip=None,suggestion=None):
         if cue not in ACTIONS or not re.fullmatch("[a-f0-9]{32}",rid): raise ValueError("无效的互动请求")
         if ((cue in DIRECTIONS) != (grip is not None)
                 or grip is not None and (not isinstance(grip,str) or not re.fullmatch("[a-f0-9]{32}",grip))):
@@ -264,12 +301,18 @@ class LiveExhibit:
                 if self.seen[rid] != cue: raise Unavailable("该互动编号已用于另一种刺激")
                 return False
             link=self._robot_frame() if self.mode=="real" and self.simroot else {}
+            if suggestion is not None:
+                item=self.state.get("suggestion")
+                if (not item or item["id"]!=suggestion or item["cue"]!=cue or
+                        time.monotonic()>=self.suggestion_until or self._suggestion_key(cue,link)!=self.suggestion_source):
+                    raise Unavailable("这条建议已失效")
             if not self._available(link) or self.active or self.state["halted"]:
                 raise Unavailable("执行端未就绪、正在执行，或已停止")
             if self.environment=="production" and cue not in DIRECTIONS:
                 raise Unavailable("现场只开放手柄可接管的方向")
             if self.mode=="real" and cue in PRESETS and not self._robot_status(link)[2]:
                 raise Unavailable("尚未确认本场控制源，暂不开放预设动作")
+            self._forget_suggestion()
             self.press_generation=link.get("handset_generation")
             self.press_pc2=link.get("pc2_session")
             self.seen[rid]=cue; self.active=rid; self.stop_flag.clear(); self.last_use=time.monotonic()
@@ -282,6 +325,7 @@ class LiveExhibit:
 
     def stop(self):
         with self.cv:
+            self._forget_suggestion()
             self.state["halted"]=True
             self.stop_flag.set()
             rid=self.active

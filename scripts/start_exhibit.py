@@ -41,7 +41,7 @@ def main():
     a=arguments()
     out=(a.output or a.state_dir/("interactive-"+datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6])).resolve()
     # Bind before starting threads/MC, so a second invocation cannot acquire robot resources.
-    server=Server(a.port,None)
+    server=Server(a.port,None,agent_env=ROOT/".env")
     try:
         launcher=ROOT/("scripts/live_sim/start.sh" if a.mode=="dev" else
                        "scripts/pc2_client.py" if a.pc2_client else "scripts/real_x2.py")

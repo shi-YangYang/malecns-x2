@@ -1,5 +1,6 @@
 import {setupCockpit} from './cockpit.js';
 import {bindDrivePad} from './drive-pad.js';
+import {bindAgentChat,bindSuggestions} from './agent-chat.js';
 
 const $=id=>document.getElementById(id);
 const NS='http://www.w3.org/2000/svg';
@@ -203,14 +204,14 @@ function chatEntry(role,who){
   row.className='chat-entry';row.dataset.role=role;name.className='chat-by';name.textContent=who;
   body.className='chat-message';row.append(name,body);return {row,body};
 }
-function beginTurn(id,cue,live=false){
+function beginTurn(id,cue,live=false,prompt=null){
   if(!chat||!id||turns.has(id))return;
   const follow=atChatEnd(),group=document.createElement('div');
   group.className='chat-turn';group.dataset.requestId=id;
   if(live)group.setAttribute('data-arriving','');
-  const user=chatEntry('user','你'),fly=chatEntry('assistant','果蝇');
+  const user=chatEntry('user','你'),fly=chatEntry('assistant',prompt===null?'果蝇':'点点 · Pip');
   const action=label[cue]??state.catalog?.find(a=>a.key===cue)?.label;
-  user.body.textContent=action?'发出指令【'+action+'】':'发出动作指令';
+  user.body.textContent=prompt??(action?'发出指令【'+action+'】':'发出动作指令');
   const ink=document.createElement('span'),visible=document.createTextNode(''),spoken=document.createElement('span');
   ink.className='chat-ink';ink.setAttribute('aria-hidden','true');ink.append(visible);
   spoken.className='chat-verbatim';fly.body.append(ink,spoken);group.append(user.row,fly.row);
@@ -218,6 +219,7 @@ function beginTurn(id,cue,live=false){
   chat.querySelector('.chat-empty')?.remove();chat.append(group);
   if(turns.size>8){const [first,oldest]=turns.entries().next().value;oldest.group.remove();turns.delete(first);}
   if(follow)chat.scrollTop=chat.scrollHeight;
+  return group;
 }
 function paintChat(){
   typingTimer=0;
@@ -244,6 +246,11 @@ function appendNarration(id,part,fromSnapshot=false){
     turn.ink.classList.remove('is-streaming');if(follow)chat.scrollTop=chat.scrollHeight;
   }else if(!typingTimer)paintChat();
 }
+const agentChat=bindAgentChat({post,begin:(id,prompt)=>beginTurn(id,null,true,prompt),
+  answer:(id,t)=>appendNarration(id,{time:0,text:t}),round:()=>state?.current?.id??null,
+  clearChat:()=>{for(const [id,t] of turns)if(id.startsWith('chat-')){t.group.remove();turns.delete(id);}}});
+const suggestions=bindSuggestions({post,confirm:(item)=>beginRound('cue',{
+  id:crypto.randomUUID().replaceAll('-',''),cue:item.cue,suggestion:item.id})});
 // The service keeps the last result for its journal. A fresh visitor only joins
 // a live round; a spectator who saw that round can keep reading its outcome.
 function adoptSnapshot(s){
@@ -289,6 +296,8 @@ function render(){
   document.body.dataset.requestId=cur?.id??'';document.body.dataset.phase=cur?.phase??'idle';
   if($('atlas'))document.body.toggleAttribute('data-atlas-idle',connected&&state.brain==='ready'&&!pending);
   cockpit?.sync(state,connected);
+  agentChat?.sync(connected);
+  suggestions?.sync(state,connected&&!unavailable&&!locked);
 }
 function directionNotice(d){
   const reason=d?.message;
@@ -306,7 +315,7 @@ function apply(ev){
   if(ev.instance!==state.instance){location.reload();return;}
   if(ev.seq<=state.seq)return;
   state.seq=ev.seq;const d=ev.data, rid=ev.request_id;
-  if(ev.kind==='system') Object.assign(state,d);
+  if(ev.kind==='system'||ev.kind==='suggestion') Object.assign(state,d);
   else if(ev.kind==='stimulus'){
     if(rid===submission?.id)submission=null;
     seenRequest=rid;
@@ -332,7 +341,7 @@ function apply(ev){
 async function post(route,payload={},keepalive=false){
   const response=await fetch('/api/'+route,{method:'POST',keepalive,headers:{'Content-Type':'application/json','X-Exhibit-Token':token},body:JSON.stringify(payload)});
   const data=await response.json();
-  if(!response.ok)throw new Error(response.status===409?'请等当前动作结束，或先恢复互动。':'操作未送达，请稍后再试。');
+  if(!response.ok)throw new Error(response.status===409?(payload.suggestion?'这条建议已失效，请重新选择动作。':'请等当前动作结束，或先恢复互动。'):'操作未送达，请稍后再试。');
   return data;
 }
 const canPress=b=>!!b&&!b.disabled&&!b.hidden&&!b.hasAttribute('aria-disabled')&&!submission&&!busy()&&connected;
@@ -343,14 +352,14 @@ async function beginRound(route,payload){
   catch(e){if(submission===req){submission=null;text('actionError',e.message);render();}throw e;}
 }
 const drivePad=bindDrivePad($('baseActions'),{canPress,renewMs:150,
-  press:({cue,id,grip})=>beginRound('press',{cue,id,grip}),
+  press:({cue,id,grip})=>beginRound('press',{cue,id,grip,...suggestions?.ticket(cue)}),
   renew:({id,grip},seq)=>post('renew',{id,grip,seq}),
   release:({id,grip})=>post('release',{id,grip},true)
 });
 document.addEventListener('click',e=>{
   // Ignore synthesized clicks on direction keys, including the click following a release.
   const b=e.target.closest?.('#presetActions [data-cue]');if(!canPress(b))return;
-  beginRound('cue',{id:crypto.randomUUID().replaceAll('-',''),cue:b.dataset.cue}).catch(()=>{});
+  beginRound('cue',{id:crypto.randomUUID().replaceAll('-',''),cue:b.dataset.cue,...suggestions?.ticket(b.dataset.cue)}).catch(()=>{});
 });
 for(const id of ['stop','resume','start']) if($(id)) $(id).addEventListener('click',async()=>{
   if($(id).disabled||$(id).hidden||$(id).hasAttribute('aria-disabled'))return;
@@ -362,8 +371,8 @@ for(const id of ['stop','resume','start']) if($(id)) $(id).addEventListener('cli
   finally{sendingControls.delete(id);render();}
 });
 async function main(){
-  const r=await fetch('/api/state');if(!r.ok)throw new Error('控制服务未连接');
-  const s=await r.json();token=s.token;delete s.token;adoptSnapshot(s);render();
+  const r=await fetch($('agentForm')?'/api/state?view=display':'/api/state');if(!r.ok)throw new Error('控制服务未连接');
+  const s=await r.json();token=s.token;delete s.token;show('cloudNote',!!s.cloud_chat);adoptSnapshot(s);render();
   source=new EventSource('/api/events?since='+state.seq);
   source.onopen=()=>{connected=true;render();};
   source.onerror=()=>{connected=false;drivePad?.end();render();};

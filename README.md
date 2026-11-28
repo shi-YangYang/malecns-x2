@@ -5,11 +5,20 @@ English · [简体中文](README.zh-CN.md)
 Control an AgiBot X2 using a fruit fly connectome. A visitor selects an action, the exhibit stimulates the MaleCNS model, and a readout decodes the resulting neural activity. The action goes to the simulator or robot only if the readout matches the request.
 
 - **Control screen:** Hold a direction to move and release to stop. Watch the simulated X2 during development, or see the robot’s front camera and choose a face animation when connected to hardware.
-- **Brain display:** Rotate the 3D atlas and tap regions, neurons or connections. The display shows neural activity and a short narration from the same interaction.
+- **Brain display:** Explore the atlas, neurons and connections, or ask the fly what happened during the last interaction. The guide can open a brain region or suggest a movement; only the player at the control screen can act on that suggestion.
 
 ## Start the two screens
 
 Both modes use the same [control screen](http://127.0.0.1:8765/control) and [brain display](http://127.0.0.1:8765/display). Once the service is running, open both addresses in a browser on the host.
+
+**Configure Pip, the fruit-fly guide:** On the exhibit host, run this once from the repository or unpacked venue kit:
+
+```bash
+cp -n .env.example .env
+chmod 600 .env
+```
+
+In `.env`, set `X2_AGENT_CHAT_URL` (the full HTTPS Chat Completions endpoint), `X2_AGENT_MODEL`, and `X2_AGENT_API_KEY` if your provider requires it. Development, the wired service and the wireless Docker deployment use the same file. Only the [empty template](.env.example) belongs in Git. Leave it blank for offline atlas tours, or configure it for exhibit questions in English or Chinese. Both languages use the same [Chinese persona prompt](src/malecns_lab/exhibit/prompts/guide.zh-CN.txt).
 
 ### Development: official MuJoCo simulator
 

@@ -502,3 +502,19 @@ body[data-camera-kind=real] .standby-specimen{display:none}
   .pilot-bank .transport{padding-top:4px}
 }
 @media(prefers-reduced-motion:reduce){.bank-switch::before{transition:none}}
+
+/* The conversation stays scrollable; typing never covers the brain's live readouts. */
+.voice-card{grid-template-rows:auto minmax(0,1fr) auto auto}
+.agent-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:0;padding:8px var(--rail-pad) max(10px,env(safe-area-inset-bottom));background:var(--deck-rail)}
+.agent-form input,.agent-form button,.agent-suggestion button,.agent-look{margin:0;min-height:44px;border-radius:9px;font:inherit}
+.agent-form input{height:46px;padding:0 .75rem;background:#101e30;border:1px solid #42617d;color:var(--ink)}
+.agent-form button,.agent-suggestion button,.agent-look{padding:6px 14px;background:linear-gradient(120deg,#204d86,#14647a);color:#ecfbff;border:1px solid #50a3c4;line-height:1.25}
+.agent-form button:disabled{background:#293747;color:#adbac8;border-color:#485969}
+.agent-form button:active:not(:disabled),.agent-suggestion button:active,.agent-look:active{transform:translateY(1px)}
+#cloudNote{grid-column:1/-1;font-size:.8rem;color:var(--muted)}
+.chat-pending{color:var(--muted)}.agent-look{display:block;margin-top:6px;font-size:.92rem}
+.agent-suggestion{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 8px;border-inline-start:3px solid var(--ion);background:#142a40}
+#suggestionNote{flex:1 1 11em;color:var(--ink);font-size:.93rem}
+#skipSuggestion{color:#bfd3e7;background:transparent;border-color:#57718b}
+#baseActions [data-suggested]>.key-face{outline:2px solid var(--ion);outline-offset:2px}
+@media(max-width:800px){body>main.watch-layout{grid-template-rows:minmax(16rem,1fr) clamp(225px,39dvh,340px)}}
