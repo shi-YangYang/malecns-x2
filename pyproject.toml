@@ -16,4 +16,4 @@ model = ["torch>=2.4"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"malecns_lab.exhibit" = ["catalog.json", "web/*.html", "web/*.js", "web/*.css", "web/*.json"]
+"malecns_lab.exhibit" = ["catalog.json", "web/*.html", "web/*.js", "web/*.css", "web/*.json", "web/faces/*.mp4", "web/faces/*.png"]

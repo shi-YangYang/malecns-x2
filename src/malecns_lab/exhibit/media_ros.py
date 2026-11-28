@@ -1,0 +1,112 @@
+"""Lazy AimDK camera and head-screen adapter. Isolated ROS context, no motor clients."""
+from contextlib import contextmanager
+import sys
+import threading
+import time
+
+from .media import CAMERA_TOPIC, FACES, FRESH, PC3_DIR, FrameCache, media_listener
+
+
+def receive_compressed(cache, msg, ros_now):
+    # Measure the sensor timestamp in its ROS clock, carry only *age* across hosts.
+    stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+    lag = (ros_now - stamp) / 1e9
+    if 0 <= lag < FRESH:
+        cache.put(msg.data, stamp, time.monotonic()-lag)
+
+
+class RosMedia:
+    def __init__(self, stop):
+        self.stop, self.cache = stop, FrameCache()
+        self.lock, self.playing = threading.Lock(), threading.Lock()
+        self.thread = self.ros = None
+        self.retry_at = self.last_view = 0.
+
+    def wake(self):
+        with self.lock:
+            if self.stop.is_set(): return
+            if not (self.thread and self.thread.is_alive()) and time.monotonic() >= self.retry_at:
+                self.retry_at = time.monotonic() + 8
+                self.thread = threading.Thread(target=self.run, daemon=True)
+                self.thread.start()
+
+    def frame(self):
+        self.last_view = time.monotonic()
+        self.wake()
+        return self.cache.get()
+
+    def run(self):
+        ctx = node = executor = None
+        try:
+            import rclpy
+            from rclpy.context import Context
+            from rclpy.node import Node
+            from rclpy.executors import SingleThreadedExecutor
+            from rclpy.signals import SignalHandlerOptions
+            from rclpy.qos import qos_profile_sensor_data
+            ctx = Context(); rclpy.init(args=[], context=ctx, signal_handler_options=SignalHandlerOptions.NO)
+            node = Node("malecns_exhibit_media", context=ctx)
+            executor = SingleThreadedExecutor(context=ctx); executor.add_node(node)
+            try:
+                from sensor_msgs.msg import CompressedImage
+            except ImportError: CompressedImage = None
+            clients = []
+            try:
+                from aimdk_msgs.srv import PlayVideo
+                for name in ("/face_ui_proxy/play_video", "/aimdk_5Fmsgs/srv/PlayVideo"):
+                    clients.append(node.create_client(PlayVideo, name))
+            except ImportError: PlayVideo = None  # Camera and expression capability are independent.
+            self.ros = node, PlayVideo, clients
+            sub = None
+            def on_image(msg):
+                receive_compressed(self.cache, msg, node.get_clock().now().nanoseconds)
+            while not self.stop.is_set() and ctx.ok():
+                viewing = time.monotonic()-self.last_view < 2.5 and self.last_view > 0
+                if viewing and sub is None and CompressedImage is not None:
+                    sub = node.create_subscription(CompressedImage, CAMERA_TOPIC, on_image, qos_profile_sensor_data)
+                elif not viewing and sub is not None:
+                    node.destroy_subscription(sub); sub = None; self.cache.get()
+                executor.spin_once(timeout_sec=.05)
+        except Exception as exc:
+            print(f"媒体接口未就绪：{exc}", file=sys.stderr, flush=True)
+        finally:
+            self.ros = None
+            if executor: executor.shutdown()
+            if node: node.destroy_node()
+            if ctx and ctx.ok(): ctx.shutdown()
+
+    def play(self, face):
+        if face not in FACES or not self.playing.acquire(blocking=False): return False
+        try:
+            self.wake()
+            ros = self.ros
+            if not ros or self.stop.is_set(): return False
+            node, typ, clients = ros
+            client = next((c for c in clients if c.service_is_ready()), None)
+            if not client: return False
+            req = typ.Request()
+            req.header.header.stamp = node.get_clock().now().to_msg()
+            req.video_path = f"{PC3_DIR}/{face}.mp4"
+            req.mode, req.priority = 1, 1
+            future = client.call_async(req)
+            done = threading.Event(); future.add_done_callback(lambda _: done.set())
+            if not done.wait(.85):
+                client.remove_pending_request(future); return False
+            response = future.result()
+            return response is not None and response.success is True
+        except Exception:
+            return False
+        finally: self.playing.release()
+
+
+@contextmanager
+def media_lane(**options):
+    stop = threading.Event()
+    backend = RosMedia(stop)
+    def listen():
+        try: media_listener(stop, backend, **options)
+        except (OSError, ValueError) as exc:
+            print(f"媒体通道未启动：{exc}", file=sys.stderr, flush=True)
+    worker = threading.Thread(target=listen, daemon=True); worker.start()
+    try: yield
+    finally: stop.set(); worker.join(timeout=1)

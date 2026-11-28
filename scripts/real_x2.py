@@ -5,6 +5,7 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 from malecns_lab.exhibit.live import atomic, load
+from malecns_lab.exhibit.media_ros import media_lane
 from malecns_lab.exhibit.robot_link import RobotLink
 from malecns_lab.exhibit.robot_session import RobotSession, registration
 from malecns_lab.exhibit.venue import bind_wired_dds
@@ -25,7 +26,8 @@ def main(root):
                 session.running=False
             signal.signal(signal.SIGTERM,stop)
             signal.signal(signal.SIGINT,stop)
-            session.run()
+            with media_lane(sid=sid):
+                session.run()
         finally: link.close()
     except Exception as exc:
         atomic(root/"failure.json",{"error":str(exc)})

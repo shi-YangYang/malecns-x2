@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, parse_qs
 
 from .drive import DIRECTIONS
 from .live import Unavailable
+from .media import FACES
 
 WEB=Path(__file__).with_name("web")
 STATIC={"drive-pad.js":"text/javascript","app.js":"text/javascript","atlas.js":"text/javascript","atlas.json":"application/json",
@@ -18,6 +19,9 @@ STATIC={"drive-pad.js":"text/javascript","app.js":"text/javascript","atlas.js":"
         "atlas-explorer.js":"text/javascript","lens-map.js":"text/javascript",
         "atlas-guide.js":"text/javascript","neurite-view.js":"text/javascript","morphologies.json":"application/json",
         "pico.css":"text/css","exhibit.css":"text/css","control.html":"text/html","display.html":"text/html"}
+
+STATIC.update({f"faces/{key}.{ext}":mime for key in FACES for ext,mime in (("mp4","video/mp4"),("png","image/png"))})
+STATIC["cockpit.js"]="text/javascript"
 
 class Server(ThreadingHTTPServer):
     daemon_threads=True
@@ -35,14 +39,15 @@ class Handler(BaseHTTPRequestHandler):
         port=self.server.server_port
         return self.headers.get("Host","") in (f"127.0.0.1:{port}",f"localhost:{port}")
 
-    def reply(self, code, body=b"", mime="application/json"):
+    def reply(self, code, body=b"", mime="application/json", headers=None):
         if not isinstance(body,bytes): body=json.dumps(body,ensure_ascii=False).encode()
-        self.send_response(code); self.send_header("Content-Type",mime+"; charset=utf-8" if not mime.startswith("image/") else mime)
+        self.send_response(code); self.send_header("Content-Type",mime+"; charset=utf-8" if not mime.startswith(("image/", "video/")) else mime)
         self.send_header("Content-Length",str(len(body)))
+        for k,v in (headers or {}).items(): self.send_header(k,v)
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Referrer-Policy","no-referrer")
-        self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
         try: self.wfile.write(body)
         except (BrokenPipeError,ConnectionResetError): pass
@@ -54,6 +59,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path=="/api/frame.png":
             frame=app.camera()
             return self.reply(200,frame,"image/png") if frame else self.reply(503,{"error":"没有可用画面"})
+        if url.path=="/api/camera.jpg":
+            frame=app.real_camera(parse_qs(url.query).get("session",[""])[0])
+            return (self.reply(200,frame[0],"image/jpeg",{"X-Frame-Ttl-Ms":str(frame[1])})
+                    if frame else self.reply(503,{"error":"暂无实时画面"}))
         if url.path=="/api/events":
             try: cursor=int(self.headers.get("Last-Event-ID") or parse_qs(url.query).get("since",["0"])[0])
             except ValueError: return self.reply(400,{"error":"无效事件编号"})
@@ -74,7 +83,20 @@ class Handler(BaseHTTPRequestHandler):
         page={"/":"control.html","/control":"control.html","/display":"display.html"}.get(url.path)
         if not page and url.path.startswith("/static/"): page=url.path[len("/static/"):]
         if page not in STATIC or not (WEB/page).is_file(): return self.reply(404,{"error":"未找到"})
-        return self.reply(200,(WEB/page).read_bytes(),STATIC[page])
+        data=(WEB/page).read_bytes()
+        if STATIC[page]=="video/mp4":
+            bounds=self.headers.get("Range")
+            headers={"Accept-Ranges":"bytes"}
+            if bounds:
+                m=re.fullmatch(r"bytes=(\d{0,15})-(\d{0,15})",bounds)
+                n=len(data)
+                if not m or not any(m.groups()): return self.reply(416,b"","video/mp4",{"Content-Range":f"bytes */{n}"})
+                a,b=m.groups(); lo=int(a) if a else max(0,n-int(b)); hi=min(n-1,int(b)) if a and b else n-1
+                if lo>hi: return self.reply(416,b"","video/mp4",{"Content-Range":f"bytes */{n}"})
+                headers["Content-Range"]=f"bytes {lo}-{hi}/{n}"
+                return self.reply(206,data[lo:hi+1],"video/mp4",headers)
+            return self.reply(200,data,"video/mp4",headers)
+        return self.reply(200,data,STATIC[page])
 
     def do_POST(self):
         if (not self.allowed_host() or self.headers.get("Origin")!="http://"+self.headers.get("Host","")
@@ -87,6 +109,7 @@ class Handler(BaseHTTPRequestHandler):
             body=json.loads(self.rfile.read(length))
             if not isinstance(body,dict): raise ValueError("请求格式不符")
             app=self.server.app
+            if self.path=="/api/face": return self.reply(200,app.expression(body.get("face"),body.get("session")))
             if self.path in ("/api/cue","/api/press","/api/renew","/api/release"):
                 rid,key=body.get("id"),body.get("grip")
                 if not isinstance(rid,str) or not re.fullmatch("[a-f0-9]{32}",rid): raise ValueError("无效编号")

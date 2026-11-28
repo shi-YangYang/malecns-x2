@@ -1,3 +1,4 @@
+import {setupCockpit} from './cockpit.js';
 import {bindDrivePad} from './drive-pad.js';
 
 const $=id=>document.getElementById(id);
@@ -147,7 +148,6 @@ function buildMenu(){
     const grid=$('presetActions');
     const venue=state.environment==='production';
     document.body.toggleAttribute('data-venue',venue);
-    grid.closest('section').hidden=venue;
     function button(a,base){
       const b=document.createElement('button');b.type='button';b.id=a.key;b.dataset.cue=a.key;
       b.disabled=true;b.className='arcade-key '+(base?'base-choice':'preset-choice');
@@ -174,7 +174,8 @@ function buildMenu(){
 }
 const phaseText={stimulus:'正在接收',decoded:'收到信号',sent:'准备动作',measured:'动起来了',
   stopping:'正在停止',completed:'动作完成',stopped:'已停稳',cancelled:'已取消',yielded:'手柄已接管',held:'这次没动',failed:'未确认完成'};
-let state,token,connected=false,submission=null,atlas=null,source=null,cameraBusy=false,cameraOK=false;
+let state,token,connected=false,submission=null,atlas=null,source=null;
+const cockpit=setupCockpit(post);
 const interruptible=new Set(['stimulus','decoded','sent','measured']);
 const inFlight=new Set([...interruptible,'stopping']),sendingControls=new Set();
 let stoppingId=null;
@@ -268,7 +269,7 @@ function render(){
   const expired=cur?.result?.end==='expired';
   const drift=cur?.stop_reason==='heading_guard'||cur?.feedback?.drive_end==='heading_guard'||cur?.result?.end==='heading_guard';
   text('readiness',cur?.phase==='stopping'?(drift?'方向偏了，正在收步…':'正在停止…'):state.halted?'互动已暂停':
-    cue?'本轮动作：'+label[cue]:!unavailable&&expired?'按住信号中断，松开后再按':!unavailable&&drift&&cur?.phase==='stopped'?'已站稳，松开再按就能继续':!unavailable?'按住方向键，松开停':'');
+    cue?'本轮动作：'+label[cue]:!unavailable&&expired?'按住信号中断，松开后再按':!unavailable&&drift&&cur?.phase==='stopped'?'已站稳，松开再按就能继续':!unavailable?(state.mode==='real'?'点按控制':'按住方向键，松开停'):state.mode==='real'&&state.target_status==='waiting'?(state.target_error||'等待机器人就绪'):'');
   for(const b of document.querySelectorAll('[data-cue]')){
     const presetLocked=state.mode==='real' && b.closest('#presetActions') && !state.real_presets_ready;
     setKeyLock(b,unavailable||!!presetLocked,locked);
@@ -287,11 +288,7 @@ function render(){
   text('feedback',!connected?'正在连接':state.brain==='error'||state.target_status==='error'?'暂时离线':!cur?(state.halted?'互动已暂停':'等待互动'):cur.cue==='idle'&&cur.phase==='sent'?'正在站稳':phaseText[cur.phase]||'等待回应');
   document.body.dataset.requestId=cur?.id??'';document.body.dataset.phase=cur?.phase??'idle';
   if($('atlas'))document.body.toggleAttribute('data-atlas-idle',connected&&state.brain==='ready'&&!pending);
-  if(!connected||!ready){show('camera',false);show('cameraOff',true);cameraOK=false;}
-  const real=state.mode==='real';
-  text('cameraNote',real
-    ? (!connected?'正在连接':ready?(state.halted?'互动已暂停':pending?phaseText[cur.phase]:'点按控制'):state.target_status==='off'?'点「开始体验」连接机器人':state.target_status==='error'?state.target_error||'真机连接未就绪':state.target_error||'正在连接真机')
-    : !connected?'正在连接机器人':state.target_status==='off'?'点「开始体验」唤醒机器人':state.target_status==='error'?'重新开始体验':ready?'正在接收画面':'机器人正在准备');
+  cockpit?.sync(state,connected);
 }
 function directionNotice(d){
   const reason=d?.message;
@@ -364,23 +361,11 @@ for(const id of ['stop','resume','start']) if($(id)) $(id).addEventListener('cli
   catch(e){if(id==='stop'&&stoppingId===rid)stoppingId=null;text('actionError',e.message);}
   finally{sendingControls.delete(id);render();}
 });
-async function camera(){
-  if(!$('camera')||state?.mode==='real'||(document.hidden && cameraOK)||cameraBusy) return;
-  if(!connected||state?.target_status!=='ready'){show('camera',false);show('cameraOff',true);return;}
-  cameraBusy=true;
-  try{
-    const url='/api/frame.png?t='+Date.now();
-    const im=$('camera');
-    await new Promise((resolve,reject)=>{im.onload=resolve;im.onerror=reject;im.src=url;});
-    cameraOK=true;
-  }catch{cameraOK=false;}
-  finally{cameraOK=cameraOK&&connected&&state?.target_status==='ready';show('camera',cameraOK);show('cameraOff',!cameraOK);cameraBusy=false;}
-}
 async function main(){
   const r=await fetch('/api/state');if(!r.ok)throw new Error('控制服务未连接');
   const s=await r.json();token=s.token;delete s.token;adoptSnapshot(s);render();
   source=new EventSource('/api/events?since='+state.seq);
-  source.onopen=()=>{connected=true;render();camera();};
+  source.onopen=()=>{connected=true;render();};
   source.onerror=()=>{connected=false;drivePad?.end();render();};
   source.onmessage=e=>apply(JSON.parse(e.data));
   if($('atlas')){
@@ -391,7 +376,6 @@ async function main(){
       if(busy() && latest)atlas.setFrame(latest);
     }catch(e){text('atlasError',e.message);}
   }
-  if($('camera')) {setInterval(camera,380);document.addEventListener('visibilitychange',camera);}
 }
 // Attribution is available by direct link; the exhibit itself has no navigation bar.
 const about=$('credits');
@@ -409,5 +393,5 @@ syncCredits();
 $('closeCredits').addEventListener('click',()=>about.close());
 about.addEventListener('click',e=>{if(e.target===about)about.close();});
 main().catch(()=>{text('feedback','暂时离线');text('cameraNote','暂时没有画面');text('actionError','没有连上展台，请刷新再试。');});
-window.addEventListener('pagehide',()=>{clearTimeout(typingTimer);source?.close();atlas?.destroy();});
+window.addEventListener('pagehide',()=>{clearTimeout(typingTimer);source?.close();atlas?.destroy();cockpit?.destroy();});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});

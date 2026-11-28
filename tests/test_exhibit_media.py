@@ -1,0 +1,164 @@
+"""Real local HTTP, Unix sockets and pinned TLS. Only camera samples and AimDK are doubles."""
+from concurrent.futures import Future
+from contextlib import contextmanager
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from types import SimpleNamespace as NS
+import unittest
+from unittest.mock import Mock
+import uuid
+
+from malecns_lab.exhibit.http import Server
+from malecns_lab.exhibit.live import LiveExhibit, Unavailable
+from malecns_lab.exhibit.media import FACES, FRESH, FrameCache, MediaClient, PC3_DIR, local_socket, media_listener
+from malecns_lab.exhibit.media_ros import RosMedia, receive_compressed
+from malecns_lab.exhibit.pc2_wire import site, tls
+
+ROOT=Path(__file__).resolve().parents[1]
+JPEG=(ROOT/"tests/fixtures/media-chart.jpg").read_bytes()
+
+
+class CameraAndScreen:
+    def __init__(self):
+        self.cache=FrameCache(); self.calls=[]
+        self.head=RosMedia(threading.Event())
+        self.head.wake=lambda:None
+        class Video:
+            @classmethod
+            def Request(cls): return NS(header=NS(header=NS(stamp=None)))
+        clock=NS(now=lambda:NS(to_msg=lambda:"ros-stamp"))
+        self.head.ros=NS(get_clock=lambda:clock), Video, [NS(service_is_ready=lambda:True,call_async=self.request)]
+    def request(self,req):
+        self.calls.append((req.video_path,req.mode,req.priority))
+        f=Future();f.set_result(NS(success=True));return f
+    def frame(self): return self.cache.get()
+    def play(self,key): return self.head.play(key)
+
+
+@contextmanager
+def local_http(app):
+    with Server(0,app) as srv:
+        t=threading.Thread(target=srv.serve_forever,kwargs={"poll_interval":.03});t.start()
+        def http(method,path,data=None,headers=None,authorize=True):
+            c=HTTPConnection("127.0.0.1",srv.server_port,timeout=3)
+            try:
+                h={"Content-Type":"application/json",**(headers or {})}
+                if authorize:h.update(Origin=f"http://127.0.0.1:{srv.server_port}",**{"X-Exhibit-Token":srv.token})
+                c.request(method,path,body=None if data is None else json.dumps(data),headers=h)
+                r=c.getresponse();return r.status,dict(r.getheaders()),r.read()
+            finally:c.close()
+        try:yield http
+        finally:srv.shutdown();t.join()
+
+
+def media_app(sid,media,root):
+    app=object.__new__(LiveExhibit)
+    app.cv=threading.Condition();app.media=media;app.mode="real"
+    app.state={"session":sid,"sim":"ready","halted":False,"brain":"ready"}
+    app.closing=threading.Event();app.proc=NS(poll=lambda:None);app.simroot=Path(root)
+    app._robot_status=lambda *_:("ready",None,False)
+    return app
+
+
+class MediaTests(unittest.TestCase):
+    def test_sensor_timestamp_controls_freshness_not_tcp_arrival(self):
+        stamp=NS(sec=7,nanosec=0)
+        msg=NS(data=JPEG,header=NS(stamp=stamp))
+        cache=FrameCache()
+        for invalid in (6_999_999_999,8_000_000_000):
+            receive_compressed(cache,msg,invalid);self.assertIsNone(cache.get()[0])
+        receive_compressed(cache,msg,7_600_000_000)
+        data,age=cache.get();self.assertEqual(data,JPEG);self.assertGreaterEqual(age,.6)
+        receive_compressed(cache,msg,7_010_000_000)
+        self.assertGreaterEqual(cache.get()[1],age)
+
+    def test_wired_live_and_paired_tls_are_the_same_media_contract(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);sid=uuid.uuid4().hex
+            with socket.socket() as reserve:
+                reserve.bind(("127.0.0.1",0));port=reserve.getsockname()[1]
+            (root/"graph.json").write_text(json.dumps({"graph_sha256":"a"*64}))
+            subprocess.run([sys.executable,str(ROOT/"scripts/pair_pc2.py"),"--out",str(root/"pair"),"--ip","127.0.0.1",
+                        "--media-port",str(port),"--pc2-state-dir","/unused","--build-report",str(root/"graph.json")],
+                        check=True,capture_output=True)
+            pair=root/"pair"/"9000p"/"site.json"; board=site(root/"pair"/"pc2"/"site.json")
+            for config in (None,pair):
+                with self.subTest(transport="paired" if config else "wired"):
+                    backend=CameraAndScreen();stop=threading.Event();client=MediaClient(config)
+                    opts={"cfg":board,"context":tls(board,server=True)} if config else {"sid":sid}
+                    app=media_app(sid,client,root)
+                    th=threading.Thread(target=media_listener,args=(stop,backend),kwargs=opts);th.start()
+                    try:
+                        backend.cache.put(JPEG,1)
+                        until=time.monotonic()+1
+                        while client.request(sid,"frame") is None and time.monotonic()<until: time.sleep(.01)
+                        with local_http(app) as http:
+                            path="/api/camera.jpg?session="+sid
+                            app.state["sim"]="waiting"   # camera is read-only even when motion isn't ready
+                            code,headers,data=http("GET",path)
+                            self.assertEqual((code,headers.get("Content-Type"),data),(200,"image/jpeg",JPEG))
+                            self.assertTrue(0<int(headers["X-Frame-Ttl-Ms"])<=FRESH*1000)
+                            self.assertEqual(http("GET",path+"0")[0],503)
+                            b={"face":"hearts","session":sid}
+                            self.assertEqual(http("POST","/api/face",b)[0],409)
+                            app.state["sim"]="ready"
+                            self.assertEqual(http("POST","/api/face",b,authorize=False)[0],403)
+                            self.assertEqual(http("POST","/api/face",{**b,"face":"../other.mp4"})[0],400)
+                            self.assertEqual(json.loads(http("POST","/api/face",b)[2]),{"status":"accepted"})
+                            self.assertEqual(backend.calls,[(f"{PC3_DIR}/hearts.mp4",1,1)])
+                            app.state["halted"]=True
+                            self.assertEqual(http("POST","/api/face",b)[0],409)
+                            backend.cache.put(JPEG,2,time.monotonic()-2)
+                            backend.cache.put(JPEG,2)  # duplicate is not a new picture
+                            self.assertEqual(http("GET",path)[0],503)
+                            backend.cache.put(JPEG,3)
+                            self.assertEqual(http("GET",path)[2],JPEG)
+                            if config:
+                                settings=json.loads(config.read_text());settings["peer_sha256"]="0"*64
+                                wrong=config.with_name("wrong.json");wrong.write_text(json.dumps(settings))
+                                self.assertIsNone(MediaClient(wrong).request(sid,"face",face="wink"))
+                            self.assertEqual(len(backend.calls),1)
+                    finally: stop.set();th.join(2)
+                    self.assertIsNone(app.real_camera(sid))
+                    if not config: self.assertFalse(Path(local_socket(sid)).exists())
+
+    def test_local_preview_clip_ranges_and_real_negative_receipt(self):
+        app=object.__new__(LiveExhibit);app.mode="dev"
+        with local_http(app) as http:
+            for key in FACES:
+                response=http("POST","/api/face",{"face":key})
+                self.assertEqual(json.loads(response[2]),{"status":"preview"})
+                status,h,b=http("GET",f"/static/faces/{key}.mp4",headers={"Range":"bytes=4-7"})
+                self.assertEqual((status,h["Content-Type"],b),(206,"video/mp4",b"ftyp"))
+                self.assertEqual(http("GET",f"/static/faces/{key}.png")[2][:8],b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(http("GET","/static/faces/private.mp4")[0],404)
+            self.assertEqual(http("GET","/static/faces/wink.mp4",headers={"Range":"bytes=99999999-"})[0],416)
+        with tempfile.TemporaryDirectory() as d:
+            sid=uuid.uuid4().hex
+            app=media_app(sid,Mock(request=Mock(return_value=False)),d)
+            with self.assertRaises(Unavailable):app.expression("curious",sid)
+            def change(*_a,**_k):
+                app.state["session"]=uuid.uuid4().hex
+                return JPEG,400
+            app.media.request=change
+            self.assertIsNone(app.real_camera(sid))
+
+    def test_node_uses_ack_not_future_presence_and_never_retries(self):
+        backend=CameraAndScreen();node,typ,clients=backend.head.ros;c=clients[0]
+        for result in (False,None):
+            c.call_async=Mock()
+            f=Future()
+            if result is not None:f.set_result(NS(success=result))
+            c.call_async.return_value=f;c.remove_pending_request=Mock()
+            self.assertFalse(backend.play("wink"));self.assertEqual(c.call_async.call_count,1)
+            self.assertEqual(c.remove_pending_request.called,result is None)
+
+
+if __name__=="__main__":unittest.main()

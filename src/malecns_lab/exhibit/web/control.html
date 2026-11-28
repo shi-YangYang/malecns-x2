@@ -22,6 +22,30 @@
         <div id="baseActions" class="base-grid" role="group" aria-label="移动方向" aria-description="按住方向键移动或转向，松开停止。键盘也可按住方向键、空格或回车。"></div>
       </div>
     </div>
+    <section class="pad" aria-label="互动选择">
+      <div class="bank-rail">
+        <div class="bank-switch" role="group" aria-label="互动类型">
+          <button id="gestureTab" type="button" aria-pressed="true" aria-controls="gestureShelf">肢体动作</button>
+          <button id="faceTab" type="button" aria-pressed="false" aria-controls="faceShelf">头屏表情</button>
+        </div>
+      </div>
+      <div id="gestureShelf" class="shelf">
+    <div class="selection-rail">
+      <span class="picker-caption" aria-hidden="true">动作分类</span>
+      <div class="preset-picker">
+        <button id="presetGroup" class="arcade-key picker-key" type="button" aria-label="选择动作分类：精选动作" aria-haspopup="listbox" aria-expanded="false" aria-controls="presetOptions" disabled>
+          <span class="key-face"><span id="groupName">精选动作</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-chevron"></use></svg></span>
+        </button>
+        <div id="presetOptions" class="preset-options" role="listbox" aria-label="动作分类" hidden></div>
+      </div>
+    </div>
+        <div class="gesture-grid" id="presetActions" role="group" aria-labelledby="gestureTab"></div>
+      </div>
+      <div id="faceShelf" class="shelf" hidden>
+        <div id="faceActions" class="face-grid" role="group" aria-label="头屏表情"></div>
+        <p id="faceNote" role="status"></p>
+      </div>
+    </section>
     <div class="transport">
       <div class="session-slot" role="group" aria-label="体验状态" tabindex="-1"><span id="readiness" role="status"></span>
         <button id="start" class="arcade-key launch" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-power"></use></svg>开始体验</span></button>
@@ -33,7 +57,7 @@
   </section>
   <section class="robot-card" aria-label="机器人画面">
     <div class="camera-stage"><div class="camera-frame">
-      <img id="camera" alt="灵犀 X2 的实时仿真画面" hidden>
+      <img id="camera" alt="机器人实时画面" hidden>
       <div id="cameraOff" class="standby"><svg class="standby-specimen" viewBox="0 0 240 280" focusable="false" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
         <defs>
           <linearGradient id="standby-alloy" x1=".04" y1=".05" x2=".92" y2=".91" gradientUnits="objectBoundingBox"><stop stop-color="#cfdddf"/><stop offset=".53" stop-color="#839499"/><stop offset="1" stop-color="#46565e"/></linearGradient>
@@ -92,25 +116,15 @@
           <g fill="#080d11" stroke="#87a0a6" stroke-width=".85"><circle cx="110" cy="26" r="3.3"/><circle cx="128.5" cy="26" r="3.3"/><circle cx="119.4" cy="26" r="1.5"/></g>
           <path class="sensor" d="m108.8 25.1 1.1-.6m17.4.6 1.1-.6" opacity=".72"/><path d="M105 19q7-3 16-3m-14 31q3 7 11 8" opacity=".35" stroke-width=".8"/>
         </g>
-      </svg><span id="cameraNote">等待画面</span></div>
+      </svg><svg class="camera-reticle" viewBox="0 0 100 80" aria-hidden="true" hidden><path d="M4 25V9h17m58 0h17v16m0 30v16H79m-58 0H4V55"/><circle cx="50" cy="40" r="14"/><circle cx="50" cy="40" r="4"/></svg><span id="cameraNote">等待画面</span></div>
 
+      <figure id="facePreview" class="face-preview" hidden>
+        <figcaption><span id="previewTitle">表情预览</span><button id="closePreview" aria-label="关闭预览" type="button">×</button></figcaption>
+        <video id="previewFilm" muted playsinline preload="none"></video>
+      </figure>
     </div></div>
   </section>
-  <section class="pad" aria-labelledby="gestureTitle">
-    <h2 class="bank-heading" id="gestureTitle">
-      <svg class="bank-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="3"/><rect x="19" y="3" width="10" height="10" rx="3"/><rect x="3" y="19" width="10" height="10" rx="3"/><rect x="19" y="19" width="10" height="10" rx="3"/></svg>手势与表演
-    </h2>
-    <div class="selection-rail">
-      <span class="picker-caption" aria-hidden="true">动作分类</span>
-      <div class="preset-picker">
-        <button id="presetGroup" class="arcade-key picker-key" type="button" aria-label="选择动作分类：精选动作" aria-haspopup="listbox" aria-expanded="false" aria-controls="presetOptions" disabled>
-          <span class="key-face"><span id="groupName">精选动作</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-chevron"></use></svg></span>
-        </button>
-        <div id="presetOptions" class="preset-options" role="listbox" aria-label="动作分类" hidden></div>
-      </div>
-    </div>
-    <div class="gesture-grid" id="presetActions" role="group" aria-label="手势与表演"></div>
-  </section>
+
 </main>
 <dialog id="credits" aria-labelledby="creditsTitle"><article><header><strong id="creditsTitle">关于作品</strong><button id="closeCredits" type="button" aria-label="关闭">×</button></header><div id="creditText"></div></article></dialog>
 </body></html>

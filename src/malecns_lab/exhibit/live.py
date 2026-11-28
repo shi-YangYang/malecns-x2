@@ -17,6 +17,7 @@ import uuid
 from .codec import observe_action
 from .drive import DIRECTIONS, Grip, HEADING_GUARD, TURN_STALLED, LINEAR_STALLED, LEASE_SECONDS, heading_tripped, stall_reason
 from .handoff import HANDSET_TAKEOVER
+from .media import FACES, MediaClient
 from .session_history import exit_receipt
 from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
 
@@ -41,6 +42,7 @@ class LiveExhibit:
         self.mode, self.ros_python = mode, str(ros_python)
         self.pc2_client=Path(pc2_client).resolve() if pc2_client is not None else None
         if self.pc2_client and self.environment!="production": raise ValueError("无线 PC2 仅用于显式生产连接")
+        self.media = MediaClient(self.pc2_client) if mode=="real" else None
         self.press_pc2=None
         self.rearm_generation=0
         self.stop_marker = "sim-stop" if mode=="dev" else "stop"
@@ -55,6 +57,7 @@ class LiveExhibit:
         self.seq = 0
         self.state = dict(instance=uuid.uuid4().hex, mode=mode, environment=self.environment, brain="warming", sim="off", halted=False,
                           current=None, messages=[], graph=None, session=None, sim_error=None,
+                          faces=[dict(key=k,label=v) for k,v in FACES.items()],
                           catalog=[row for row in MENU if row["key"] in DIRECTIONS] if self.environment=="production" else MENU)
         self.journal = (self.output/"events.jsonl").open("x", buffering=1)
         self.grip = None
@@ -531,6 +534,30 @@ class LiveExhibit:
         elif phase=="held": line="这次信号没听清，机器人没有动。"
         else: line="这次没有确认动作完成。"
         self._message(rid,line)
+
+    def _media_session(self, sid):
+        return (self.media is not None and sid and sid == self.state["session"] and
+                not self.closing.is_set() and self.proc is not None and self.proc.poll() is None
+                and not (self.simroot/"shutdown").exists())
+
+    def real_camera(self, sid):
+        with self.cv:
+            if not self._media_session(sid): return None
+        # Never block the movement lock on camera/TLS or the head-screen service.
+        frame = self.media.request(sid, "frame")
+        with self.cv:
+            return frame if self._media_session(sid) else None
+
+    def expression(self, face, sid):
+        if not isinstance(face,str) or face not in FACES: raise ValueError("无效表情")
+        if self.mode=="dev": return {"status":"preview"}
+        with self.cv:
+            if not self._media_session(sid) or self.state["halted"] or not self._available():
+                raise Unavailable("头屏尚未就绪")
+        accepted = self.media.request(sid, "face", face=face)
+        with self.cv:
+            if not self._media_session(sid) or not accepted: raise Unavailable("未收到头屏确认")
+        return {"status":"accepted"}
 
     def camera(self):
         with self.cv:

@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 from malecns_lab.exhibit.live import atomic, load
+from malecns_lab.exhibit.media_ros import media_lane
 from malecns_lab.exhibit.pc2_board import board_environment, serve_peer
 from malecns_lab.exhibit.pc2_wire import paired, site, tls, tx_lock
 from malecns_lab.exhibit.robot_link import RobotLink
@@ -67,7 +68,8 @@ def main():
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as s:
         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind((cfg["ip"],cfg["port"]));s.listen(1)
         print(f"PC2 等待已配对控制端：{s.getsockname()}",flush=True)
-        listen(s,cfg,ctx,launch)
+        with media_lane(cfg=cfg, context=ctx):
+            listen(s,cfg,ctx,launch)
 
 
 if __name__=="__main__": main()

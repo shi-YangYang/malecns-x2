@@ -22,9 +22,12 @@ def main():
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--ip",type=ipaddress.IPv4Address,required=True,help="PC2 Wi-Fi IPv4 address")
     p.add_argument("--port",type=int,default=8843)
+    p.add_argument("--media-port",type=int,help="Separate paired camera/head-screen port (default: motion port + 1)")
     p.add_argument("--pc2-state-dir",type=Path,required=True,help="Absolute path inside the approved PC2 runtime")
     p.add_argument("--build-report",type=Path,default=ROOT/"data/malecns_v2/build_report.json")
     a=p.parse_args();out=a.out.resolve();g=json.loads(a.build_report.read_text())["graph_sha256"]
+    media_port=a.port+1 if a.media_port is None else a.media_port
+    if not 1024<=media_port<=65535 or media_port==a.port: p.error("需要独立的媒体端口")
     if (ROOT in (*out.parents,out) or not ident(g,64) or not a.pc2_state_dir.is_absolute()
             or not 1024<=a.port<=65535 or a.ip.is_unspecified or a.ip.is_multicast or a.ip.is_reserved):
         p.error("请选择仓库外的新目录、有效的图身份、端口及单台 PC2 地址")
@@ -49,7 +52,7 @@ def main():
                 shutil.copyfile(w/"ca.pem",d/"ca.pem")
                 pins[name]=hashlib.sha256(ssl.PEM_cert_to_DER_cert((d/"cert.pem").read_text())).hexdigest()
             for name,peer in (("pc2","9000p"),("9000p","pc2")):
-                cfg=dict(ip=str(a.ip),port=a.port,ca="ca.pem",key="key.pem",cert="cert.pem",peer_sha256=pins[peer])
+                cfg=dict(ip=str(a.ip),port=a.port,media_port=media_port,ca="ca.pem",key="key.pem",cert="cert.pem",peer_sha256=pins[peer])
                 if name=="pc2": cfg.update(state_dir=str(a.pc2_state_dir),graph_sha256=g)
                 else: cfg["server_name"]="pc2.malecns.invalid"
                 (out/name/"site.json").write_text(json.dumps(cfg,indent=2)+"\n")
