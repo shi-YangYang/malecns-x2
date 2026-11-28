@@ -24,9 +24,9 @@ function plate(g,w,h,tint){
   // The slide is lit from its rim, not through the data. Keep its middle dark
   // so a structural fiber and an actual stimulus never compete with the finish.
   const bg=g.createLinearGradient(0,0,w*.64,h);
-  bg.addColorStop(0,'#151e23');bg.addColorStop(.42,'#0e151b');bg.addColorStop(1,'#070b10');
+  bg.addColorStop(0,'#142943');bg.addColorStop(.42,'#0d1b2e');bg.addColorStop(1,'#080f1c');
   g.fillStyle=bg;g.fillRect(0,0,w,h);
-  glow(g,w*.27,-h*.26,Math.max(w*.55,h*.84),[98,227,220],.065);
+  glow(g,w*.27,-h*.26,Math.max(w*.55,h*.84),[77,169,245],.065);
   const tick=clamp(Math.round(w/13),24,45);
   g.strokeStyle=rgba(tint,.046);g.lineWidth=.65;g.beginPath();
   for(let x=(w*.5)%tick;x<w;x+=tick)line(g,x,0,x,h);
@@ -175,7 +175,7 @@ const direction=flags=>flags===3?'双向':flags===1?'传出':'传入';
 function drawRail(g,layout,tint){
   const {vertical:v,main,width:w,height:h}=layout;
   const alloy=v?g.createLinearGradient(main.w,0,w,0):g.createLinearGradient(0,main.h,0,h);
-  alloy.addColorStop(0,'#1a252b');alloy.addColorStop(.08,'#111a20');alloy.addColorStop(1,'#0b1116');
+  alloy.addColorStop(0,'#1a304b');alloy.addColorStop(.08,'#14253c');alloy.addColorStop(1,'#0e1c30');
   g.fillStyle=alloy;if(v)g.fillRect(main.w,0,w-main.w,h);else g.fillRect(0,main.h,w,h-main.h);
   g.beginPath();g.strokeStyle=rgba(tint,.30);g.lineWidth=.85;
   if(v)line(g,main.w,0,main.w,h);else line(g,0,main.h,w,main.h);g.stroke();

@@ -289,9 +289,8 @@ function render(){
   if($('atlas'))document.body.toggleAttribute('data-atlas-idle',connected&&state.brain==='ready'&&!pending);
   if(!connected||!ready){show('camera',false);show('cameraOff',true);cameraOK=false;}
   const real=state.mode==='real';
-  text('targetLabel',real?'实机':'仿真画面');
   text('cameraNote',real
-    ? (!connected?'正在连接':ready?(state.environment==='production'?'按住方向键 · 手柄优先':state.real_presets_ready?'请看现场的灵犀 X2':'手柄优先 · 可按住方向键测试'):state.target_status==='off'?'点「开始体验」连接机器人':state.target_status==='error'?state.target_error||'真机连接未就绪':state.target_error||'正在连接真机')
+    ? (!connected?'正在连接':ready?(state.halted?'互动已暂停':pending?phaseText[cur.phase]:'点按控制'):state.target_status==='off'?'点「开始体验」连接机器人':state.target_status==='error'?state.target_error||'真机连接未就绪':state.target_error||'正在连接真机')
     : !connected?'正在连接机器人':state.target_status==='off'?'点「开始体验」唤醒机器人':state.target_status==='error'?'重新开始体验':ready?'正在接收画面':'机器人正在准备');
 }
 function directionNotice(d){

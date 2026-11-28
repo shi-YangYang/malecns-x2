@@ -13,27 +13,11 @@
     <div class="direction-well">
       <div class="pad-instrument">
         <svg class="rocker-shell" viewBox="0 0 300 300" fill="none" aria-hidden="true" focusable="false">
-          <defs>
-            <path id="rocker-outline" d="M128 9h44q17 0 20 17l4 53q2 22 24 24l51 5q18 2 18 20v44q0 17-18 20l-51 5q-22 2-24 24l-4 52q-2 17-20 17h-44q-17 0-20-17l-4-52q-2-22-24-24l-51-5q-18-2-18-20v-44q0-18 18-20l51-5q22-2 24-24l4-53q2-17 20-17z"/>
-            <clipPath id="rocker-mask"><use href="#rocker-outline"/></clipPath>
-            <linearGradient id="rocker-metal" x1="55" y1="10" x2="235" y2="293" gradientUnits="userSpaceOnUse">
-              <stop class="rocker-lit"/><stop class="rocker-mid" offset=".54"/><stop class="rocker-shade" offset="1"/>
-            </linearGradient>
-            <radialGradient id="rocker-well" cx=".46" cy=".38" r=".67">
-              <stop stop-color="#496678" stop-opacity=".23"/><stop offset=".73" stop-color="#688496" stop-opacity=".09"/><stop offset="1" stop-color="#adc1c8" stop-opacity="0"/>
-            </radialGradient>
-          </defs>
-          <use href="#rocker-outline" transform="translate(0 4)" fill="#38525f" stroke="#243e4c" stroke-width="2"/>
-          <use href="#rocker-outline" fill="url(#rocker-metal)" stroke="var(--rocker-rim)" stroke-width="1.4"/>
-          <g clip-path="url(#rocker-mask)">
-            <path fill="white" opacity=".13" d="M100 0h99l-6 102-43 23-44-23z"/>
-            <path fill="#395a72" opacity=".09" d="m198 102 102-2v101l-102-7-24-44z"/>
-            <path fill="white" opacity=".12" d="m101 102 25 48-24 44-102 6V99z"/>
-            <ellipse cx="150" cy="151" rx="49" ry="46" fill="url(#rocker-well)"/>
-          </g>
-          <g class="rocker-grip" stroke-width="1.4" stroke-linecap="round" opacity=".6">
-            <path d="M139 18h22m-17 4h12M139 280h22m-17-4h12M20 139v22m4-17v12m255-17v22m-4-17v12"/>
-          </g>
+          <circle class="mount-ring" cx="150" cy="150" r="119"/>
+          <circle class="mount-ticks" cx="150" cy="150" r="114" pathLength="120" stroke-dasharray=".32 4.68"/>
+          <path class="mount-bed" d="M113 2h74q12 0 12 12v71q0 16 16 16h71q12 0 12 12v74q0 12-12 12h-71q-16 0-16 16v71q0 12-12 12h-74q-12 0-12-12v-71q0-16-16-16H14q-12 0-12-12v-74q0-12 12-12h71q16 0 16-16V14q0-12 12-12z"/>
+          <circle class="mount-hub" cx="150" cy="150" r="21"/>
+          <path class="mount-mark" d="M140 146v-5h5m10 18h5v-5m-13-4h6m-3-3v6"/>
         </svg>
         <div id="baseActions" class="base-grid" role="group" aria-label="移动方向" aria-description="按住方向键移动或转向，松开停止。键盘也可按住方向键、空格或回车。"></div>
       </div>
@@ -47,8 +31,7 @@
       <p id="actionError" class="error" role="alert"></p>
     </div>
   </section>
-  <section class="robot-card" aria-labelledby="robotTitle">
-    <div class="stage-cap"><h2 id="robotTitle">灵犀 X2</h2><span class="sim-tag"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-robot"></use></svg><span id="targetLabel">连接中</span></span></div>
+  <section class="robot-card" aria-label="机器人画面">
     <div class="camera-stage"><div class="camera-frame">
       <img id="camera" alt="灵犀 X2 的实时仿真画面" hidden>
       <div id="cameraOff" class="standby"><svg class="standby-specimen" viewBox="0 0 240 280" focusable="false" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
