@@ -1,0 +1,200 @@
+"""PC2 owns the session, request ledger, deadlines and the only physical SDK worker."""
+from pathlib import Path
+import os
+import platform
+import socket
+import subprocess
+import time
+import uuid
+import xml.etree.ElementTree as ET
+
+from .contract import intent_for, qualified
+from .drive import DIRECTIONS, LEASE_SECONDS
+from .handoff import HANDSET_TAKEOVER
+from .live import atomic, load
+from .mc_profile import WireProfile
+from .pc2_wire import ident, MAX_HOLD, ROUND, exchange, tx_lock
+from .robot_link import check_environment
+from .session_history import exit_receipt
+
+
+def board_model():
+    try:
+        return Path("/proc/device-tree/model").read_bytes()
+    except (FileNotFoundError, PermissionError):
+        # Rootless OCI normally masks /sys/firmware. Accept the *same kernel
+        # file* mounted read-only, never an ordinary file or an env-supplied ID.
+        target = "/run/malecns-pc2-device-model"
+        for line in Path("/proc/self/mountinfo").read_text().splitlines():
+            left, _, right = line.partition(" - ")
+            fields = left.split()
+            if (len(fields) >= 6 and fields[3:5] == ["/firmware/devicetree/base/model", target]
+                    and "ro" in fields[5].split(",") and right.startswith("sysfs ")):
+                return Path(target).read_bytes()
+        raise ValueError("PC2 机型需要来自内核设备树的只读文件")
+
+
+def board_environment(cfg):
+    """Use the onboard SDK's existing internal DDS profile, never the Wi-Fi interface."""
+    if (platform.system()!="Linux" or platform.machine()!="aarch64" or
+            b"Jetson Orin NX" not in board_model()):
+        raise ValueError("需要已核验的 X2 PC2 Orin NX 运行环境")
+    check_environment()
+    if (os.getenv("ROS_DOMAIN_ID","0")!="0" or os.getenv("ROS_DISCOVERY_SERVER")
+            or not ident(cfg["graph_sha256"],64) or WireProfile.read(cfg["state_dir"]) is None):
+        raise ValueError("PC2 的运控发布端、模型指纹或 DDS 域未核验")
+    profiles={Path(os.environ[k]).resolve() for k in ("FASTRTPS_DEFAULT_PROFILES_FILE","FASTDDS_DEFAULT_PROFILES_FILE") if os.getenv(k)}
+    if len(profiles)!=1: raise ValueError("PC2 需要唯一的机内 Fast DDS 配置")
+    xml=ET.parse(profiles.pop()).getroot()
+    participants=xml.findall(".//{*}participant")
+    if len(participants)!=1 or participants[0].get("is_default_profile")!="true":
+        raise ValueError("机内 DDS 需要单一默认参与者")
+    rtps=participants[0].find("{*}rtps")
+    if rtps is None or rtps.findtext("{*}useBuiltinTransports")!="false": raise ValueError("机内 DDS 不得启用默认网卡")
+    desc={d.findtext("{*}transport_id"):d for d in xml.findall(".//{*}transport_descriptor")}
+    ids=[t.text for t in rtps.findall("{*}userTransports/{*}transport_id")]
+    udp=False
+    for name in ids:
+        d=desc[name];kind=d.findtext("{*}type")
+        if kind=="SHM": continue
+        # This is the develop0 address observed on this specific commissioned PC2.
+        if kind!="UDPv4" or [e.text for e in d.findall("{*}interfaceWhiteList/*")]!=["10.0.1.41"]:
+            raise ValueError("SDK 只允许机内共享内存或核验过的开发网地址")
+        udp=True
+    if not udp or cfg["ip"]=="10.0.1.41": raise ValueError("无线请求与机内 DDS 必须分开")
+
+
+class BoardRounds:
+    def __init__(self,root,graph,worker=None):
+        self.root,self.graph=root,graph
+        self.worker=worker
+        self.sid=root.name.removeprefix("robot-")
+        self.case=None;self.seq=0;self.until=0.;self.ended=False
+        self.seen=set()
+
+    def link(self):
+        try:
+            m=load(self.root/"link.json")
+            if (m["mode"]=="real" and m["session"]==self.sid and 0<=time.monotonic()-m["t"]<.55 and
+                    type(m["ready"]) is bool and type(m["handset_generation"]) is int and m["handset_generation"]>=0):
+                return {k:m[k] for k in ("ready","reason","handset_generation")}
+        except (OSError,KeyError,TypeError,ValueError): pass
+        return dict(ready=False,reason="等待 PC2 的运控反馈",handset_generation=0)
+
+    def end(self,why):
+        # Always called under tx_lock; an end marker can never be retracted by renew.
+        if self.case and not self.ended:
+            self.ended=True
+            atomic(self.case/"drive-end.json",dict(id=self.case.name,reason=why))
+
+    def expire(self):
+        if self.case and time.monotonic()>=self.until: self.end("expired")
+
+    def disconnect(self):
+        with tx_lock(self.root):
+            self.end("expired")
+            (self.root/"shutdown").touch()
+            atomic(self.root/"wire-closed.json",dict(session=self.sid,request_id=self.case.name if self.case else None,t=time.monotonic()))
+
+    def snapshot(self):
+        with tx_lock(self.root): self.expire()
+        msg=dict(link=self.link())
+        if self.case:
+            for key in ("feedback","done"):
+                p=self.case/(key+".json")
+                if p.is_file(): msg[key]=load(p)
+        if (self.root/"failure.json").exists() and "done" not in msg:
+            raise RuntimeError(load(self.root/"failure.json")["error"])
+        if self.worker is not None and self.worker.poll() is not None and "done" not in msg:
+            raise RuntimeError("PC2 的 SDK 执行端已退出")
+        return msg
+
+    def apply(self,msg,issued):
+        with tx_lock(self.root):
+            if time.monotonic()-issued>=ROUND: raise TimeoutError("PC2 应答已过期")
+            (self.root/"heartbeat").touch()
+            self.expire()
+            op=msg.get("op")
+            fields={"poll":set(),"ack":{"id"},"release":{"id"},"stop":{"id"},"expired":{"id"},
+                    "renew":{"id","seq","left_ms"},
+                    "start":{"id","seq","left_ms","origin","direction","graph","generation","symbols","window_votes","age_ms"}}
+            if op not in fields or set(msg)!=(fields[op]|{"op"}): raise ValueError("未知的无线动作字段")
+            if op=="poll": return
+            rid=msg["id"]
+            if not ident(rid): raise ValueError("无效的请求编号")
+            if op=="start":
+                self.start(msg,issued)
+                return
+            if not self.case or self.case.name!=rid: raise ValueError("不是本轮按压")
+            if op=="ack":
+                if not (self.case/"done.json").is_file(): raise ValueError("动作尚未结束")
+                self.case=None
+            elif op=="renew":
+                if not self.ended: self.grant(msg,issued)
+            else:
+                self.end("release" if op=="release" else "expired")
+                if op=="stop": (self.case/"stop").touch()
+
+    def grant(self,m,issued):
+        seq,ms=m["seq"],m["left_ms"]
+        if (type(seq) is not int or not self.seq<seq<=2**53-1 or type(ms) is not int
+                or not 0<ms<=int(LEASE_SECONDS*1000)): raise ValueError("按住续期重复或无效")
+        until=issued+min(MAX_HOLD,ms/1000)  # From the PC2 challenge, never from packet arrival.
+        if until<=time.monotonic() or until<self.until:
+            self.end("expired")
+            return
+        self.seq,self.until=seq,until
+        atomic(self.case/"drive-lease.json",dict(id=self.case.name,seq=seq,until=until))
+
+    def start(self,m,issued):
+        rid,key,gen=m["id"],m["direction"],m["generation"]
+        if (self.case or rid in self.seen or m["origin"]!=self.sid or m["graph"]!=self.graph
+                or key not in DIRECTIONS or not qualified(key,m) or type(gen) is not int or gen<0
+                or type(m["age_ms"]) is not int or not 0<=m["age_ms"]<5000):
+            raise ValueError("旧请求或未核验的脑模型方向")
+        self.seen.add(rid)
+        self.case=self.root/"requests"/rid;self.case.mkdir(mode=0o700)
+        self.seq=0;self.until=0.;self.ended=False
+        self.grant(m,issued)
+        link=self.link()
+        created=issued-m["age_ms"]/1000
+        if link["handset_generation"]>gen:
+            out=dict(phase="yielded",message="手柄已接管，本轮未发送。",end=HANDSET_TAKEOVER,
+                     handset_generation=link["handset_generation"])
+        elif not link["ready"] or link["handset_generation"]!=gen or self.ended or time.monotonic()-created>=5:
+            out=dict(phase="cancelled",message="按压过期或 PC2 尚未就绪，本轮未发送。",end="not_admitted")
+        else:
+            atomic(self.case/"decision.json",dict(schema="malecns.live-decision.v2",session=self.sid,request_id=rid,
+                   graph_sha256=self.graph,handset_generation=gen,decoded=key,intent=intent_for(key),control="hold",
+                   symbols=m["symbols"],window_votes=m["window_votes"],created_mono=created))
+            atomic(self.root/"next.json",dict(session=self.sid,request_id=rid))
+            return
+        self.ended=True
+        atomic(self.case/"done.json",dict(request_id=rid,session=self.sid,target="real",stopped=False,**out))
+
+
+def serve_peer(sock,state,graph,launch):
+    sid=uuid.uuid4().hex
+    root=state/("interactive-pc2-"+sid)/("robot-"+sid)
+    (root/"requests").mkdir(mode=0o700,parents=True)
+    atomic(root/"bridge_registration.json",dict(mode="interactive",target="real",environment="production",
+           transport="pc2-local",session_id=sid,simulation_only=False,run_id=root.name,graph_sha256=graph))
+    (root/"heartbeat").touch()
+    with (root/"launch.log").open("x") as log:
+        worker=launch(root,log)
+        board=BoardRounds(root,graph,worker)
+        try:
+            exchange(sock,board)
+        finally:
+            board.disconnect()
+            try: sock.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+            try: code=worker.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                worker.terminate()
+                try: code=worker.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    worker.kill();code=worker.wait()
+            if code==0:
+                try: atomic(root/"worker-exit.json",exit_receipt(sid,code))
+                except OSError: pass  # No OS boot identity: do not claim this retired source.

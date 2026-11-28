@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the two screens locally: development uses MuJoCo; production uses only the wired X2."""
+"""Run the two screens locally. Production uses wired X2 or an explicitly paired PC2."""
 import argparse
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +19,7 @@ def arguments(argv=None):
     profiles.add_argument("--environment", choices=("development","production"), help="development (default): MuJoCo; production: supervised wired X2")
     profiles.add_argument("--mode", choices=("dev","real"), help="legacy: dev simulation or real on-site commissioning")
     p.add_argument("--ros-python", type=Path, default=Path("/usr/bin/python3"), help="ROS 2 Humble interpreter for real mode")
+    p.add_argument("--pc2-client",type=Path,metavar="SITE.json",help="Production only: send decisions to the paired PC2 over mutual TLS instead of local DDS")
     p.add_argument("--reference",type=Path,default=ROOT/"data/malecns_v2/full_reference.npz")
     p.add_argument("--sim-prefix",type=Path,default=Path.home()/".local/share/malecns-x2/sim-20260522")
     p.add_argument("--port",type=int,default=8765)
@@ -29,6 +30,7 @@ def arguments(argv=None):
     a=p.parse_args(argv)
     a.environment=a.environment or ("commissioning" if a.mode=="real" else "development")
     a.mode="dev" if a.environment=="development" else "real"
+    if a.pc2_client is not None and a.environment!="production": p.error("--pc2-client requires --environment production")
     if a.environment=="production" and a.output: p.error("Use --state-dir for persistent production identity and logs")
     a.state_dir=(a.state_dir or (Path.home()/".local/state/malecns-x2" if a.environment=="production" else ROOT/"runs")).resolve()
     if not 30<=a.idle_seconds<=1800 or not 1024<=a.port<=65535: p.error("Invalid timeout or port")
@@ -41,10 +43,11 @@ def main():
     # Bind before starting threads/MC, so a second invocation cannot acquire robot resources.
     server=Server(a.port,None)
     try:
-        launcher=ROOT/("scripts/live_sim/start.sh" if a.mode=="dev" else "scripts/real_x2.py")
+        launcher=ROOT/("scripts/live_sim/start.sh" if a.mode=="dev" else
+                       "scripts/pc2_client.py" if a.pc2_client else "scripts/real_x2.py")
         app=LiveExhibit(a.reference.resolve(),a.sim_prefix.resolve(),launcher,out,a.idle_seconds,
                         mode=a.mode,ros_python=a.ros_python,environment=a.environment,
-                        auto_start=a.environment!="production")
+                        auto_start=a.environment!="production",pc2_client=a.pc2_client)
         server.app=app
         for s in (signal.SIGTERM,signal.SIGINT):
             signal.signal(s,lambda *_: threading.Thread(target=server.shutdown,daemon=True).start())

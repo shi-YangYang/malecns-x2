@@ -99,5 +99,14 @@ class VenueHandoff(unittest.TestCase):
         atomic(case/"decision.json",dict(decoded="forward"))
         with self.assertRaisesRegex(ValueError,"手柄状态"):read_robot_decision(a.simroot,rid)
 
+    def test_takeover_receipt_fences_even_a_fresh_pre_takeover_ready_snapshot(self):
+        self.press();a=self.app
+        atomic(a.case/"done.json",dict(request_id=self.rid,session=a.state["session"],target="real",phase="yielded",
+               end="handset_takeover",stopped=False,handset_generation=13,message="手柄已接管"))
+        a._await_feedback(self.rid,a.case,a.simroot,"forward")
+        self.assertEqual(a.snapshot()["target_status"],"waiting");self.assertFalse(a._available())
+        self.update(12);self.assertEqual(a._robot_status()[0],"waiting")
+        self.update(13);self.assertEqual(a._robot_status()[0],"ready")
+
 
 if __name__=="__main__":unittest.main()

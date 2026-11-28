@@ -13,7 +13,9 @@ from malecns_lab.exhibit.venue import bind_wired_dds
 def main(root):
     sid=registration(root)
     try:
-        production=load(root/"bridge_registration.json").get("environment")=="production"
+        reg=load(root/"bridge_registration.json")
+        if reg.get("transport","wired")!="wired": raise ValueError("不是有线执行场次")
+        production=reg.get("environment")=="production"
         if production: bind_wired_dds(root.parent.parent,root)
         link=RobotLink(sid, root.parent.parent)
         link.require_rc_priority=production

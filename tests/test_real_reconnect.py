@@ -32,6 +32,9 @@ class ExitEvidence(unittest.TestCase):
     def test_reap_is_exact_local_recent_and_unambiguous(self):
         self.write("worker-exit.json", exit_receipt(SID,0))
         self.assertTrue(reaped_source(self.runs,OLD))
+        self.write("bridge_registration.json",{**self.reg,"transport":"pc2-client"})
+        self.assertFalse(reaped_source(self.runs,OLD))  # 9000p proxy exit is not an SDK exit.
+        self.write("bridge_registration.json",self.reg)
         for other in ("rc","app_proxy","node.malecns_deadbeef0000",OLD+"0"):
             self.assertFalse(reaped_source(self.runs,other))
         duplicate=self.runs/"interactive-two"/("robot-"+SID[:12]+"f"*20);duplicate.mkdir(parents=True)

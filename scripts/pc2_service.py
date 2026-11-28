@@ -1,0 +1,73 @@
+"""PC2-only paired Wi-Fi receiver. Listening never registers a control source or moves the X2."""
+import argparse
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+from malecns_lab.exhibit.live import atomic, load
+from malecns_lab.exhibit.pc2_board import board_environment, serve_peer
+from malecns_lab.exhibit.pc2_wire import paired, site, tls, tx_lock
+from malecns_lab.exhibit.robot_link import RobotLink
+from malecns_lab.exhibit.robot_session import registration, RobotSession
+
+
+def sdk_worker(cfg,root):
+    try:
+        r=load(root/"bridge_registration.json");sid=registration(root)
+        if (root.parent.parent!=cfg["state_dir"] or r.get("transport")!="pc2-local" or
+                r["environment"]!="production" or r["graph_sha256"]!=cfg["graph_sha256"]):
+            raise ValueError("不是 PC2 本地的展厅会话")
+        link=RobotLink(sid,cfg["state_dir"])
+        try:
+            link.require_rc_priority=True
+            session=RobotSession(root,sid,link,tx_fence=lambda:tx_lock(root))
+            def stop(*_): session.running=False
+            for sig in (signal.SIGTERM,signal.SIGINT): signal.signal(sig,stop)
+            session.run()
+        finally: link.close()
+    except Exception as exc:
+        atomic(root/"failure.json",{"error":str(exc)})
+        raise
+
+
+def listen(listener,cfg,ctx,launch):
+    # No second SDK source while an earlier worker is still running or settling.
+    while True:
+        conn,_=listener.accept()
+        with conn:
+            try:
+                conn.settimeout(3);conn.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
+                with ctx.wrap_socket(conn,server_side=True) as sock:
+                    paired(sock,cfg)
+                    serve_peer(sock,cfg["state_dir"],cfg["graph_sha256"],launch)
+            except (EOFError,OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
+                print(f"无线场次结束：{exc}",file=sys.stderr,flush=True)
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--config",type=Path,required=True)
+    g=p.add_mutually_exclusive_group();g.add_argument("--check",action="store_true");g.add_argument("--worker",type=Path,help=argparse.SUPPRESS)
+    args=p.parse_args();cfg=site(args.config)
+    os.umask(0o077)
+    board_environment(cfg)
+    if args.worker: return sdk_worker(cfg,args.worker.resolve(strict=True))
+    ctx=tls(cfg,server=True)
+    if args.check:
+        print("PC2 机型、配对配置、模型指纹格式和机内 DDS 配置通过；未建立 SDK 连接。");return
+    def stop(*_): raise SystemExit(0)
+    for sig in (signal.SIGTERM,signal.SIGINT): signal.signal(sig,stop)
+    def launch(root,log):
+        return subprocess.Popen([sys.executable,str(Path(__file__).resolve()),"--config",str(args.config.resolve()),"--worker",str(root)],
+                                stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
+    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind((cfg["ip"],cfg["port"]));s.listen(1)
+        print(f"PC2 等待已配对控制端：{s.getsockname()}",flush=True)
+        listen(s,cfg,ctx,launch)
+
+
+if __name__=="__main__": main()

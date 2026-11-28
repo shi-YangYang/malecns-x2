@@ -69,7 +69,8 @@ def reaped_source(runs, name):
             return False
         reg = json.loads(_file(root / "bridge_registration.json", 8192))
         if not (reg["session_id"] == sid and reg["run_id"] == root.name and reg["mode"] == "interactive"
-                and reg["target"] == "real" and reg["simulation_only"] is False):
+                and reg["target"] == "real" and reg["simulation_only"] is False
+                and reg.get("transport","wired") in ("wired","pc2-local")):
             return False
         path = root / "worker-exit.json"
         if not path.exists() and not path.is_symlink(): return _legacy_reaped(root, sid)

@@ -1,5 +1,6 @@
 """Physical execution adapter. The browser, brain decision and grip lease are shared with dev mode."""
 import math
+from contextlib import nullcontext
 from pathlib import Path
 import re
 import time
@@ -41,8 +42,9 @@ class HandsetTakeover(Exception):
     """Expected manual preemption, not a robot failure or a stop confirmation."""
 
 class RobotSession:
-    def __init__(self, root, sid, link, *, clock=time.monotonic):
+    def __init__(self, root, sid, link, *, clock=time.monotonic, tx_fence=nullcontext):
         self.root, self.sid, self.link, self.clock = root, sid, link, clock
+        self.tx_fence=tx_fence
         self.last_status = self.last_sample = -math.inf
         self.running = True
         self.seen = set()
@@ -50,6 +52,7 @@ class RobotSession:
         self.gate = "standby"
         self.epoch = None
         self.press_generation = None
+        self.reported_ready=False;self.reported_generation=None
 
     def alive(self):
         return (self.running and not (self.root/"shutdown").exists()
@@ -63,13 +66,15 @@ class RobotSession:
     def tick(self):
         self.link.spin()
         now = self.clock()
-        if now-self.last_status >= .18:
+        gen=self.link.rc.handset_generation
+        if now-self.last_status >= .18 or (self.reported_ready and gen!=self.reported_generation):
             why = self.link.reason(idle=self.case is None,gate=self.gate)
             if self.epoch is not None and self.epoch != self.link.rc.epoch:
                 why = why or "手柄或运控状态已变更，本次按住已结束"
             atomic(self.root/"link.json",dict(mode="real",session=self.sid,t=now,ready=not why,
-                   reason=why,handset_generation=self.link.rc.handset_generation,
+                   reason=why,handset_generation=gen,
                    presets_ready=self.case is None and not why and self.link.owns()))
+            self.reported_ready,self.reported_generation=not why,gen
             self.last_status = now
 
     def feedback(self, measured, **metrics):
@@ -106,8 +111,9 @@ class RobotSession:
         ops=self.link.Op
         attempts=(ops.INPUTACTION_ENABLE,) if self.link.registered else (ops.INPUTACTION_ADD,ops.INPUTACTION_ENABLE)
         for op in attempts:
-            self.before_send(d)
-            future=self.link.registration(op)
+            with self.tx_fence():
+                self.before_send(d)
+                future=self.link.registration(op)
             deadline=self.clock()+1.2
             while not future.done() and self.clock()<deadline:
                 self.tick()
@@ -121,6 +127,13 @@ class RobotSession:
     def may_stop_own_command(self):
         return (self.press_generation == self.link.rc.handset_generation and
                 self.epoch == self.link.rc.epoch and self.link.can_brake())
+
+    def publish_held(self,forward,turn):
+        with self.tx_fence():
+            self.check_handset()
+            if self.end(): return False
+            self.link.velocity(forward,turn)
+            return True
 
     def drive(self, key, d):
         self.before_send(d)
@@ -147,7 +160,8 @@ class RobotSession:
         try:
             # DDS arbitration needs a nonzero command. Only the visitor's live, decoded
             # direction may supply it. Never probe at startup or retry against the RC.
-            self.link.velocity(forward,turn); sent+=1
+            if not self.publish_held(forward,turn): raise InterruptedError()
+            sent+=1
             self.gate="await_owner"
             while True:
                 self.tick()
@@ -198,12 +212,14 @@ class RobotSession:
                 if end:
                     self.gate="drive_settle"
                     break
-                self.link.velocity(linear,angular); sent+=1
+                if not self.publish_held(linear,angular):
+                    end=self.end() or "expired";self.gate="drive_settle";break
+                sent+=1
                 self.feedback(measured,gate=self.gate,nonzero_sent=sent,forward_m_s=linear,angular_rad_s=angular,
                               travel_m=round(math.dist(xy0,self.link.odom[4]),4),yaw_deg=round(math.degrees(yaw),2))
                 self.tick()
         finally:
-            if self.may_stop_own_command() and self.link.mc[1].motion_status.player_state.value==0:
+            if sent and self.may_stop_own_command() and self.link.mc[1].motion_status.player_state.value==0:
                 self.link.velocity(0.,0.)
         # Do not keep publishing zero over somebody else's control. Confirm the
         # stop using independent fresh samples; no branch here can re-arm the grip.

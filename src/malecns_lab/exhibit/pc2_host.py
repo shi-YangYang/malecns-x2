@@ -1,0 +1,104 @@
+"""9000p proxy: consume one local brain decision once; never synthesize a grip renewal."""
+import math
+import socket
+import time
+
+from .contract import read_robot_decision
+from .drive import DrivePermit
+from .handoff import HANDSET_TAKEOVER
+from .live import atomic, load
+from .pc2_wire import ident, paired, PROTOCOL, receive, ROUND, send, tls
+from .robot_session import registration
+
+
+class HostRounds:
+    def __init__(self,root):
+        self.root=root;self.sid=registration(root)
+        reg=load(root/"bridge_registration.json")
+        if reg.get("transport")!="pc2-client" or reg["environment"]!="production":
+            raise ValueError("不是 9000p 无线场次")
+        # Even a manually restarted proxy must not re-sign a previous press.
+        with (root/"pc2-client.claim").open("x"): pass
+        self.peer=self.case=self.permit=None
+        self.seen=set();self.seq=0;self.gen=None;self.ended=False;self.feedback_at=None
+
+    def alive(self):
+        return (not (self.root/"shutdown").exists() and
+                -.5 <= time.time()-(self.root/"heartbeat").stat().st_mtime < 1.5)
+
+    def finish(self,done):
+        atomic(self.case/"done.json",{**done,"session":self.sid,"pc2_session":self.peer})
+        self.case=self.permit=None
+
+    def step(self,m):
+        peer,nonce=m.get("session"),m.get("nonce")
+        if (m.get("protocol")!=PROTOCOL or not ident(peer) or not ident(nonce)
+                or self.peer not in (None,peer)): raise ValueError("PC2 场次已变更")
+        self.peer=peer
+        link=m["link"];gen=link["handset_generation"]
+        if type(gen) is not int or gen<0 or type(link["ready"]) is not bool: raise ValueError("无效 PC2 状态")
+        atomic(self.root/"link.json",dict(mode="real",session=self.sid,pc2_session=peer,t=time.monotonic(),
+               ready=link["ready"],reason=link["reason"],handset_generation=gen,presets_ready=False))
+        op=self.operation(m,gen)
+        return dict(protocol=PROTOCOL,session=peer,nonce=nonce,**op)
+
+    def operation(self,m,gen):
+        if "feedback" in m:
+            f=m["feedback"]
+            if not self.case or f["request_id"]!=self.case.name: raise ValueError("非本轮 PC2 反馈")
+            if f["t"]!=self.feedback_at:
+                self.feedback_at=f["t"]
+                atomic(self.case/"feedback.json",{**f,"pc2_session":self.peer,"t":time.monotonic()})
+        if "done" in m:
+            done=m["done"]
+            if (not self.case or done["request_id"]!=self.case.name or done["session"]!=self.peer
+                    or done["target"]!="real"): raise ValueError("非本轮 PC2 回执")
+            self.finish(done)
+            return dict(op="ack",id=done["request_id"])
+        d=None
+        if not self.case:
+            path=self.root/"next.json"
+            if not path.is_file(): return {"op":"poll"}
+            req=load(path);path.unlink();rid=req["request_id"]
+            if req["session"]!=self.sid or not ident(rid) or rid in self.seen: raise ValueError("重复或过期的动作请求")
+            self.seen.add(rid)
+            d,self.case=read_robot_decision(self.root,rid)
+            if d.get("pc2_session")!=self.peer: raise ValueError("按压来自上一个无线连接")
+            self.gen=d["handset_generation"];self.permit=DrivePermit(self.case,rid)
+            self.seq=0;self.ended=False;self.feedback_at=None
+        rid=self.case.name;until=self.permit.read()
+        ms=max(0,int((until-time.monotonic())*1000))
+        stop=(self.case/"stop").exists()
+        if d is not None:
+            age=math.ceil((time.monotonic()-d["created_mono"])*1000)
+            if gen!=self.gen or not m["link"]["ready"] or not ms or stop or not 0<=age<5000:
+                yielded=gen>self.gen
+                self.finish(dict(phase="yielded" if yielded else "cancelled",request_id=rid,target="real",stopped=False,
+                                 end=HANDSET_TAKEOVER if yielded else self.permit.ended or "not_admitted",
+                                 handset_generation=gen,message="手柄已接管，本轮未发送。" if yielded else "按压已结束或未就绪，本轮未发送。"))
+                return {"op":"poll"}
+            self.seq=self.permit.seq
+            return dict(op="start",id=rid,origin=d["pc2_session"],direction=d["decoded"],graph=d["graph_sha256"],
+                        symbols=d["symbols"],window_votes=d["window_votes"],generation=self.gen,
+                        seq=self.seq,left_ms=ms,age_ms=age)
+        if not self.ended:
+            if stop or not ms:
+                self.ended=True
+                return dict(op="stop" if stop else "release" if self.permit.ended=="release" else "expired",id=rid)
+            if gen==self.gen and self.permit.seq>self.seq:
+                self.seq=self.permit.seq
+                return dict(op="renew",id=rid,seq=self.seq,left_ms=ms)
+        return {"op":"poll"}
+
+
+def run_client(root,cfg):
+    host=HostRounds(root);ctx=tls(cfg,server=False)
+    # Exactly one TCP/TLS connection per deliberate "connect"; no retry or outgoing queue.
+    with socket.create_connection((cfg["ip"],cfg["port"]),timeout=3) as raw:
+        raw.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
+        with ctx.wrap_socket(raw,server_hostname=cfg.get("server_name",cfg["ip"])) as sock:
+            paired(sock,cfg)
+            while host.alive():
+                msg=receive(sock,time.monotonic()+2*ROUND)
+                if not host.alive(): break
+                send(sock,host.step(msg),time.monotonic()+ROUND)

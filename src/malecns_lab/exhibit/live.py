@@ -33,12 +33,16 @@ class Unavailable(ValueError):
 
 class LiveExhibit:
     def __init__(self, reference, sim_prefix, launcher, output, idle_seconds=300, *, auto_start=True,
-                 mode="dev", ros_python="/usr/bin/python3", environment=None):
+                 mode="dev", ros_python="/usr/bin/python3", environment=None, pc2_client=None):
         if mode not in ("dev","real"): raise ValueError("Unknown execution target")
         self.environment=environment or ("development" if mode=="dev" else "commissioning")
         if (self.environment, mode) not in (("development","dev"),("commissioning","real"),("production","real")):
             raise ValueError("执行端与环境不匹配")
         self.mode, self.ros_python = mode, str(ros_python)
+        self.pc2_client=Path(pc2_client).resolve() if pc2_client is not None else None
+        if self.pc2_client and self.environment!="production": raise ValueError("无线 PC2 仅用于显式生产连接")
+        self.press_pc2=None
+        self.rearm_generation=0
         self.stop_marker = "sim-stop" if mode=="dev" else "stop"
         self.reference, self.prefix, self.launcher = Path(reference), Path(sim_prefix), Path(launcher)
         self.output = Path(output)
@@ -129,11 +133,13 @@ class LiveExhibit:
             dev=self.mode=="dev"
             root=self.output/(("live-" if dev else "robot-")+key); root.mkdir(mode=0o700); (root/"requests").mkdir()
             atomic(root/"bridge_registration.json",dict(mode="interactive",target=self.mode,simulation_only=dev,run_id=root.name,
-                   session_id=key,graph_sha256=self.brain.graph_hash,environment=self.environment))
+                   session_id=key,graph_sha256=self.brain.graph_hash,environment=self.environment,
+                   transport="pc2-client" if self.pc2_client else "sim" if dev else "wired"))
             (root/"heartbeat").touch()
             self.stream=(root/"launch.log").open("x")
             try:
                 argv=([str(self.launcher),str(self.prefix),str(root)] if dev else
+                      [sys.executable,str(self.launcher),str(root),str(self.pc2_client)] if self.pc2_client else
                       [self.ros_python,str(self.launcher),str(root)])
                 self.proc=subprocess.Popen(argv,stdin=subprocess.DEVNULL,
                     stdout=self.stream,stderr=subprocess.STDOUT,start_new_session=True)
@@ -141,12 +147,13 @@ class LiveExhibit:
                 self.stream.close(); self.stream=None; raise
             self.last_use=time.monotonic()
             self.state["session"]=key
+            self.rearm_generation=0
             self.simroot=root
             self._sim_status("starting")
             return key
 
     def _note_reaped(self, root, code):
-        if self.mode == "real" and type(code) is int:
+        if self.mode == "real" and not self.pc2_client and type(code) is int:
             try: atomic(root/"worker-exit.json", exit_receipt(root.name[6:], code))
             except OSError: pass  # no receipt is not permission to recover
 
@@ -185,7 +192,8 @@ class LiveExhibit:
             link=load(self.simroot/"link.json")
             if (link["mode"]=="real" and link["session"]==self.state["session"]
                     and 0<=time.monotonic()-link["t"]<1 and type(link.get("handset_generation")) is int
-                    and link["handset_generation"]>=0 and type(link.get("ready")) is bool):
+                    and link["handset_generation"]>=self.rearm_generation and type(link.get("ready")) is bool
+                    and (not self.pc2_client or re.fullmatch("[0-9a-f]{32}",link.get("pc2_session","")))):
                 return link
         except (OSError,ValueError,KeyError,TypeError):
             pass
@@ -260,6 +268,7 @@ class LiveExhibit:
             if self.mode=="real" and cue in PRESETS and not self._robot_status(link)[2]:
                 raise Unavailable("尚未确认本场控制源，暂不开放预设动作")
             self.press_generation=link.get("handset_generation")
+            self.press_pc2=link.get("pc2_session")
             self.seen[rid]=cue; self.active=rid; self.stop_flag.clear(); self.last_use=time.monotonic()
             self.grip=Grip(grip,time.monotonic()+LEASE_SECONDS) if grip is not None else None
             self.case=self.simroot/"requests"/rid; self.case.mkdir()
@@ -310,6 +319,8 @@ class LiveExhibit:
                 if decoded!=cue or not qualified(decoded,details):
                     self._finish(rid,"held","这次输入没有形成与请求一致的信号，没有发送动作。");return
                 link=self._robot_frame() if self.mode=="real" else {}
+                if self.pc2_client and (not self.press_pc2 or self.press_pc2!=link.get("pc2_session")):
+                    raise Unavailable("无线连接已变化，请重新按方向键")
                 if self._handset_changed(link):
                     self._finish(rid,"yielded","手柄已接管，本次未发出动作。",end=HANDSET_TAKEOVER,stopped=False);return
                 if not self._available(link): raise Unavailable("执行端已离线，未发送动作")
@@ -320,6 +331,7 @@ class LiveExhibit:
                               graph_sha256=self.brain.graph_hash,created_mono=time.monotonic(),activity=trace)
                 if self.grip: decision["control"]="hold"
                 if self.mode=="real": decision["handset_generation"]=self.press_generation
+                if self.pc2_client: decision["pc2_session"]=self.press_pc2
                 atomic(case/"decision.json",decision)
                 atomic(root/"next.json",dict(session=self.state["session"],request_id=rid))
                 dispatched=True;cur["phase"]="sent"
@@ -341,7 +353,7 @@ class LiveExhibit:
                 self._finish(rid,"failed",str(e))
         finally:
             with self.cv:
-                self.active=None; self.case=None; self.grip=None; self.press_generation=None; self.last_use=time.monotonic()
+                self.active=None; self.case=None; self.grip=None; self.press_generation=self.press_pc2=None; self.last_use=time.monotonic()
                 self.cv.notify_all()
 
     def _await_feedback(self,rid,case,root,decoded):
@@ -380,7 +392,8 @@ class LiveExhibit:
         if done["request_id"]!=rid: raise RuntimeError("动作终态编号不一致")
         with self.cv:
             if self.mode=="real":
-                if done.get("target")!="real" or done.get("session")!=self.state["session"]:
+                if (done.get("target")!="real" or done.get("session")!=self.state["session"]
+                        or (self.pc2_client and done.get("pc2_session")!=self.press_pc2)):
                     raise RuntimeError("真机回执场次不匹配")
                 phase=done["phase"]
                 if phase=="yielded":
@@ -389,7 +402,7 @@ class LiveExhibit:
                             or type(gen) is not int or self.press_generation is None or gen<=self.press_generation):
                         raise RuntimeError("无效的手柄接管回执")
                     self._end_drive(HANDSET_TAKEOVER)
-                    self._finish(rid,phase,done["message"],end=HANDSET_TAKEOVER,stopped=False)
+                    self._finish(rid,phase,done["message"],end=HANDSET_TAKEOVER,stopped=False,handset_generation=gen)
                     return
                 if phase=="failed": raise RuntimeError(done["message"])
                 if phase not in ("completed","stopped","cancelled") or (phase!="cancelled" and done.get("stopped") is not True):
@@ -485,6 +498,13 @@ class LiveExhibit:
             raise RuntimeError("未确认预设播放、目标关节运动或停止")
 
     def _finish(self,rid,phase,message,**metrics):
+        if self.mode=="real" and phase=="yielded":
+            # The terminal can beat the next status tick. Never admit a new press
+            # using a still-fresh "ready" snapshot from before this takeover.
+            self.rearm_generation=max(self.rearm_generation,metrics.get("handset_generation",(self.press_generation or 0)+1))
+            status,reason,presets=self._robot_status()
+            if (status,reason,presets)!=(self.state["sim"],self.state["sim_error"],self.state.get("real_presets_ready",False)):
+                self._sim_status(status,reason,presets_ready=presets)
         cur=self.state["current"];cur.update(phase=phase,result=dict(message=message,**metrics))
         self._event("terminal",rid,phase=phase,message=message,**metrics)
         # Visitors hear the outcome, not a ROS error, an identifier or joint diagnostics.

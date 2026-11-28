@@ -1,0 +1,98 @@
+"""Mac-only lab harness: real TLS service / RobotSession, simulated sensors, recording SDK.
+
+No ROS imports or hardware backend. The production entry point has no mock switch.
+"""
+from concurrent.futures import Future
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
+from types import SimpleNamespace as NS
+
+# Give the board and its SDK a different boot epoch from the actual 9000p proxy.
+offset=int(os.getenv("PC2_FIXTURE_CLOCK_OFFSET","0"))
+if offset:
+    mono,nanos=time.monotonic,time.monotonic_ns
+    time.monotonic=lambda:mono()+offset
+    time.monotonic_ns=lambda:nanos()+offset*10**9
+
+REPO=Path(__file__).resolve().parents[2]
+sys.path[:0]=[str(REPO/"src"),str(REPO)]
+from scripts.pc2_service import listen
+from malecns_lab.exhibit.handoff import PhysicalFeedback
+from malecns_lab.exhibit.live import atomic
+from malecns_lab.exhibit.pc2_wire import site, tls, tx_lock
+from malecns_lab.exhibit.robot_session import registration, RobotSession
+
+
+class RecordingSDK(PhysicalFeedback):
+    Op=NS(INPUTACTION_ADD=1001,INPUTACTION_ENABLE=2001)
+
+    def __init__(self,root):
+        super().__init__("test_exhibit")
+        self.unique=self.profile_ok=self.require_rc_priority=True
+        self.registered=False;self.v=self.w=self.x=self.yaw=0.
+        self.owner="rc";self.manual=False;self.root=root;self.last=time.monotonic()
+        self.record("boot")
+
+    def record(self,kind,**data):
+        with (self.root/"sdk-events.jsonl").open("a") as f:
+            print(json.dumps(dict(t=time.monotonic(),kind=kind,**data)),file=f,flush=True)
+
+    def reason(self,**kw): return self.ready_reason(**kw)
+
+    def registration(self,op):
+        self.record("register",op=op)
+        f=Future();f.set_result(NS(response=NS(header=NS(code=0))));return f
+
+    def velocity(self,forward,turn):
+        self.record("velocity",v=forward,w=turn)
+        self.v,self.w=forward,turn
+        if forward or turn: self.owner=self.source
+
+    def spin(self):
+        time.sleep(.015)
+        now=time.monotonic();dt=now-self.last;self.last=now
+        manual=(self.root/"test-rc").exists()
+        if manual:
+            if not self.manual: self.record("rc")
+            self.v=self.w=0.;self.owner="rc"
+        self.manual=manual
+        ns=time.monotonic_ns()
+        h=NS(stamp=NS(sec=ns//10**9,nanosec=ns%10**9),frame_id="leg_odom")
+        self.velocity_sample(NS(header=h,source="rc",forward_velocity=.1 if manual else 0.,
+                                lateral_velocity=0.,angular_velocity=0.))
+        walking=bool(self.v or self.w)
+        self._mc(NS(header=h,fsm_state=NS(current_state=5 if walking else 4),body_status=NS(value=1),
+                    input_source=NS(name=self.owner,priority=80 if self.owner=="rc" else 40,timeout=1000),
+                    action_info=NS(status=NS(value=100),action_desc="LOCOMOTION_DEFAULT" if walking else "STAND_DEFAULT"),
+                    motion_status=NS(player_state=NS(value=0)),
+                    speed_status=NS(speed_mode=NS(value=1),angular_bounds=NS(min_value=-1.,max_value=1.),
+                                    forward_bounds=NS(min_value=-1.,max_value=.8))))
+        self.x+=self.v*dt;self.yaw+=self.w*dt
+        s,c=math.sin(self.yaw/2)/math.sqrt(2),math.cos(self.yaw/2)/math.sqrt(2)
+        self._odom(NS(header=h,child_frame_id="lidar_imu_chest_front",
+                      pose=NS(pose=NS(orientation=NS(x=s,y=-c,z=s,w=c),position=NS(x=self.x,y=0.))),
+                      twist=NS(twist=NS(linear=NS(x=self.v,y=0.),angular=NS(z=self.w)))))
+
+
+if __name__=="__main__":
+    arg,path=sys.argv[1:]
+    if arg=="serve":
+        cfg=site(path);ctx=tls(cfg,server=True)
+        def launch(root,log):
+            return subprocess.Popen([sys.executable,__file__,"sdk",str(root)],stdout=log,stderr=log)
+        def end(*_): raise SystemExit(0)
+        signal.signal(signal.SIGTERM,end)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0));listener.listen(1)
+            atomic(cfg["state_dir"]/"listening.json",dict(port=listener.getsockname()[1]))
+            listen(listener,cfg,ctx,launch)
+    elif arg=="sdk":
+        root=Path(path);sid=registration(root)
+        RobotSession(root,sid,RecordingSDK(root),tx_fence=lambda:tx_lock(root)).run()
