@@ -1,6 +1,7 @@
 /* The regional cloud uses source coordinates. Insets are individual portraits,
  * not measured arbor sizes at this scale. Connectivity stays separate from
  * the selected neuron's 3-D structure; neither is an activity animation. */
+import {message} from "../shared/message.js";
 import {createArborSurface,drawNeuron,neuronGeometry,restingPose} from "./neurite-view.js";
 const TAU=2*Math.PI;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
@@ -363,7 +364,10 @@ export function mountLensMap(host,scene,onPick){
     }else{
       layout=cellLayout(choices.filter(id=>id!==scene.current&&neighbors.has(id)),w,h,page);
       current=model(scene.current);
-      const state=current?'reconstruction':scene.morphState?.()==='loading'?'loading':'unavailable';
+      const sourceState=scene.morphState?.();
+      const state=current?'reconstruction':sourceState==='error'?'error':sourceState==='loading'?'loading':'unavailable';
+      if(state==='error' && host.dataset.morphology!=='error')
+        message.error('神经元形态未能加载，请稍后再试。', {key:'morphology'});
       host.dataset.morphology=state;
       if(current){
         // Static plate, depth-tested specimen, then the transparent label/interaction canvas.
@@ -377,9 +381,9 @@ export function mountLensMap(host,scene,onPick){
         drawRail(g,layout,tint);
         const m=layout.main;
         g.textBaseline='middle';
-        if(!current){
+        if(!current && state!=='error'){
           g.textAlign='center';g.font='500 14px system-ui,sans-serif';g.fillStyle=rgba(ice,.91);
-          g.fillText(state==='loading'?'正在展开形态…':scene.morphState?.()==='error'?'形态暂未载入':'尚无这颗神经元的形态',m.w*.5,m.h*.50);
+          g.fillText(state==='loading'?'正在展开形态…':'尚无这颗神经元的形态',m.w*.5,m.h*.50);
         }
       }
     }

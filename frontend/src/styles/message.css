@@ -1,0 +1,43 @@
+/* Out of flow on both screens; only a visible notice receives pointer input. */
+.message-layer { position: absolute; width: 0; height: 0; pointer-events: none; }
+.message-sr {
+  position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.message-stack {
+  position: fixed; z-index: 1000; inset: max(.75rem, env(safe-area-inset-top)) 0 auto;
+  display: grid; gap: .4rem; justify-items: center; box-sizing: border-box;
+  width: min(29rem, calc(100% - 2rem)); max-width: none; margin: 0 auto; padding: 0;
+  overflow: visible; border: 0; background: transparent; pointer-events: none;
+}
+.message-stack[hidden] { display: none; }
+.message-stack::backdrop { background: transparent; pointer-events: none; }
+.exhibit-message {
+  --message-accent: #83dcff;
+  display: grid; grid-template-columns: 1.3rem minmax(0,1fr) 2.75rem;
+  gap: .65rem; align-items: center; max-width: 100%; min-height: 3.1rem;
+  padding: .12rem .2rem .12rem .88rem; pointer-events: auto;
+  color: var(--ink); background: linear-gradient(115deg,#172c42,#101c2b 80%);
+  border: 1px solid #516c81; border-inline-start: 3px solid var(--message-accent);
+  border-radius: .7rem; box-shadow: 0 5px 18px #02081065;
+}
+.exhibit-message[data-type="error"] { --message-accent: var(--danger, #ffb4be); }
+.exhibit-message[data-type="success"] { --message-accent: var(--ice, #86f6ea); }
+.exhibit-message .message-icon { color: var(--message-accent); width: 1.3rem; height: 1.3rem; }
+.message-copy { font-size: .98rem; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.exhibit-message .message-close {
+  display: grid; place-items: center; width: 2.75rem; height: 2.75rem; min-height: 44px;
+  margin: 0; padding: 0; border: 0; border-radius: .45rem;
+  color: var(--muted); background: transparent; box-shadow: none; touch-action: manipulation;
+}
+.exhibit-message .message-close .icon { width: 1rem; height: 1rem; }
+.exhibit-message .message-close:is(:hover,:focus-visible) { background: #fff1; color: #fff; }
+.exhibit-message .message-close:focus-visible { outline: 2px solid var(--message-accent); outline-offset: -3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .exhibit-message { animation: message-arrive 160ms ease-out both; }
+  @keyframes message-arrive { from { opacity: 0; transform: translateY(-.35rem); } }
+}
+@media (forced-colors: active) {
+  .exhibit-message { border: 1px solid CanvasText; }
+  .exhibit-message .message-icon { color: CanvasText; }
+}

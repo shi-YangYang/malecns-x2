@@ -3,6 +3,7 @@ export function createActivityFeed(chat, labelFor) {
   // pieces on the existing SSE stream, not as one bubble per simulator event.
   const turns = new Map(),
     reducedTyping = matchMedia('(prefers-reduced-motion: reduce)');
+  const empty = chat?.querySelector('.chat-empty');
   let typingTimer = 0;
   function atChatEnd() {
     return chat.scrollHeight - chat.clientHeight - chat.scrollTop < 24;
@@ -40,15 +41,15 @@ export function createActivityFeed(chat, labelFor) {
     fly.body.append(ink, spoken);
     group.append(user.row, fly.row);
     turns.set(id, { group, ink, visible, spoken, seen: new Set(), pending: [] });
-    chat.querySelector('.chat-empty')?.remove();
+    empty?.remove();
     chat.append(group);
-    if (turns.size > 8) {
-      const [first, oldest] = turns.entries().next().value;
-      oldest.group.remove();
-      turns.delete(first);
-    }
+    if (prompt === null) trimHistory();
     if (follow) chat.scrollTop = chat.scrollHeight;
     return group;
+  }
+  // A pending question may fail; only a recorded turn can evict earlier conversation.
+  function trimHistory() {
+    while (turns.size > 8) discardTurn(turns.keys().next().value);
   }
   function paintChat() {
     typingTimer = 0;
@@ -73,6 +74,7 @@ export function createActivityFeed(chat, labelFor) {
     const key = part.time + ':' + part.text;
     if (turn.seen.has(key)) return;
     turn.seen.add(key);
+    if (id.startsWith('chat-')) trimHistory();
     // Announce each received phrase once, not once per painted character.
     turn.spoken.append(document.createTextNode(part.text));
     turn.pending.push(...part.text);
@@ -83,12 +85,14 @@ export function createActivityFeed(chat, labelFor) {
       if (follow) chat.scrollTop = chat.scrollHeight;
     } else if (!typingTimer) paintChat();
   }
-  function clearVisitorTurns() {
-    for (const [id, turn] of turns)
-      if (id.startsWith('chat-')) {
-        turn.group.remove();
-        turns.delete(id);
-      }
+  function discardTurn(id) {
+    if (!turns.has(id)) return;
+    turns.get(id).group.remove();
+    turns.delete(id);
+    if (!turns.size && empty) chat.append(empty);
   }
-  return { beginTurn, appendNarration, clearVisitorTurns, destroy: () => clearTimeout(typingTimer) };
+  function clearVisitorTurns() {
+    for (const id of turns.keys()) if (id.startsWith('chat-')) discardTurn(id);
+  }
+  return { beginTurn, appendNarration, discardTurn, clearVisitorTurns, destroy: () => clearTimeout(typingTimer) };
 }

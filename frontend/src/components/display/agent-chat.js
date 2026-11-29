@@ -1,7 +1,8 @@
 // Only the display owns a composer. View navigation and action suggestions are distinct.
+import {message} from '../shared/message.js';
 const $=id=>document.getElementById(id);
 const regions={left:'左视叶',right:'右视叶',central:'中央脑',vnc:'腹神经索'};
-export function bindAgentChat({post,begin,answer,observation,openNeuron,clearChat}){
+export function bindAgentChat({post,begin,answer,observation,openNeuron,clearChat,discard}){
   const form=$('agentForm');if(!form)return null;
   const input=$('agentPrompt'),send=$('agentSend');
   let online=false,busy=false,composing=false,topic=null,history=[],lastUse=0,idleTimer=0;
@@ -72,7 +73,12 @@ export function bindAgentChat({post,begin,answer,observation,openNeuron,clearCha
         look.textContent=en?'Explore the '+({left:'left optic lobe',right:'right optic lobe',central:'central brain',vnc:'ventral nerve cord'})[topic]:'探索'+regions[topic];look.onclick=()=>openRegion(r.topic);replyBox?.append(look);
         if(r.open===r.topic&&canOpen())openRegion(r.topic);
       }
-    }catch{pending.remove();answer(id,enGuess?'I didn’t get a reply. Please try again when the connection is back.':'这条消息没有收到回复。等连接恢复后再问我吧。');}
+    }catch{
+      pending.remove();
+      if(!row?.isConnected)return;
+      discard(id);
+      message.error(enGuess?'No reply from Pip. Try again when the connection is back.':'点点暂时没能回复，请稍后再问。', {key:'chat',lang:enGuess?'en':'zh-CN'});
+    }
     finally{busy=false;sync();}
   });
   return {sync};

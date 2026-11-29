@@ -1,4 +1,5 @@
 import {cameraFrame} from '../../api/exhibit-client.js';
+import {message} from '../shared/message.js';
 
 // Connect-only scheduler. Render/SSE events, multiple visibility changes and a slow
 // request all share one timer. A server retry deadline is authoritative across tabs.
@@ -57,20 +58,29 @@ export function setupCockpit(post){
   function agentPreview(event){
     const item=state?.faces?.find(x=>x.key===event.face);
     if(!item||state.mode!=='dev'||event.session!==state.session||event.expires*1000<=Date.now()||document.hidden)return;
-    pick('faces');playPreview(item).catch(()=>{closePreview();text($('faceNote'),'表情预览暂不可用');});
+    const ticket = faceEpoch;
+    pick('faces');playPreview(item).catch(()=>{
+      if(ticket!==faceEpoch || tab!=='faces' || preview.hidden)return;
+      closePreview();message.error('表情预览暂不可用。', {key:'face'});
+    });
   }
   async function choose(item){
     if(faceBusy||!online||(state.mode==='real'&&!available))return;
-    const ticket=++faceEpoch;faceBusy=true;syncKeys();text($('faceNote'),'');
+    const ticket=++faceEpoch;faceBusy=true;syncKeys();
     try{
       const response=await post('face',{face:item.key,session:state.session});
       if(ticket!==faceEpoch)return;
       if(response.status==='preview'&&state.mode==='dev'){
         await playPreview(item);
       }else if(response.status==='accepted'&&state.mode==='real'){
-        text($('faceNote'),'头屏已接收「'+item.label+'」');
+        message.success('头屏已接收「'+item.label+'」。', {key:'face'});
       }else throw Error();
-    }catch{if(ticket===faceEpoch){if(!preview.hidden)closePreview();text($('faceNote'),state.mode==='real'?'未收到头屏确认':'表情预览暂不可用');}}
+    }catch{
+      if(ticket===faceEpoch && tab==='faces'){
+        if(!preview.hidden)closePreview();
+        message.error(state.mode==='real'?'未收到头屏确认。':'表情预览暂不可用。', {key:'face'});
+      }
+    }
     finally{if(ticket===faceEpoch){faceBusy=false;syncKeys();}}
   }
   function mount(){
@@ -138,7 +148,7 @@ export function setupCockpit(post){
     const changed=instance!==s.instance||session!==s.session||(!connected&&online);
     state=s;online=connected;
     available=online&&!s.halted&&s.target_status==='ready'&&s.brain==='ready';
-    if(changed){++faceEpoch;faceBusy=false;text($('faceNote'),'');if(!preview.hidden)closePreview();}
+    if(changed){++faceEpoch;faceBusy=false;message.dismiss('face');if(!preview.hidden)closePreview();}
     if(instance!==s.instance){mount();instance=s.instance;}
     session=s.session;syncKeys();
     const real=s.mode==='real';document.body.dataset.cameraKind=real?'real':'sim';

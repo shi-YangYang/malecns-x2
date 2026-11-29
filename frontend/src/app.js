@@ -8,9 +8,11 @@ import { bindAgentChat } from './components/display/agent-chat.js';
 import { createActivityFeed } from './components/display/activity-feed.js';
 import { mountIcons } from './components/shared/icons.js';
 import { mountCredits } from './components/shared/credits-dialog.js';
+import { message } from './components/shared/message.js';
 
 mountIcons();
 mountCredits();
+message.mount();
 const client = createExhibitClient();
 const { post } = client;
 const menu = createActionMenu();
@@ -101,6 +103,7 @@ const agentChat = bindAgentChat({
   openNeuron: (id) => atlas?.openNeuron(id) ?? false,
   observation: () => ({ round: state?.current?.id ?? null, windows: state?.current?.frames?.length ?? 0 }),
   clearChat: feed.clearVisitorTurns,
+  discard: feed.discardTurn,
 });
 const driveTransport = {
   renew: ({ id, grip }, seq) => post('renew', { id, grip, seq }),
@@ -286,7 +289,7 @@ function apply(ev) {
     state.current = { id: rid, cue: d.cue, phase: 'stimulus', frames: [], decoded: null, feedback: null };
     beginTurn(rid, d.cue, true);
     atlas?.clear();
-    text('actionError', '');
+    message.dismiss('action');
   } else if (ev.kind === 'stop') {
     approval?.end();
     drivePad?.end();
@@ -319,7 +322,11 @@ function apply(ev) {
       approval?.end(rid);
       c.phase = d.phase;
       c.result = d;
-      text('actionError', directionNotice(d));
+      const notice = directionNotice(d);
+      if ($('baseActions') && notice) {
+        const failed = d.phase === 'failed' || d.end === 'link_lost' || d.end === 'heading_guard';
+        (failed ? message.error : message.info)(notice, { key: 'action' });
+      }
     }
   }
   render();
@@ -329,7 +336,6 @@ const canPress = (b) =>
 async function beginRound(route, payload) {
   const req = { id: payload.id, cue: payload.cue, from: state.seq, accepted: false };
   submission = req;
-  text('actionError', '');
   render();
   try {
     await post(route, { ...payload, session: state.session });
@@ -337,7 +343,7 @@ async function beginRound(route, payload) {
   } catch (e) {
     if (submission === req) {
       submission = null;
-      text('actionError', e.message);
+      message.error(e.message, { key: 'action' });
       render();
     }
     throw e;
@@ -410,17 +416,23 @@ for (const id of ['stop', 'resume'])
       if (id === 'stop') stoppingId = rid;
       else sendingControls.add(id);
       render();
-      text('actionError', '');
       try {
         await post(id);
       } catch (e) {
         if (id === 'stop' && stoppingId === rid) stoppingId = null;
-        text('actionError', e.message);
+        message.error(e.message, { key: 'action' });
       } finally {
         sendingControls.delete(id);
         render();
       }
     });
+// Polls and SSE retries describe one outage; never queue a message per attempt.
+let linkReported = false;
+function reportLinkLoss() {
+  if (linkReported || leaving || document.hidden) return;
+  linkReported = true;
+  message.error('展台连接中断，正在重新连接。', { key: 'link' });
+}
 async function main() {
   const s = await client.snapshot(!!$('agentForm'));
   if (leaving) return;
@@ -430,10 +442,13 @@ async function main() {
   source = client.events(state.seq, !!$('baseActions'));
   source.onopen = () => {
     connected = true;
+    linkReported = false;
+    message.dismiss('link');
     render();
   };
   source.onerror = () => {
     connected = false;
+    reportLinkLoss();
     drivePad?.end();
     render();
   };
@@ -444,8 +459,9 @@ async function main() {
       atlas = await createAtlas($('atlas'));
       const latest = state.current?.frames?.at(-1);
       if (busy() && latest) atlas.setFrame(latest);
-    } catch (e) {
-      text('atlasError', e.message);
+    } catch {
+      $('atlas').closest('.brain-scene')?.classList.add('atlas-unavailable');
+      message.error('脑图未能加载，请刷新页面再试。', { key: 'atlas', duration: 0 });
     }
   }
 }
@@ -458,6 +474,7 @@ async function openScreen() {
     await main();
   } catch {
     if (!leaving) {
+      reportLinkLoss();
       text('readiness', '正在重新连接展台…');
       text('cameraNote', '暂时没有画面');
       bootTimer = setTimeout(startScreen, [5000, 10000, 20000, 30000][Math.min(bootFailures++, 3)]);
@@ -487,6 +504,7 @@ window.addEventListener('pagehide', () => {
   source?.close();
   atlas?.destroy();
   cockpit?.destroy();
+  message.destroy();
 });
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) location.reload();

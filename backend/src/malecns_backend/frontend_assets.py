@@ -26,6 +26,7 @@ class FrontendAssets:
             "control.html": (root / "pages" / "control.html", "text/html"),
             "display.html": (root / "pages" / "display.html", "text/html"),
             "exhibit.css": (root / "src" / "styles" / "exhibit.css", "text/css"),
+            "message.css": (root / "src" / "styles" / "message.css", "text/css"),
             "pico.css": (root / "public" / "vendor" / "pico.css", "text/css"),
             "atlas.json": (atlas / "atlas.json", "application/json"),
             "morphologies.json": (atlas / "morphologies.json", "application/json"),

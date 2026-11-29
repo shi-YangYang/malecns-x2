@@ -3,6 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>玩机器人 · 果蝇游乐场</title>
 <link rel="stylesheet" href="/static/pico.css"><link rel="stylesheet" href="/static/exhibit.css">
+<link rel="stylesheet" href="/static/message.css">
 <script type="module" src="/static/app.js"></script>
 </head><body data-view="control">
 <main class="shell play-layout" aria-label="机器人控制屏">
@@ -40,7 +41,6 @@
       </div>
       <div id="faceShelf" class="shelf" hidden>
         <div id="faceActions" class="face-grid" role="group" aria-label="头屏表情"></div>
-        <p id="faceNote" role="status"></p>
       </div>
     </section>
     <div class="transport">
@@ -48,7 +48,6 @@
         <button id="resume" class="arcade-key resume" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-play"></use></svg>继续体验</span></button>
       </div>
       <button id="stop" class="arcade-key stop" type="button" disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-stop"></use></svg>立即停止</span></button>
-      <p id="actionError" class="error" role="alert"></p>
     </div>
   </section>
   <section class="robot-card" aria-label="机器人画面">

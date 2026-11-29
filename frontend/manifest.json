@@ -17,6 +17,7 @@
     "components/display/agent-chat.js",
     "components/shared/credits-dialog.js",
     "components/shared/icons.js",
+    "components/shared/message.js",
     "shared/dom.js"
   ],
   "aliases": {
