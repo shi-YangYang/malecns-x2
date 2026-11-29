@@ -16,14 +16,17 @@
   --pico-form-element-color:var(--ink);--pico-modal-overlay-background-color:#02060bc9;
 }
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:var(--shell)}
+/* The cabinet itself never scrolls. Lists, chat and dialogs own their overflow. */
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+html{height:100dvh}
+body{margin:0;background:var(--shell)}
 h2,p,ol,figure{margin:0}
 h2,strong{color:var(--ink)}h2{font:760 clamp(1.22rem,1.8vw,2.25rem)/1.16 var(--pico-font-family);letter-spacing:-.045em}
 button,select,a{touch-action:manipulation}
 [hidden]{display:none!important}.symbols{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
 .icon{display:block;flex:none;width:1.2em;height:1.2em;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
 :is(button,a,select,canvas):focus-visible{outline:3px solid var(--ice);outline-offset:3px}
-body>main.shell{width:100%;max-width:none;height:100vh;height:100dvh;min-height:29rem;margin:0;padding:0}
+body>main.shell{width:100%;max-width:none;height:100%;min-height:0;overflow:clip;margin:0;padding:0}
 .play-layout{--gutter:clamp(16px,1.85vw,40px);display:grid;grid-template:"view controls" minmax(0,1fr) / minmax(0,1fr) clamp(310px,34%,600px)}
 .pilot-bank,.pad,.robot-card,.brain-card,.voice-card{position:relative;min-width:0;min-height:0;margin:0}
 .pilot-bank,.pad{display:grid;padding:var(--gutter);color:var(--ink)}
@@ -182,7 +185,6 @@ body[data-camera-kind=real] #camera{transform:scaleY(-1)}
 .brain-tools{position:absolute;z-index:3;top:clamp(9px,1.35vw,23px);right:clamp(9px,1.35vw,23px);display:flex;align-items:center;gap:9px;pointer-events:none}
 .brain-tools .guide-toggle{pointer-events:auto}
 .brain-scene.lens-open .atlas-pins,.brain-scene.lens-open .brain-tools{visibility:hidden}
-html:has(#brainLens[open]){overflow:hidden}
 #brainLens:not([open]){display:none}
 #brainLens[open]{position:fixed;inset:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:stretch;width:100%;height:100vh;height:100dvh;min-width:0;min-height:0;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;overflow:hidden;overscroll-behavior:contain;background:transparent;backdrop-filter:none;color:var(--ink)}
 #brainLens::backdrop{background:transparent;backdrop-filter:none}
@@ -331,7 +333,7 @@ html:has(#brainLens[open]){overflow:hidden}
 .voice-head::after,.finder-head::after{content:"";position:absolute;inset:auto 0 0;height:2px;background:var(--light-edge);pointer-events:none}
 .voice-avatar{display:grid;place-items:center;flex:none;width:42px;height:42px;border:1px solid #87c9ff78;border-radius:9px;color:#c8f6ff;background:linear-gradient(150deg,#164879,#122e51);box-shadow:inset 0 1px #a7dcff40,0 2px 6px #061c3a77}
 .voice-avatar .icon{width:27px;height:27px;transform:rotate(-19deg)}.voice-head h2{color:inherit}
-#chat{position:relative;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:clamp(22px,3vh,36px);padding:clamp(18px,2.6vh,32px) var(--rail-pad);scrollbar-color:var(--ion-rim) transparent}
+#chat{position:relative;overflow:auto;overscroll-behavior:contain;min-height:0;display:flex;flex-direction:column;gap:clamp(22px,3vh,36px);padding:clamp(18px,2.6vh,32px) var(--rail-pad);scrollbar-color:var(--ion-rim) transparent}
 #chat .chat-empty{display:flex;align-items:center;gap:.63em;margin:0;color:var(--ink);font-size:clamp(.99rem,1.25vw,1.45rem);font-weight:625;line-height:1.45}
 .press-mark{flex:none;width:clamp(38px,3.4vw,63px);height:auto;color:var(--ion)}
 .chat-turn{display:flex;flex-direction:column;gap:clamp(12px,1.7vh,20px);flex:none;min-width:0}
@@ -360,8 +362,7 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
   .bank-heading{font-size:1.1rem}
   .base-choice{font-size:.84rem}
   .standby-specimen{width:min(82%,220px)}
-  body>main.watch-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) clamp(164px,29vh,280px);min-height:31rem}
-  .voice-card{--rail-pad:14px;grid-template-rows:auto minmax(0,1fr) auto;border-inline-start:0;border-top:1px solid var(--line)}
+  .voice-card{--rail-pad:14px}
   .voice-head{padding:7px var(--rail-pad);gap:7px;min-height:42px}.voice-head h2{font-size:1.08rem}.voice-avatar{width:26px;height:26px}.voice-avatar .icon{width:19px;height:19px}
   #chat{gap:15px;padding:10px var(--rail-pad)}#chat .chat-empty{font-size:1rem}.press-mark{width:36px}
   .chat-turn{gap:6px}.chat-by{font-size:.84rem}#chat .chat-message{font-size:.99rem}
@@ -459,7 +460,7 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
 .pilot-bank .preset-choice{font-size:clamp(.85rem,1vw,1.1rem)}
 .pilot-bank .preset-choice>.key-face{gap:5px}
 #faceShelf{grid-template-rows:minmax(0,1fr)}
-.face-grid[role=group]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:8px;min-height:0;overflow:auto;margin:0;padding:3px;box-shadow:none}
+.face-grid[role=group]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:8px;min-height:0;overflow:auto;overscroll-behavior:contain;margin:0;padding:3px;box-shadow:none}
 .face-grid .face-key{border-radius:12px;min-height:56px}
 .face-key .key-face{--key-pad:5px 8px;display:flex;gap:8px;justify-content:flex-start;background:linear-gradient(125deg,#173049,#11374b);font-size:clamp(.85rem,1.02vw,1.06rem)}
 .face-key img{width:clamp(35px,3.2vw,56px);aspect-ratio:1;border-radius:9px}
@@ -474,17 +475,26 @@ body[data-camera-kind=real] .standby-specimen{display:none}
 .face-preview figcaption{display:flex;align-items:center;justify-content:space-between;padding:0 0 0 10px;font-size:.85rem;font-weight:660;color:#d2effa}
 .face-preview button{width:44px;height:44px;padding:0;border:none;background:none;margin:0;color:#a4c5d9;font-size:1.4rem}
 .face-preview video{display:block;width:100%;aspect-ratio:1}
+@media(max-width:700px) and (orientation:portrait){
+  /* Reserve space for the keys and stop button before allocating camera height. */
+  body>main.play-layout{grid-template:"view" min(32%,350px,max(3.5rem,calc(100% - 24rem))) "controls" minmax(0,1fr) / minmax(0,1fr)}
+  .pilot-bank{grid-template-rows:minmax(132px,45fr) minmax(0,55fr) auto;gap:clamp(4px,1dvh,9px);border:0}
+  .pad-instrument{max-width:246px}
+}
 @media(max-width:700px){
-  body>main.play-layout{height:auto;min-height:100dvh;grid-template:"view" clamp(190px,34dvh,350px) "controls" auto / minmax(0,1fr)}
-  .pilot-bank{grid-template-rows:auto clamp(252px,38dvh,350px) auto;gap:9px;border:0}
-  .direction-well{container-type:normal}
-  .pad-instrument{width:min(100%,clamp(182px,27dvh,246px))}
   .face-preview{width:115px;right:8px;bottom:8px}
   .face-preview figcaption{font-size:.72rem;padding-left:5px}.face-preview button{width:44px}
 }
-@media(max-height:610px) and (min-width:701px){
+@media(max-height:610px) and (orientation:landscape){
   .pilot-bank{gap:4px;padding:8px 12px}
   .pilot-bank .transport{padding-top:4px}
+}
+@media(max-height:360px) and (min-width:500px) and (orientation:landscape){
+  .play-layout{grid-template-columns:minmax(0,1fr) minmax(19rem,62%)}
+  .pilot-bank{grid-template:"drive shelf" minmax(0,1fr) "transport transport" auto / minmax(132px,.85fr) minmax(0,1.15fr)}
+  .direction-well{grid-area:drive}
+  .pilot-bank .pad{grid-area:shelf}
+  .pilot-bank .transport{grid-area:transport}
 }
 @media(prefers-reduced-motion:reduce){.bank-switch::before{transition:none}}
 
@@ -549,7 +559,10 @@ body[data-camera-kind=real] .standby-specimen{display:none}
 #suggestionNote{flex:1 1 11em;color:var(--ink);font-size:.93rem}
 #skipSuggestion{color:#bfd3e7;background:transparent;border-color:#57718b}
 #baseActions [data-suggested]>.key-face{outline:2px solid var(--ion);outline-offset:2px}
-@media(max-width:800px){body>main.watch-layout{grid-template-rows:minmax(16rem,1fr) clamp(225px,39dvh,340px)}}
+@media(max-width:800px) and (orientation:portrait){
+  body>main.watch-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) min(44%,340px)}
+  .voice-card{border-inline-start:0;border-top:1px solid var(--line)}
+}
 
 /* A real X2 move has one deliberate decision; time running out is never a decision to move. */
 #agentSuggestion:not([open]){display:none}

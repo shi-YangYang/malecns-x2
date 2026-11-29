@@ -1,5 +1,6 @@
 /* Out of flow on both screens; only a visible notice receives pointer input. */
-.message-layer { position: absolute; width: 0; height: 0; pointer-events: none; }
+/* The live regions must not add a pixel below the full-height page. */
+.message-layer { position: fixed; inset: 0 auto auto 0; width: 0; height: 0; pointer-events: none; }
 .message-sr {
   position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap;
