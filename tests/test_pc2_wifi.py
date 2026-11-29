@@ -20,7 +20,7 @@ from unittest.mock import patch
 from scripts.start_exhibit import arguments
 from malecns_lab.exhibit.codec import symbols_for
 from malecns_lab.exhibit.contract import intent_for
-from malecns_lab.exhibit.live import atomic, load
+from malecns_lab.exhibit.live import LiveExhibit, atomic, load
 from malecns_lab.exhibit.pc2_board import BoardRounds, board_environment
 from malecns_lab.exhibit.pc2_wire import MAX_HOLD, PROTOCOL, ROUND, receive, send, site, tls
 
@@ -269,6 +269,42 @@ class FullExhibit(PairedLoopback):
         cls.graph=load(REPO/"data/malecns_v2/build_report.json")["graph_sha256"]
         super().setUpClass()
 
+    def test_fresh_turn_in_locomotion_does_not_wait_for_standing(self):
+        app=LiveExhibit(REPO/"data/malecns_v2/full_reference.npz",".",REPO/"scripts/pc2_client.py",
+                        self.d/"interactive-test",mode="real",environment="production",pc2_client=self.clientcfg)
+        self.addCleanup(app.close)
+        wait(lambda:app.snapshot()["brain"]=="ready",60)
+        sid=app.ensure_target()["session"]
+        wait(lambda:app.snapshot()["target_status"]=="ready")
+        board,=self.state.glob("*/robot-*");(board/"test-gait-cooldown").touch()
+        a,g,b,k=uid(),uid(),uid(),uid()
+        def hold(rid,key,feedback):
+            seq=0
+            def seen():
+                nonlocal seq
+                seq+=1
+                self.assertTrue(app.renew_drive(rid,key,seq),app.snapshot()["current"])
+                return feedback(rows(board))
+            wait(seen,9)
+        self.assertTrue(app.submit_from_panel(sid,"forward",a,grip=g))
+        hold(a,g,lambda events:any(r["v"]>.08 for r in moves(events)))
+        self.assertTrue(app.release_drive(a,g,"pointer_up"))
+        self.assertTrue(app.submit_from_panel(sid,"right",b,grip=k,previous=dict(id=a,grip=g)))
+        hold(b,k,lambda events:any(r["w"]<-.1 for r in moves(events)))
+        self.assertTrue(app.release_drive(b,k,"pointer_up"))
+        self.assertFalse(app.renew_drive(a,g,12345))
+        wait(lambda:app.active is None,12)
+        cases=board/"requests";events=rows(board)
+        first,last=load(cases/a/"done.json"),load(cases/b/"done.json")
+        self.assertEqual((first["phase"],first["next_id"],first["stopped"]),("neutral",b,False))
+        self.assertTrue(last["stopped"],last)
+        speeds=[(r["v"],r["w"],r["gait"]) for r in events if r["kind"]=="velocity"]
+        turn=next(i for i,(_,w,_) in enumerate(speeds) if w<0)
+        self.assertEqual(speeds[turn][2],"LOCOMOTION_DEFAULT")
+        self.assertTrue(any(v==w==0 for v,w,_ in speeds[:turn]))
+        self.assertEqual(sum(r["kind"]=="register" for r in events),1)
+        self.assertEqual(load(cases/b/"decision.json")["decoded"],"right")
+
     def test_two_screens_real_readout_and_pc2_receipts(self):
         with socket.socket() as reserve:
             reserve.bind(("127.0.0.1",0));port=reserve.getsockname()[1]
@@ -394,6 +430,29 @@ class Deadline(unittest.TestCase):
                             xml.replace("UDPv4","TCPv4")):
                     p.write_text(bad)
                     with self.assertRaises(ValueError):board_environment(cfg)
+
+    def test_late_link_after_neutral_cannot_admit_the_old_successor(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)/("robot-"+uid());(root/"requests").mkdir(parents=True)
+            b=BoardRounds(root,GRAPH);rid,nxt=uid(),uid();word=list(symbols_for("right"))
+            start=dict(op="start",id=rid,origin=b.sid,direction="right",graph=GRAPH,generation=3,
+                       symbols=word,window_votes=[[x,x] for x in word],seq=1,left_ms=700,age_ms=0)
+            atomic(root/"link.json",dict(mode="real",session=b.sid,t=time.monotonic(),ready=True,reason=None,handset_generation=3))
+            b.apply(start,time.monotonic());(root/"next.json").unlink()
+            offer=dict(op="neutral",id=rid,next=nxt,left_ms=400)
+            b.apply(offer,time.monotonic())
+            self.assertFalse((b.case/"next-grip.json").exists())   # old key still held
+            b.apply(dict(op="release",id=rid),time.monotonic())
+            b.apply(offer,time.monotonic())
+            self.assertEqual(load(b.case/"next-grip.json")["next"],nxt)
+            # No velocity decision was made by the neutral offer itself.
+            self.assertFalse((root/"next.json").exists())
+            atomic(b.case/"done.json",dict(phase="neutral"))
+            b.apply(dict(op="ack",id=rid),time.monotonic());b.revoke_late()
+            b.apply({**start,"id":nxt},time.monotonic())
+            self.assertEqual(load(b.case/"done.json")["phase"],"cancelled")
+            self.assertFalse((b.case/"decision.json").exists())
+            self.assertFalse((root/"next.json").exists())
 
     def test_explicit_routing_and_delayed_reply_cannot_rearm_even_before_worker_reads(self):
         a=arguments(["--environment","production","--pc2-client","paired.json"]);self.assertEqual(a.mode,"real")

@@ -4,7 +4,7 @@ import socket
 import time
 
 from .contract import read_robot_decision
-from .drive import DIRECTIONS, DrivePermit
+from .drive import DIRECTIONS, DrivePermit, switch_ticket
 from .handoff import HANDSET_TAKEOVER
 from .live import atomic, load
 from .pc2_wire import ident, paired, PROTOCOL, receive, ROUND, LINK_WINDOW, send, tls
@@ -38,7 +38,8 @@ class HostRounds:
         link=m["link"];gen=link["handset_generation"]
         if type(gen) is not int or gen<0 or type(link["ready"]) is not bool: raise ValueError("无效 PC2 状态")
         atomic(self.root/"link.json",dict(mode="real",session=self.sid,pc2_session=peer,t=time.monotonic(),
-               ready=link["ready"],reason=link["reason"],handset_generation=gen,presets_ready=link.get("presets_ready") is True))
+               ready=link["ready"],reason=link["reason"],handset_generation=gen,presets_ready=link.get("presets_ready") is True,
+               next_only=link.get("next_only")))
         op=self.operation(m,gen)
         return dict(protocol=PROTOCOL,session=peer,nonce=nonce,**op)
 
@@ -66,14 +67,15 @@ class HostRounds:
             if d.get("pc2_session")!=self.peer: raise ValueError("按压来自上一个无线连接")
             self.gen=d["handset_generation"]
             self.permit=DrivePermit(self.case,rid) if d["decoded"] in DIRECTIONS else None
-            self.seq=0;self.ended=False;self.feedback_at=None
+            self.seq=0;self.ended=False;self.feedback_at=None;self.offered=False;self.stopped=False
         rid=self.case.name
         ms=max(0,int((self.permit.read()-time.monotonic())*1000)) if self.permit else None
         stop=(self.case/"stop").exists()
         if d is not None:
             age=math.ceil((time.monotonic()-d["created_mono"])*1000)
             allowed=bool(ms) if self.permit else m["link"].get("presets_ready") is True
-            if gen!=self.gen or not m["link"]["ready"] or not allowed or stop or not 0<=age<5000:
+            if (gen!=self.gen or not m["link"]["ready"] or m["link"].get("next_only") not in (None,rid)
+                    or not allowed or stop or not 0<=age<5000):
                 yielded=gen>self.gen
                 self.finish(dict(phase="yielded" if yielded else "cancelled",request_id=rid,target="real",stopped=False,
                                  end=HANDSET_TAKEOVER if yielded else (self.permit and self.permit.ended) or "not_admitted",
@@ -85,13 +87,22 @@ class HostRounds:
                 return dict(op="preset",preset=d["decoded"],**proof)
             self.seq=self.permit.seq
             return dict(op="start",direction=d["decoded"],seq=self.seq,left_ms=ms,**proof)
+        if stop and not self.stopped:
+            self.stopped=self.ended=True
+            return dict(op="stop",id=rid)
         if not self.ended:
-            if stop or ms==0:
+            if ms==0:
                 self.ended=True
-                return dict(op="stop" if stop else "release" if self.permit.ended=="release" else "expired",id=rid)
+                return dict(op="release" if self.permit.ended=="release" else "expired",id=rid)
             if self.permit and gen==self.gen and self.permit.seq>self.seq:
                 self.seq=self.permit.seq
                 return dict(op="renew",id=rid,seq=self.seq,left_ms=ms)
+        if (self.ended and self.permit and self.permit.ended=="release" and not self.stopped and not self.offered
+                and gen==self.gen and m["link"].get("direction_transfer") is True):
+            now=time.monotonic();ticket=switch_ticket(self.case,now)
+            if ticket and (ms:=int((ticket["until"]-now)*1000))>0:
+                self.offered=True
+                return dict(op="neutral",id=rid,next=ticket["next"],left_ms=ms)
         return {"op":"poll"}
 
 

@@ -74,7 +74,7 @@ def main():
         import sys
         sys.path.insert(0, "/")
         from exhibit.contract import BASE, read_decision
-        from exhibit.drive import DIRECTIONS, HEADING_GUARD, RenewedVelocity, SimPermit, stall_reason, straight_steering
+        from exhibit.drive import DIRECTIONS, HEADING_GUARD, SWITCH_WINDOW, RenewedVelocity, SimPermit, stall_reason, straight_steering, switch_ticket
         from exhibit.joystick import HeldStick, speed_bounds
         decision, root = read_decision(session, args.request)
         if decision["decoded"] in DIRECTIONS:
@@ -105,7 +105,7 @@ def main():
     last_snapshot = 0.
     last_yaw = None
     total_turn = 0.
-    drive_end = trip_yaw = None
+    drive_end = trip_yaw = entry_mode = None
     stick = speed_frame = None
     stream = (root/"base-samples.jsonl").open("x", buffering=1)
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
@@ -228,6 +228,19 @@ def main():
         return (core.ready_reason(allow_empty_source=True) is None and core.mc.mode == "STAND_DEFAULT"
                 and math.hypot(*core.odom.linear[:2]) < .02 and abs(core.odom.angular[2]) < .03)
 
+    def own_gait():
+        return (core.ready_reason() is None and core.mc.source==SOURCE and core.mc.mode=="LOCOMOTION_DEFAULT"
+                and core.mc.action_status==100 and not core.failures and speed_frame and
+                speed_frame[1].motion_status.player_state.value==0)
+
+    def admit():
+        if standing(): return True
+        if not permit or not permit.read() or not own_gait(): return False
+        try: hand=json.loads((session/"gait-pass.json").read_text())
+        except (ValueError,OSError): return False
+        return (hand.get("next")==args.request and hand.get("session")==registration["session_id"] and
+                0<hand["until"]-time.monotonic()<=SWITCH_WINDOW)
+
     try:
         client = node.create_client(SetMcInputSource, "/aimdk_5Fmsgs/srv/SetMcInputSource")
         wait(client.service_is_ready, 10, "MC registration unavailable")
@@ -258,7 +271,8 @@ def main():
         else:
             raise RuntimeError("MC rejected source registration")
         core.confirm_source_registration()
-        wait(standing, 12, "No upright/stationary MC + odometry")
+        wait(admit, 12, "No verified standing or same-session gait handoff")
+        entry_mode=core.mc.mode
         for active in actions:
             start = time.monotonic()
             if decision is not None and (start-decision["created_mono"] > 5 or (root/"sim-stop").exists()):
@@ -330,9 +344,26 @@ def main():
         failure = repr(exc)
     finally:
         core.request_stop("session_end")
+        next_id=None
         try:
             if sent_motion:
-                wait(stopped, 14, "Final stop unconfirmed", stopping=True)
+                publish(ZERO);neutral_at=time.monotonic()
+                def observed_end():
+                    nonlocal next_id
+                    if stopped(): return True
+                    if (failure or drive_end!="release" or not permit or cancelled or (root/"sim-stop").exists()
+                            or (session/"shutdown").exists() or not own_gait()
+                            or min(core.odom.received,core.mc.received)<=neutral_at): return False
+                    ticket=switch_ticket(root,time.monotonic())
+                    if not ticket:return False
+                    next_id=ticket["next"]
+                    marker=session/"gait-pass.tmp"
+                    marker.write_text(json.dumps(dict(session=registration["session_id"],next=next_id,
+                                                      until=time.monotonic()+SWITCH_WINDOW)))
+                    marker.replace(session/"gait-pass.json")
+                    return True
+                wait(observed_end, 14, "Final stop unconfirmed", stopping=True)
+                if next_id: drive_end="direction_change"
             else:
                 tick(stopping=True)
         except Exception as exc:
@@ -346,6 +377,7 @@ def main():
                                 lateral_m=side, yaw_rad=angle, stopped=stopped()))
         (root/"base-feedback.json").write_text(json.dumps(dict(actions=records, failure=failure, interrupted=interrupt_state,
             sent_motion=sent_motion, drive_end=drive_end, trip_yaw_rad=trip_yaw, request_id=args.request,
+            next_id=next_id, entry_mode=entry_mode, stopped=False if next_id else stopped(),
             closed_at=time.monotonic(),
             final_stop=stopped() if sent_motion else standing()), indent=2, allow_nan=False))
         stream.close()

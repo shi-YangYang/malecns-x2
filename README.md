@@ -30,7 +30,7 @@ On x86-64 Ubuntu, set up the official X2 motion controller, MuJoCo runtime and R
 .venv/bin/python scripts/start_exhibit.py
 ```
 
-The default connects only to the simulator. Try forward, backward, left turn or right turn, or choose from the [29 motion and body-part combinations documented in the SDK](specs/spec-001-arcade-exhibit/spec.md#能选哪些动作).
+Development starts the simulator once; the web page does not poll to reconnect or require a robot. Try forward, backward, left turn or right turn, or choose from the [29 motion and body-part combinations documented in the SDK](specs/spec-001-arcade-exhibit/spec.md#能选哪些动作).
 
 ### Venue: connect to an X2
 
@@ -43,7 +43,7 @@ One x86-64 Ubuntu mini PC drives two separate touchscreens. The CPU runs the neu
 
 Install Chrome or Chromium **on the Ubuntu host**. The deployment script starts the service, not the browser. Open one page on each screen manually; automatic dual-screen Kiosk startup is not included.
 
-At opening time, use the original handset to stand the X2 upright, then open the control screen. It connects automatically, retrying after 5, 10 and 20 seconds, then every 30 seconds. Both modes offer four directions, 29 body presets and face animations. Reconnecting never replays an action. A preset already playing on the X2 may finish after the wireless link drops. Check the wireless receiver, camera and handset takeover on site before admitting visitors.
+At opening time, use the original handset to stand the X2 upright, then open the control screen. It connects automatically, retrying after 5, 10 and 20 seconds, then every 30 seconds. Both modes use the same layout and controls: four directions, 29 body presets and face animations. Release a direction to return to neutral and press another to steer. With no new input, the robot settles to a stand. Reconnecting never replays an action. A preset already playing on the X2 may finish after the wireless link drops. Check the wireless receiver, camera and handset takeover on site before admitting visitors.
 
 [Hardware, wiring and opening procedure](docs/展厅部署.md) · [Offline kit and one-command deployment](docs/展厅部署.md#一键部署) · [SDK capabilities and simulation coverage](docs/X2-SDK能力清单.md) (guides in Chinese)
 

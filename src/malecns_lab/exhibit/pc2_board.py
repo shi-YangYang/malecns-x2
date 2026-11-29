@@ -70,7 +70,7 @@ class BoardRounds:
         self.worker=worker
         self.sid=root.name.removeprefix("robot-")
         self.case=None;self.seq=0;self.until=0.;self.ended=False;self.hold=True;self.closed=False
-        self.seen=set()
+        self.seen=set();self.release_ok=False;self.nominated=None;self.revoked=set()
 
     def link(self):
         try:
@@ -78,7 +78,8 @@ class BoardRounds:
             if (m["mode"]=="real" and m["session"]==self.sid and 0<=time.monotonic()-m["t"]<.55 and
                     type(m["ready"]) is bool and type(m["handset_generation"]) is int and m["handset_generation"]>=0):
                 return dict(ready=m["ready"],reason=m["reason"],handset_generation=m["handset_generation"],
-                            presets_ready=m["ready"] and m.get("presets_ready") is True)
+                            presets_ready=m["ready"] and m.get("presets_ready") is True,
+                            direction_transfer=m.get("direction_transfer") is True,next_only=m.get("next_only"))
         except (OSError,KeyError,TypeError,ValueError): pass
         return dict(ready=False,reason="等待 PC2 的运控反馈",handset_generation=0)
 
@@ -86,6 +87,7 @@ class BoardRounds:
         # Always called under tx_lock; an end marker can never be retracted by renew.
         if self.case and not self.ended:
             self.ended=True
+            self.release_ok=why=="release" and self.hold
             if self.hold:
                 atomic(self.case/"drive-end.json",dict(id=self.case.name,reason=why))
             else:
@@ -97,12 +99,20 @@ class BoardRounds:
     def revoke_late(self):
         # Same fence as the last SDK publish. A transport grace period never
         # extends an old press; a fresh challenge cannot resurrect it either.
-        with tx_lock(self.root): self.end("expired")
+        with tx_lock(self.root):
+            self.end("expired");self._no_change()
+
+    def _no_change(self):
+        self.release_ok=False
+        if self.nominated:
+            self.revoked.add(self.nominated);self.nominated=None
+        if self.case: (self.case/"next-grip.json").unlink(missing_ok=True)
 
     def disconnect(self):
         with tx_lock(self.root):
             self.closed=True
             self.end("expired")
+            self._no_change()
             (self.root/"shutdown").touch()
             atomic(self.root/"wire-closed.json",dict(session=self.sid,request_id=self.case.name if self.case else None,t=time.monotonic()))
 
@@ -125,13 +135,13 @@ class BoardRounds:
             age=time.monotonic()-issued
             late=age>=ROUND
             if late:
-                self.end("expired")
+                self.end("expired");self._no_change()
                 if not allow_status_grace or age>=LINK_WINDOW: raise TimeoutError("PC2 应答已过期")
             (self.root/"heartbeat").touch()
             self.expire()
             op=msg.get("op")
             fields={"poll":set(),"ack":{"id"},"release":{"id"},"stop":{"id"},"expired":{"id"},
-                    "renew":{"id","seq","left_ms"},
+                    "renew":{"id","seq","left_ms"},"neutral":{"id","next","left_ms"},
                     "preset":{"id","origin","preset","graph","generation","symbols","window_votes","age_ms"},
                     "start":{"id","seq","left_ms","origin","direction","graph","generation","symbols","window_votes","age_ms"}}
             if op not in fields or set(msg)!=(fields[op]|{"op"}): raise ValueError("未知的无线动作字段")
@@ -149,8 +159,17 @@ class BoardRounds:
                 self.case=None
             elif op=="renew":
                 if not self.ended: self.grant(msg,issued)
+            elif op=="neutral":
+                nxt,ms=msg["next"],msg["left_ms"]
+                if not ident(nxt) or nxt in self.seen or type(ms) is not int or not 0<ms<=int(LEASE_SECONDS*1000):
+                    raise ValueError("无效的方向交接")
+                until=issued+min(ms/1000,MAX_HOLD)
+                if self.release_ok and not late and time.monotonic()<until and not (self.case/"stop").exists():
+                    self.release_ok=False;self.nominated=nxt
+                    atomic(self.case/"next-grip.json",dict(previous=rid,next=nxt,until=until))
             else:
                 self.end("release" if op=="release" else "expired")
+                if op!="release": self._no_change()
                 if op=="stop": (self.case/"stop").touch()
 
     def grant(self,m,issued):
@@ -171,16 +190,16 @@ class BoardRounds:
                 or key not in (DIRECTIONS if hold else PRESETS) or not qualified(key,m) or type(gen) is not int or gen<0
                 or type(m["age_ms"]) is not int or not 0<=m["age_ms"]<5000):
             raise ValueError("旧请求或未核验的脑模型动作")
-        self.seen.add(rid)
+        self.seen.add(rid);self.nominated=None
         self.case=self.root/"requests"/rid;self.case.mkdir(mode=0o700)
-        self.seq=0;self.until=0.;self.ended=False;self.hold=hold
+        self.seq=0;self.until=0.;self.ended=False;self.hold=hold;self.release_ok=False
         if hold: self.grant(m,issued)
         link=self.link()
         created=issued-m["age_ms"]/1000
         if link["handset_generation"]>gen:
             out=dict(phase="yielded",message="手柄已接管，本轮未发送。",end=HANDSET_TAKEOVER,
                      handset_generation=link["handset_generation"])
-        elif (not link["ready"] or (not hold and not link.get("presets_ready")) or
+        elif (rid in self.revoked or not link["ready"] or link.get("next_only") not in (None,rid) or (not hold and not link.get("presets_ready")) or
               link["handset_generation"]!=gen or self.ended or time.monotonic()-created>=5):
             out=dict(phase="cancelled",message="按压过期或 PC2 尚未就绪，本轮未发送。",end="not_admitted")
         else:
@@ -202,7 +221,7 @@ def closed_receipt(state, sid, rid):
         if (closed.get("session"),closed.get("request_id"))!=(sid,rid): return None
         done=load(root/"requests"/rid/"done.json")
         if (done.get("target"),done.get("session"),done.get("request_id"))!=("real",sid,rid): return None
-        return {k:done[k] for k in ("target","session","request_id","phase","message","end","stopped","handset_generation") if k in done}
+        return {k:done[k] for k in ("target","session","request_id","phase","message","end","stopped","handset_generation","next_id") if k in done}
     except (OSError,ValueError,AttributeError,TypeError): return None
 
 

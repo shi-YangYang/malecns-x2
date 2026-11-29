@@ -81,6 +81,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type","text/event-stream; charset=utf-8")
             self.send_header("Cache-Control","no-store"); self.send_header("Connection","close"); self.end_headers()
             self.close_connection=True
+            dev_screen=app.mode=="dev" and parse_qs(url.query).get("view")==["control"]
+            if dev_screen: app.dev_screen(True)
             try:
                 self.wfile.write(b"retry: 800\n\n"); self.wfile.flush()
                 while not app.closing.is_set():
@@ -91,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not rows: self.wfile.write(b": heartbeat\n\n")
                     self.wfile.flush()
             except (BrokenPipeError,ConnectionResetError,OSError): pass
+            finally:
+                if dev_screen: app.dev_screen(False)
             return
         page={"/":"control.html","/control":"control.html","/display":"display.html"}.get(url.path)
         if not page and url.path.startswith("/static/"): page=url.path[len("/static/"):]
@@ -162,7 +166,8 @@ class Handler(BaseHTTPRequestHandler):
                 suggestion=body.get("suggestion")
                 if suggestion is not None and (not isinstance(suggestion,str) or not re.fullmatch("[a-f0-9]{32}",suggestion)):
                     raise ValueError("无效的建议")
-                fresh=app.submit_from_panel(body.get("session"),cue,rid,grip=key if self.path=="/api/press" else None,**({"suggestion":suggestion} if suggestion else {}))
+                fresh=app.submit_from_panel(body.get("session"),cue,rid,grip=key if self.path=="/api/press" else None,
+                                            previous=body.get("previous"),**({"suggestion":suggestion} if suggestion else {}))
                 return self.reply(202 if fresh else 200,{"request_id":rid,"new":fresh})
             if self.path=="/api/stop": return self.reply(200,{"request_id":app.stop()})
             if self.path=="/api/resume": app.resume(); return self.reply(200,{"ok":True})

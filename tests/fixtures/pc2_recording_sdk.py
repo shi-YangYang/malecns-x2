@@ -38,7 +38,7 @@ class RecordingSDK(PhysicalFeedback):
         self.unique=self.profile_ok=True
         self.registered=False;self.v=self.w=self.x=self.yaw=0.
         self.owner="";self.manual=False;self.root=root;self.last=time.monotonic()
-        self.row=None;self.play_until=0.
+        self.row=None;self.play_until=self.gait_until=0.
         self.record("boot")
 
     def record(self,kind,**data):
@@ -52,7 +52,10 @@ class RecordingSDK(PhysicalFeedback):
         f=Future();f.set_result(NS(response=NS(header=NS(code=0))));return f
 
     def velocity(self,forward,turn):
-        self.record("velocity",v=forward,w=turn)
+        # In this scenario the original controller stays in gait after neutral.
+        if (self.v or self.w) and not (forward or turn) and (self.root/"test-gait-cooldown").exists():
+            self.gait_until=time.monotonic()+2.8
+        self.record("velocity",v=forward,w=turn,gait=self.mc[1].action_info.action_desc if self.mc else None)
         self.v,self.w=forward,turn
         if forward or turn: self.owner=self.source
 
@@ -76,7 +79,7 @@ class RecordingSDK(PhysicalFeedback):
         h=NS(stamp=NS(sec=ns//10**9,nanosec=ns%10**9),frame_id="leg_odom")
         self.velocity_sample(NS(header=h,source="rc",forward_velocity=.1 if manual else 0.,
                                 lateral_velocity=0.,angular_velocity=0.))
-        walking=bool(self.v or self.w)
+        walking=bool(self.v or self.w) or now<self.gait_until
         self._mc(NS(header=h,fsm_state=NS(current_state=5 if walking else 4),body_status=NS(value=1),
                     input_source=NS(name=self.owner,priority=80 if self.owner=="rc" else 40,timeout=1000),
                     action_info=NS(status=NS(value=100),action_desc="LOCOMOTION_DEFAULT" if walking else "STAND_DEFAULT"),

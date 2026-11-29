@@ -6,7 +6,7 @@ import re
 import time
 
 from .contract import PRESETS, read_robot_decision
-from .drive import DIRECTIONS, DrivePermit, heading_tripped, stall_reason
+from .drive import DIRECTIONS, DrivePermit, SWITCH_WINDOW, heading_tripped, stall_reason, switch_ticket
 from .live import atomic, load
 from .handoff import ACK_WINDOW, HANDSET_TAKEOVER, STILL_FOR, WALK_ENTRY_WINDOW, heading_delta
 from .joystick import HeldStick
@@ -53,6 +53,8 @@ class RobotSession:
         self.venue=load(root/"bridge_registration.json").get("environment")=="production"
         self.epoch = None
         self.press_generation = None
+        self.walk_ticket=None
+        self.warm_start=False
         self.reported_ready=False;self.reported_generation=None
 
     def alive(self):
@@ -70,11 +72,18 @@ class RobotSession:
         gen=self.link.rc.handset_generation
         if now-self.last_status >= .18 or (self.reported_ready and gen!=self.reported_generation):
             why = self.link.reason(idle=self.case is None,gate=self.gate)
+            standing_ready=self.case is None and not why
+            next_only=None
+            if self.case is None and self.walk_ticket:
+                if self._warm_allowed() and why:
+                    next_only=self.walk_ticket[0];why=None
+                else: self.walk_ticket=None
             if self.epoch is not None and self.epoch != self.link.rc.epoch:
                 why = why or "手柄或运控状态已变更，本次按住已结束"
             atomic(self.root/"link.json",dict(mode="real",session=self.sid,t=now,ready=not why,
                    reason=why,handset_generation=gen,
-                   presets_ready=self.case is None and not why and (self.venue or self.link.owns())))
+                   next_only=next_only, direction_transfer=True,
+                   presets_ready=standing_ready and not why and (self.venue or self.link.owns())))
             self.reported_ready,self.reported_generation=not why,gen
             self.last_status = now
 
@@ -104,7 +113,23 @@ class RobotSession:
         self.check_handset()
         if self.end(): raise InterruptedError()
         if not 0 <= self.clock()-d["created_mono"] < 5: raise RuntimeError("动作决定已过期")
-        self.guard(idle=True)
+        if self.warm_start:
+            if not self._warm_allowed() or self.walk_ticket[0]!=self.case.name:
+                self.reject("换向时的行走反馈已变化")
+            self.guard()
+        else: self.guard(idle=True)
+
+    def _healthy_gait(self):
+        now=self.clock()
+        return (self.link.registered and self.link.owns() and self.link.mc and self.link.odom and
+                all(0<=now-t<=.20 for t in (self.link.mc[0],self.link.odom[0])) and
+                (self.link.moving_confirmed() or self.link.entering_walk()) and
+                self.link.reason(idle=False,gate="drive_start") is None)
+
+    def _warm_allowed(self):
+        w=self.walk_ticket
+        return (w and self.clock()<w[3] and w[1:3]==(self.link.rc.epoch,self.link.rc.handset_generation)
+                and self.alive() and self._healthy_gait())
 
     def register(self, d):
         # The official example falls back to ENABLE only after an explicit ADD rejection.
@@ -156,12 +181,13 @@ class RobotSession:
             if axis is None: return stick.sign*yaw
             return stick.sign*((pose[4][0]-xy0[0])*axis[0] + (pose[4][1]-xy0[1])*axis[1])
         frame=self.link.mc[0]; first=self.clock(); limit=first+ACK_WINDOW
-        end=None; measured=False; saw_entry=False; sent=0
+        end=None; measured=False; saw_entry=False; sent=0; zero_sent=False
         if self.end(): raise InterruptedError()
         try:
             # DDS arbitration needs a nonzero command. Only the visitor's live, decoded
             # direction may supply it. Never probe at startup or retry against the RC.
             if not self.publish_held(forward,turn): raise InterruptedError()
+            self.walk_ticket=None;self.warm_start=False
             sent+=1
             self.gate="await_owner"
             while True:
@@ -221,7 +247,7 @@ class RobotSession:
                 self.tick()
         finally:
             if sent and self.may_stop_own_command() and self.link.mc[1].motion_status.player_state.value==0:
-                self.link.velocity(0.,0.)
+                self.link.velocity(0.,0.);zero_sent=True
         # Do not keep publishing zero over somebody else's control. Confirm the
         # stop using independent fresh samples; no branch here can re-arm the grip.
         stopped_at=self.clock(); deadline=stopped_at+8.; quiet=None
@@ -232,6 +258,12 @@ class RobotSession:
             self.tick(); self.guard()
             displaced=travel()>stick.checkpoint
             sample=min(self.link.mc[0],self.link.odom[0])
+            if end=="release" and zero_sent and sample>stopped_at:
+                with self.tx_fence():
+                    ticket=switch_ticket(self.case,self.clock())
+                    if ticket and self.end()=="release" and self._healthy_gait():
+                        self.walk_ticket=(ticket["next"],self.epoch,self.press_generation,self.clock()+SWITCH_WINDOW)
+                        return result("neutral","上一方向已回中。",end="direction_change",next_id=ticket["next"])
             if sample>stopped_at and self.link.stationary() and self.link.standing_confirmed():
                 if quiet is None:quiet=sample
                 if sample-quiet>=STILL_FOR:
@@ -322,13 +354,16 @@ class RobotSession:
         key=d["decoded"]
         self.permit=DrivePermit(case,rid) if key in DIRECTIONS else None
         self.gate="preset" if key in PRESETS and not self.venue else "standby"
+        self.warm_start=bool(self.permit and self._warm_allowed() and self.walk_ticket[0]==rid)
+        if self.warm_start: self.gate="drive_start"
+        else: self.walk_ticket=None
         self.epoch=self.link.rc.epoch
         self.press_generation=d["handset_generation"]
         self.last_sample=-math.inf
         try:
             self.before_send(d)
             if key=="idle": return result("completed","真机保持静止。")
-            self.register(d)
+            if not self.warm_start: self.register(d)
             return self.drive(key,d) if key in DIRECTIONS else self.gesture(key,d)
         except HandsetTakeover:
             return result("yielded","手柄已接管，展台已停止发送。",end=HANDSET_TAKEOVER,
@@ -336,7 +371,7 @@ class RobotSession:
         except InterruptedError:
             return result("cancelled","本次没有发出动作。",end=self.end())
         finally:
-            self.case=self.permit=None
+            self.case=self.permit=None;self.warm_start=False
             self.gate="standby"; self.epoch=self.press_generation=None
 
     def run(self):

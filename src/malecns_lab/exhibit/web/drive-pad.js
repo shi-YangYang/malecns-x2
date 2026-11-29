@@ -21,7 +21,13 @@ export function bindDrivePad(grid,{canPress,press,renew,release,renewMs,buttonFo
     }catch{end(h.id,'renew_failed');}
   }
   function start(b,input){
-    if(held||!canPress(b))return false;
+    if(!canPress(b))return false;
+    if(held){
+      // A deliberate new arrow is the latest stick direction; releasing the old key
+      // afterwards must not release this one. Never synthesize a press on touch drift.
+      if(!arrowsEnabled||!held.key||!input.key||held.b===b)return false;
+      end(held.id,'direction_change');
+    }
     const h={b,id:uuid(),grip:uuid(),cue:b.dataset.cue,seq:0,timer:0,...input};
     b.focus({preventScroll:true});
     if(h.pointer!=null){

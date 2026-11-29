@@ -2,11 +2,13 @@
 from dataclasses import dataclass
 import json
 import math
+import re
 from pathlib import Path
 import time
 
 DIRECTIONS = frozenset(("forward", "backward", "left", "right"))
 LEASE_SECONDS = .75
+SWITCH_WINDOW = 2.  # Maximum wait for a held successor. Renewals cannot extend this window.
 HEADING_GUARD = "heading_guard"
 TURN_STALLED = "turn_stalled"
 LINEAR_STALLED = "linear_stalled"
@@ -44,6 +46,29 @@ class Grip:
     until: float                # server monotonic time, never a browser timestamp
     seq: int = 0                # zero: press admitted, but no authority to move yet
     ended: str | None = None
+
+
+@dataclass
+class DirectionChange:
+    previous: str
+    rid: str
+    cue: str
+    grip: Grip
+    session: str
+    generation: int | None
+    peer: str | None
+    deadline: float
+
+
+def switch_ticket(case, now):
+    """Permission to *finish* the released segment, never permission to publish velocity."""
+    try:
+        m=json.loads((case/"next-grip.json").read_text())
+        if (m["previous"]==case.name and isinstance(m["next"],str) and re.fullmatch("[0-9a-f]{32}",m["next"])
+                and m["next"]!=case.name and 0 < m["until"]-now <= LEASE_SECONDS):
+            return m
+    except (OSError,ValueError,KeyError,TypeError): pass
+    return None
 
 
 class DrivePermit:

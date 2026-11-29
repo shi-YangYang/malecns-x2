@@ -63,6 +63,45 @@ class VenueHandoff(unittest.TestCase):
         a.submit("forward",self.rid,grip=self.key);self.assertTrue(a.renew_drive(self.rid,self.key,1))
         self.assertEqual(a.press_generation,11)
 
+    def test_only_same_live_grip_can_nominate_and_takeover_discards_it(self):
+        self.press();a=self.app;sid=a.state["session"];rid,key="b"*32,"d"*32
+        with self.assertRaises(Unavailable):
+            a.submit_from_panel(sid,"right",rid,grip=key,previous=dict(id=self.rid,grip=key))
+        self.assertIsNone(a.grip.ended)
+        previous=dict(id=self.rid,grip=self.key)
+        a.release_drive(self.rid,self.key,"key_up")
+        with self.assertRaises(ValueError):a.submit_from_panel(sid,"wave",rid,grip=key,previous=previous)
+        self.assertTrue(a.submit_from_panel(sid,"right",rid,grip=key,previous=previous))
+        self.assertFalse((a.case/"next-grip.json").exists())
+        self.assertTrue(a.renew_drive(rid,key,1))
+        self.assertEqual(load(a.case/"next-grip.json")["next"],rid)
+        self.update(12)
+        with a.cv:a._refresh_robot_status()
+        self.assertIsNone(a.change);self.assertFalse((a.case/"next-grip.json").exists())
+        self.update(11);self.assertFalse(a.renew_drive(rid,key,2))
+        self.assertFalse((a.simroot/"requests"/rid).exists())
+
+    def test_three_fast_directions_never_issue_an_unheld_middle_key(self):
+        self.press();a=self.app;sid=a.state["session"];b,g,c,k="b"*32,"d"*32,"e"*32,"f"*32
+        a.submit_from_panel(sid,"right",b,grip=g,previous=dict(id=self.rid,grip=self.key))
+        a.release_drive(b,g,"key_up")   # before the first positive lease
+        self.assertTrue(a.submit_from_panel(sid,"left",c,grip=k,previous=dict(id=b,grip=g)))
+        self.assertFalse(a.renew_drive(b,g,1))
+        self.assertTrue(a.renew_drive(c,k,1))
+        self.assertEqual(load(a.case/"next-grip.json")["next"],c)
+        self.assertFalse((a.simroot/"requests"/b).exists())
+
+    def test_cancelled_pointer_or_released_successor_never_starts_a_round(self):
+        self.press();a=self.app;sid=a.state["session"]
+        p=dict(id=self.rid,grip=self.key);rid,key="b"*32,"d"*32
+        a.release_drive(self.rid,self.key,"pointer_up")
+        a.submit_from_panel(sid,"left",rid,grip=key,previous=p)
+        self.assertTrue(a.release_drive(rid,key,"pointer_up"))
+        self.assertFalse(a.renew_drive(rid,key,2))
+        self.assertFalse((a.simroot/"requests"/rid).exists())
+        a.state["current"]["input_cause"]="pointer_cancel"
+        with self.assertRaises(Unavailable):a.submit_from_panel(sid,"right","e"*32,grip=key,previous=p)
+
     def test_press_during_decoding_followed_by_fast_takeover(self):
         self.press();a=self.app
         def observe(*args,**kw):
