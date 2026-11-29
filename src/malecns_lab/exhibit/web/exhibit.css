@@ -159,6 +159,7 @@ body[data-view="display"]{
 .camera-stage{position:relative;display:grid;flex:1;min-height:0;min-width:0;overflow:hidden;background:#080f1c}
 .camera-frame{position:relative;min-width:0;min-height:0;overflow:hidden;display:grid;place-items:center}
 #camera{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+body[data-camera-kind=real] #camera{transform:scaleY(-1)}
 .standby{position:absolute;inset:0;isolation:isolate;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px;color:#d8eaf3;text-align:center;background:radial-gradient(ellipse at 50% 43%,#1c344b 0%,#10223499 45%,transparent 74%),radial-gradient(circle,#8096b124 .8px,transparent .9px) 0 0/19px 19px,#0b1726}
 .standby::before{content:"";position:absolute;z-index:-1;pointer-events:none}
 .standby::before{inset:10px;border-radius:inherit;background:
@@ -462,9 +463,6 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
 .bank-switch:has(#faceTab[aria-pressed=true])::before{transform:translateX(100%)}
 .bank-switch>button{margin:0;min-height:44px;padding:4px 9px;border:0;border-radius:7px;background:transparent;color:#a8bed4;font-size:1rem;font-weight:680;box-shadow:none}
 .bank-switch>button[aria-pressed=true]{color:#edfcff}
-body[data-venue] .bank-switch{grid-template-columns:1fr;width:auto;border:0;background:none;padding:0}
-body[data-venue] .bank-switch::before{display:none}
-body[data-venue] #faceTab{padding:0;font-size:1.1rem;cursor:default}
 .shelf{min-height:0;min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr)}
 .pilot-bank .selection-rail,.pilot-bank .selection-rail:has(.preset-picker[data-inline]){margin:0;padding:0;border:0}
 .pilot-bank .gesture-grid{--puck:clamp(44px,6.4vh,72px);grid-auto-rows:calc(var(--puck) + 32px);gap:6px;align-self:stretch;margin:0;padding:6px 3px}
@@ -518,3 +516,20 @@ body[data-camera-kind=real] .standby-specimen{display:none}
 #skipSuggestion{color:#bfd3e7;background:transparent;border-color:#57718b}
 #baseActions [data-suggested]>.key-face{outline:2px solid var(--ion);outline-offset:2px}
 @media(max-width:800px){body>main.watch-layout{grid-template-rows:minmax(16rem,1fr) clamp(225px,39dvh,340px)}}
+
+/* A real X2 move has one deliberate decision; time running out is never a decision to move. */
+#agentSuggestion:not([open]){display:none}
+#agentSuggestion[open]{display:block;position:fixed;inset:0;margin:auto;width:min(420px,calc(100vw - 32px));height:fit-content;max-height:92dvh;padding:0;border:1px solid #5795b8;border-radius:18px;background:#101e30;color:#effaff;box-shadow:0 22px 80px #020815b3}
+#agentSuggestion::backdrop{background:#05101fba;backdrop-filter:blur(5px)}
+.motion-approval section{padding:clamp(20px,5vw,32px);margin:0}
+.motion-approval .approval-kicker{font-size:.86rem;font-weight:700;color:#7bdde8;letter-spacing:.08em;margin:0 0 .6rem}
+.motion-approval h2{font-size:clamp(1.45rem,4vw,2rem);color:#f1f8ff;margin:0 0 .55rem}
+#suggestionNote{color:#bdcfdf;margin:0 0 1.2rem}
+.approval-time,.approval-buttons{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.approval-time{color:#a9c4d7}.approval-time b{font-variant-numeric:tabular-nums;color:#edfaff;font-size:1.4rem}
+#approvalMeter{display:block;margin:.5rem 0 1.4rem;height:5px;accent-color:#64d8ea;width:100%}
+.approval-buttons button{flex:1;min-height:48px;margin:0;border:1px solid #426079;border-radius:10px;background:#1c3045;color:#edf8ff;font-weight:700}
+.approval-buttons #acceptSuggestion{background:linear-gradient(120deg,#14728d,#245ab1);border-color:#86d8ed;touch-action:none;user-select:none}
+.approval-buttons :focus-visible{outline:3px solid #c2f5ff;outline-offset:3px}
+.approval-buttons #acceptSuggestion:active{transform:translateY(1px)}
+.motion-approval[data-holding] :is(.approval-time,#approvalMeter){visibility:hidden}

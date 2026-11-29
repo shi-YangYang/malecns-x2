@@ -1,5 +1,6 @@
 """Independent exhibit media lane. No motion messages, request queues or frame archives."""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 import os
 from pathlib import Path
 import socket
@@ -26,7 +27,9 @@ class FrameCache:
         if not stamp or not 4 <= len(data) <= MAX_JPEG: return
         with self.lock:
             if stamp <= self.stamp: return
-            buf = bytes(data)
+            # The X2 front camera can publish a fixed-size buffer: after JPEG
+            # EOI the unused capacity is zero-filled. Only strip that padding.
+            buf = bytes(data).rstrip(b"\x00")
             if not (buf.startswith(b"\xff\xd8") and buf.endswith(b"\xff\xd9")): return
             self.stamp, self.received, self.data = stamp, time.monotonic() if now is None else now, buf
 
@@ -61,17 +64,22 @@ def remaining(due):
     return t
 
 
-def serve_media(sock, backend):
+def serve_media(sock, backend, *, receipt=None, frames_only=False):
     due = time.monotonic() + 2
     req = receive(sock, due)
     if req.get("protocol") != VERSION: raise ValueError("不是媒体请求")
     op = req.get("op")
     if op == "frame":
+        keep = req.get("reuse") is True
         frame, age = backend.frame()
         if frame and len(frame) <= MAX_JPEG and 0 <= age < FRESH:
-            send(sock, {"size": len(frame), "age_ms": int(age * 1000)}, due)
+            send(sock, {"size": len(frame), "age_ms": int(age * 1000), "reuse": keep}, due)
             sock.settimeout(remaining(due)); sock.sendall(frame)
-        else: send(sock, {"size": 0}, due)
+        else: send(sock, {"size": 0, "reuse": keep}, due)
+        return keep
+    elif frames_only: raise ValueError("图像连接只允许读取下一帧")
+    elif op == "receipt" and receipt and ident(req.get("peer")) and ident(req.get("id")):
+        send(sock, {"done": receipt(req["peer"], req["id"])}, due)
     elif op == "face" and isinstance(req.get("face"), str) and req["face"] in FACES:
         send(sock, {"accepted": backend.play(req["face"]) is True}, due)
     else: raise ValueError("未知媒体请求")
@@ -83,7 +91,10 @@ class MediaClient:
         self.settings = None
         self.context = None
         self.init_lock = threading.Lock()
-        self.gates = {k: threading.Lock() for k in ("frame", "face")}
+        self.gates = {k: threading.Lock() for k in ("frame", "face", "receipt")}
+        self.stream = None
+        self.pull_lock = threading.Lock()
+        self.pending_frame = None
 
     @contextmanager
     def connection(self, sid, due):
@@ -95,6 +106,7 @@ class MediaClient:
                     self.settings = cfg
             cfg = self.settings
             with socket.create_connection((cfg["ip"], media_port(cfg)), timeout=remaining(due)) as raw:
+                raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 raw.settimeout(remaining(due))
                 with self.context.wrap_socket(raw, server_hostname=cfg["server_name"]) as s:
                     paired(s, cfg)
@@ -105,31 +117,80 @@ class MediaClient:
                 yield s
 
     def request(self, sid, op, **kw):
+        if op != "frame": return self._request_one(sid, op, **kw)
+        # Concurrent tabs share just the current capture, not a retained image
+        # or a second camera connection. Never share across exhibit sessions.
+        with self.pull_lock:
+            pull = self.pending_frame
+            owner = pull is None
+            if owner:
+                pull = self.pending_frame = (sid, Future())
+            elif pull[0] != sid: return None
+        promise = pull[1]
+        if owner:
+            result = None
+            try:
+                frame = self._request_one(sid, op, **kw)
+                if frame: result = (frame[0], time.monotonic() + frame[1] / 1000)
+            finally:
+                with self.pull_lock:
+                    promise.set_result(result)
+                    self.pending_frame = None
+        try: result = promise.result(timeout=.8)
+        except FutureTimeout: return None
+        if result:
+            left = int((result[1] - time.monotonic()) * 1000)
+            if left > 0: return result[0], left
+        return None
+
+    def _request_one(self, sid, op, **kw):
         if not self.gates[op].acquire(blocking=False): return None
+        stack = ExitStack()
         try:
             started = time.monotonic()
-            due = started + (.8 if op == "frame" else 1.8)
-            with self.connection(sid, due) as s:
-                send(s, {"protocol": VERSION, "op": op, **kw}, due)
-                msg = receive(s, due)
-                if op == "face": return msg.get("accepted") is True
-                n, ms = msg.get("size"), msg.get("age_ms")
-                if type(n) is not int or not 4 <= n <= MAX_JPEG or type(ms) is not int or not 0 <= ms < 1000*FRESH: return None
-                data = bytearray()
-                while len(data) < n:
-                    s.settimeout(remaining(due))
-                    part = s.recv(min(65536, n-len(data)))
+            due = started + (.8 if op in ("frame","receipt") else 1.8)
+            reuse = bool(self.configuration) and op=="frame"
+            sock = None
+            if reuse and self.stream:
+                old,used,conn,owner = self.stream
+                self.stream = None
+                if old==sid and started-used < 1.: sock,stack = conn,owner
+                else: owner.close()
+            if sock is None: sock=stack.enter_context(self.connection(sid,due))
+            sent=time.monotonic()  # setup happened before this frame was sampled
+            send(sock, {"protocol":VERSION,"op":op,**({"reuse":True} if reuse else {}),**kw}, due)
+            msg=receive(sock,due)
+            if op=="face": return msg.get("accepted") is True
+            if op=="receipt": return msg.get("done")
+            n,ms=msg.get("size"),msg.get("age_ms")
+            if type(n) is not int or not 0<=n<=MAX_JPEG: return None
+            data=bytearray()
+            if n:
+                if n<4 or type(ms) is not int or not 0<=ms<1000*FRESH: return None
+                while len(data)<n:
+                    sock.settimeout(remaining(due));part=sock.recv(min(65536,n-len(data)))
                     if not part: return None
                     data.extend(part)
-                budget = FRESH - ms/1000 - (time.monotonic()-started)
-                if budget > 0 and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"):
-                    return bytes(data), int(budget*1000)
-        except (OSError, EOFError, KeyError, ValueError):
-            return None
-        finally: self.gates[op].release()
+                if not (data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")): return None
+            # Only a complete, framed camera response can reuse this socket.
+            if reuse and msg.get("reuse") is True:
+                self.stream=(sid,time.monotonic(),sock,stack.pop_all())
+            if n:
+                budget=int(1000*(FRESH-(time.monotonic()-sent)))-ms
+                if budget>0: return bytes(data),budget
+        except (OSError, EOFError, KeyError, ValueError): return None
+        finally:
+            stack.close()
+            self.gates[op].release()
+
+    def close(self):
+        with self.gates["frame"]:
+            if self.stream:
+                self.stream[3].close()
+                self.stream=None
 
 
-def media_listener(stop, backend, *, sid=None, cfg=None, context=None):
+def media_listener(stop, backend, *, sid=None, cfg=None, context=None, receipt=None):
     """Separate bounded workers: a slow screen service or JPEG must never block motion."""
     path = local_socket(sid, create=True) if sid else None
     slots = threading.BoundedSemaphore(4)
@@ -138,8 +199,11 @@ def media_listener(stop, backend, *, sid=None, cfg=None, context=None):
             with raw:
                 raw.settimeout(1)
                 if cfg:
+                    raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     with context.wrap_socket(raw, server_side=True) as s:
-                        paired(s, cfg); serve_media(s, backend)
+                        paired(s, cfg)
+                        keep=serve_media(s,backend,receipt=receipt)
+                        while keep and not stop.is_set(): keep=serve_media(s,backend,frames_only=True)
                 else: serve_media(raw, backend)
         except (EOFError, OSError, ValueError, RuntimeError): pass
         finally: slots.release()

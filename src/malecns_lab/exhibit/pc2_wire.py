@@ -14,6 +14,7 @@ import time
 
 PROTOCOL = "malecns.pc2.v1"
 ROUND = .40              # Absolute deadline; partial reads do not restart it.
+LINK_WINDOW = 1.15       # Status/receipts only after ROUND. Below the independent 1.5s SDK watchdog.
 MAX_HOLD = .50           # PC2 monotonic seconds, independent of 9000p's clock.
 POLL = .045
 MAX_FRAME = 8192
@@ -58,19 +59,28 @@ def _remaining(deadline):
     return left
 
 
-def receive(sock,deadline):
+def receive(sock,deadline,*,cutoff=None,on_cutoff=None):
+    def left():
+        nonlocal cutoff
+        if cutoff is not None and time.monotonic() >= cutoff:
+            cutoff=None
+            on_cutoff()
+        return _remaining(deadline) if cutoff is None else max(.000001,min(_remaining(deadline),cutoff-time.monotonic()))
     def exact(n):
         data=bytearray()
         while len(data)<n:
-            sock.settimeout(_remaining(deadline))
-            part=sock.recv(n-len(data))
+            sock.settimeout(left())
+            try: part=sock.recv(n-len(data))
+            except TimeoutError:
+                if cutoff is None: raise
+                continue  # keep any partial header/body, without resetting either deadline
             if not part: raise EOFError("无线连接已断开")
             data.extend(part)
         return data
     n,=struct.unpack("!I",exact(4))
     if not 1<=n<=MAX_FRAME: raise ValueError("无效的无线消息长度")
     msg=json.loads(exact(n))
-    _remaining(deadline)
+    left()
     if not isinstance(msg,dict): raise ValueError("无效的无线消息")
     return msg
 
@@ -94,9 +104,9 @@ def exchange(sock,board):
         frame=board.snapshot()
         nonce=secrets.token_hex(16);issued=time.monotonic();due=issued+ROUND
         send(sock,{"protocol":PROTOCOL,"session":board.sid,"nonce":nonce,**frame},due)
-        reply=receive(sock,due)
+        reply=receive(sock,issued+LINK_WINDOW,cutoff=due,on_cutoff=board.revoke_late)
         if (reply.pop("session",None)!=board.sid or reply.pop("nonce",None)!=nonce
                 or reply.pop("protocol",None)!=PROTOCOL):
             raise ValueError("拒绝旧连接或旧回合的消息")
-        board.apply(reply,issued)
+        board.apply(reply,issued,allow_status_grace=True)
         time.sleep(POLL)

@@ -5,6 +5,9 @@ import re
 import threading
 from urllib import parse, request
 
+from .agent_activity import ActivityChat
+from .agent_graph import GuideGraph
+from .agent_tools import FACES, FACE_EN, local_call
 from .agent_config import settings
 from .agent_policy import acceptable_draft, blocked, choose, language, needs_staff, normal, on_topic, redirect
 from .contract import MENU, PRESETS
@@ -46,7 +49,7 @@ NEURON=("神经元像小小的消息接力员。一个细胞把信号传给另�
 def action_name(cue,lang):
     return (EN if lang=="en" else CN).get(cue,choose(lang,"动作","an action"))
 
-def activity(state, visible_round, lang="zh"):
+def activity(state, visible_round, lang="zh", windows=None):
     cur=state.get("current") or {}
     if not visible_round or cur.get("id")!=visible_round:
         return choose(lang,"这次对话还没有看到一轮动作。去控制屏试一个方向，再问我刚才发生了什么吧。",
@@ -54,14 +57,19 @@ def activity(state, visible_round, lang="zh"):
     label=action_name(cur["cue"],lang)
     parts=[choose(lang,f"这轮你选了「{label}」。",f"You chose “{label}”. ")]
     frames=cur.get("frames") or []
+    if windows is not None:
+        frames=frames[:max(0,windows)] if type(windows) is int else []
+    graph=(state.get("graph") or {}).get("sha256")
+    if graph and any(f.get("graph_sha256")!=graph for f in frames): frames=[]
     if frames:
         count=sum(f["spikes"] for f in frames)
         parts.append(choose(lang,f"截至目前，模型在这轮记录到 {count:,} 次放电。",f"The model has recorded {count:,} spikes so far. "))
         groups={"R16_L":("左侧感光细胞","left photoreceptors"),"R16_R":("右侧感光细胞","right photoreceptors"),
                 "L1L2_L":("左侧视觉中继细胞","left visual relay cells"),"L1L2_R":("右侧视觉中继细胞","right visual relay cells")}
-        totals={k:sum(f.get("group_spikes",{}).get(k,0) for f in frames) for k in groups}
-        k=max(totals,key=totals.get)
-        if totals[k] and list(totals.values()).count(totals[k])==1:
+        totals={k:sum(f["group_spikes"][k] for f in frames) for k in groups
+                if all(k in (f.get("group_spikes") or {}) for f in frames)}
+        k=max(totals,key=totals.get,default=None)
+        if len(totals)==len(groups) and totals[k] and list(totals.values()).count(totals[k])==1:
             parts.append(choose(lang,"在观察的四组视觉细胞里，"+groups[k][0]+"放电最多。",f"Of the four visual groups being observed, the {groups[k][1]} fired most. "))
     if cur.get("decoded") in CN:
         label=action_name(cur["decoded"],lang)
@@ -75,8 +83,8 @@ def confirmation(cue,lang,offered):
         return choose(lang,"控制屏现在还没准备好。这次建议不会排队，等它就绪后再问我吧。",
                       "The control screen isn’t ready. This suggestion won’t be queued. Ask me again when it’s ready.")
     label=action_name(cue,lang)
-    return choose(lang,f"我把「{label}」推荐给了控制屏。等玩家"+(f"按住「{label}」" if cue in DIRECTIONS else "点一下确认")+"才会开始。",
-                  f"I suggested “{label}” on the control screen. "+("Hold the matching direction to start; release to stop." if cue in DIRECTIONS else "It starts only if the player confirms."))
+    return choose(lang,f"请到控制屏确认「{label}」。60 秒内没有确认，机器人就不会执行。"+("按住执行，松开就停。" if cue in DIRECTIONS else ""),
+                  f"Confirm “{label}” on the control screen within 60 seconds, or nothing will run. "+("Hold to move; release to stop." if cue in DIRECTIONS else "")).rstrip()
 
 # Match a whole standalone request. Extra targets, destinations, conditions or
 # a second command never acquire an action ticket just because a cue was mentioned.
@@ -105,33 +113,45 @@ class VisitorAgent:
                             (u.scheme=="http" and u.hostname in ("localhost","127.0.0.1","::1"))))
         except (ValueError,OSError): pass
         self.slot=threading.BoundedSemaphore(1)
+        self.observations=ActivityChat()
+        self.engine=GuideGraph(self)
 
-    def _completion(self,system,data,budget):
+    def _completion(self,system,data,budget,*,tools=None,trail=()):
         messages=[{"role":"system","content":system},{"role":"user","content":json.dumps(data,ensure_ascii=False)}]
-        payload=json.dumps({"model":self.model,"messages":messages,"max_tokens":budget}).encode()
+        payload={"model":self.model,"messages":messages+list(trail),"max_tokens":budget}
+        if tools is not None: payload.update(tools=tools,tool_choice="auto")
+        payload=json.dumps(payload).encode()
         headers={"Content-Type":"application/json"}
         if self.key: headers["Authorization"]="Bearer "+self.key
         with request.build_opener(_NoRedirect()).open(request.Request(self.url,payload,headers),timeout=6) as res:
             raw=res.read(32769)
         if len(raw)>32768: raise ValueError("oversized response")
         choice=json.loads(raw)["choices"][0]
-        if not isinstance(choice,dict) or choice.get("finish_reason") not in (None,"stop"): raise ValueError("incomplete response")
+        if not isinstance(choice,dict): raise ValueError("incomplete response")
         msg=choice["message"]
-        if not isinstance(msg,dict) or msg.get("tool_calls") or msg.get("function_call") or not isinstance(msg.get("content"),str):
-            raise ValueError("expected plain text")
+        if not isinstance(msg,dict) or msg.get("function_call"): raise ValueError("unsupported message")
+        if msg.get("tool_calls"):
+            calls=msg["tool_calls"]
+            if (tools is None or choice.get("finish_reason")!="tool_calls" or not isinstance(calls,list) or
+                    len(calls)!=1 or not isinstance(calls[0],dict)): raise ValueError("expected one registered tool")
+            call=calls[0]; f=call.get("function")
+            if (call.get("type")!="function" or not isinstance(f,dict) or not isinstance(call.get("id"),str)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",call["id"]) or not isinstance(f.get("arguments"),str)
+                    or len(f["arguments"])>512): raise ValueError("invalid tool call")
+            return {"id":call["id"],"name":f.get("name"),"args":json.loads(f["arguments"])}
+        if choice.get("finish_reason") not in (None,"stop") or not isinstance(msg.get("content"),str):
+            raise ValueError("incomplete answer")
         return msg["content"].strip()
 
-    def conversation(self,q,prior,facts,lang):
-        # None: no service; empty string: no draft approved for the public screen.
-        if not self.cloud or not self.slot.acquire(blocking=False): return None
-        try:
-            draft=self._completion(self.guide,{"language":lang,"question":q,"recent_questions":prior,"observation":facts},240)
-            if not acceptable_draft(draft,lang): return ""
-            verdict=self._completion(self.review,{"language":lang,"question":q,"draft":draft,"observation":facts},10)
-            return draft if verdict=="ALLOW" else ""
-        except (OSError,ValueError,TypeError,KeyError,IndexError):
-            return None
-        finally: self.slot.release()
+    def conversation(self,ctx):
+        lang=ctx["lang"]
+        if self.slot.acquire(blocking=False):
+            try: return self.engine.run(ctx)
+            except (OSError,ValueError,TypeError,KeyError,IndexError): pass
+            finally: self.slot.release()
+        # No replay through the offline action vocabulary after timeout or uncertain provider output.
+        return dict(text=choose(lang,"这次没接上点点。稍后再问我吧，这次不会执行操作。",
+                                "Pip didn’t get a reply this time. Please ask again; no operation was sent."),lang=lang,question=None)
 
     def reply(self,body,state):
         raw=body.get("text")
@@ -164,27 +184,38 @@ class VisitorAgent:
             return local(INTRO,("认识点点","Meet Pip"))
         if re.fullmatch(r"谢谢(?:你|点点)?|多谢|thanks(?: pip)?|thank you(?: pip)?",q):
             return local(("不客气！想找下一个闪光的小点时，来叫我吧。","You’re welcome! Come find me when you’re ready to follow another flash."),("谢谢","Thank you"))
-        if re.search(r"刚才|刚刚|上一轮|这轮|脑活动|为什么亮|发生了什么|动了吗|完成了吗|现在什么状态|哪里亮|哪边亮|\b(?:last (?:action|round)|what (?:just )?happened|why did .*light up|did (?:it|the robot) move)\b",q):
-            return said(activity(state,body.get("round"),lang),t("刚才发生了什么？","What just happened?"))
         region=next((k for k,(cn,en,_,_) in REGIONS.items() if cn in q or en in q),None)
+        measured=self.observations.reply(q,lang,body,state,region,topic)
+        if measured: return measured
+        if re.search(r"刚才|刚刚|上一轮|这轮|脑活动|为什么亮|发生了什么|动了吗|完成了吗|现在什么状态|哪里亮|哪边亮|\b(?:last (?:action|round)|what (?:just )?happened|why did .*light up|did (?:it|the robot) move)\b",q):
+            return said(activity(state,body.get("round"),lang,body.get("windows")),t("刚才发生了什么？","What just happened?"),
+                        focus=self.observations.bookmark(body,state,topic))
         if not region and topic:
             if re.search(r"另一[侧边]|另一只眼|other (?:side|one)",q) and topic in ("left","right"):
                 region="right" if topic=="left" else "left"
             elif re.fullmatch(r"那?[左右]边呢?",q): region="right" if "右" in q else "left"
             elif re.fullmatch(r"它(?:呢|有什么用)?|这里|进去|打开看看|再讲讲|open it|tell me more|what does it do",q): region=topic
+        opening=None
         if region:
             cn,en,cn_note,en_note=REGIONS[region]
             target=rf"(?:{re.escape(cn)}|(?:the )?{re.escape(en)}|它|这里|it)"
             opening=re.fullmatch(rf"(?:请)?(?:帮我|带我|我想)?(?:看看|看一下|看一眼|打开|进入|去看|看){target}|进去|打开看看|(?:please )?(?:show me|open|explore|take me to) {target}",q)
-            return said(t(cn_note,en_note),t("探索"+cn,"Explore the "+en),topic=region,open=region if opening else None)
         cue=requested_action(q)
         if re.fullmatch(r"(?:请|帮我|给我)?(?:推荐|建议)(?:一个|个)(?:机器人)?动作[吧呀]?|(?:please )?(?:recommend|suggest) (?:a |an )?(?:move|action)",q):
             cue="wave" if any(r["key"]=="wave" for r in state["catalog"]) else "forward"
-        if cue:
-            if not any(r["key"]==cue for r in state["catalog"]):
-                return local(("这个动作没有向展厅访客开放。可以选前进、倒退、左转或右转。","That move isn’t available in venue mode. Try forward, backward, or a turn."),("展台有哪些动作？","Which moves are available?"))
-            label=action_name(cue,lang)
-            return dict(suggest=cue,lang=lang,question=t("推荐动作："+label,"Suggest: "+label))
+        if cue and not any(r["key"]==cue for r in state["catalog"]):
+            return local(("这个动作没有向展厅访客开放。可以选前进、倒退、左转或右转。","That move isn’t available in venue mode. Try forward, backward, or a turn."),("展台有哪些动作？","Which moves are available?"))
+        command=local_call(q,cue,region if opening else None)
+        scope=bool(command or region or on_topic(q,bool(prior or topic)) or
+                   re.search(r"头屏|表情|眨(?:眨)?眼|星星眼|爱心泡泡|好奇探头|挥(?:挥)?手|打个招呼|鞠躬|鼓掌|往前(?:挪|走)|转个身|\b(?:wink|starry eyes|bow|clap|wave)\b",q))
+        if command or self.cloud and scope:
+            labels={r["key"]:action_name(r["key"],lang) for r in state["catalog"]}
+            labels.update(FACE_EN if lang=="en" else FACES)
+            ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],body=body,state=state,local=command,
+                     labels=labels,online=self.cloud,facts=activity(state,body.get("round"),lang,body.get("windows")))
+            return self.conversation(ctx) if self.cloud else self.engine.run(ctx)
+        if region:
+            return said(t(cn_note,en_note),t("探索"+cn,"Explore the "+en),topic=region,open=None)
         if re.search(r"前进|后退|倒退|左转|右转|挥手|\b(?:move forward|move backward|turn left|turn right|wave)\b",q):
             return local(("方向键要按住，松手就收步。肢体动作只点一次。想试的时候，可以说「推荐前进」。",
                           "Hold a direction to move and release it to stop. A gesture takes one tap. To try a suggestion, say “Suggest forward.”"),("怎么操作方向键？","How do the direction keys work?"))
@@ -198,10 +229,5 @@ class VisitorAgent:
         if re.fullmatch(r"有哪些脑区|哪些脑区|你的大脑|脑区|(?:what|which) (?:brain )?regions (?:are there|can i explore)",q):
             return local(("中央脑、左视叶、右视叶和腹神经索都能探索。你想先去哪一处？","You can explore the central brain, either optic lobe, or the ventral nerve cord. Where shall we start?"),("有哪些脑区？","Which regions can I explore?"))
         if not on_topic(q,bool(prior or topic)): return said(redirect(lang))
-        facts=activity(state,body.get("round"),lang)
-        if topic: facts+=" "+t("谈到的脑区："+REGIONS[topic][0],"Region discussed: "+REGIONS[topic][1])
-        answer=self.conversation(raw,prior[-2:],facts,lang)
-        if answer: return said(answer,raw)  # Both question and answer passed the display review.
-        if answer=="": return said(redirect(lang))
         return said(t("我可以先带你看脑图。试试问「什么是突触」，或者说「带我看看左视叶」。",
                       "I can still guide you around the map. Try “What is a synapse?” or “Show me the left optic lobe.”"))

@@ -129,7 +129,7 @@ if systemctl --user is-active --quiet "$unit"; then
 fi
 free_port
 [[ -x "$repo/.venv/bin/python" ]] || python3 -m venv "$repo/.venv"
-if ! "$repo/.venv/bin/python" -c 'import numpy, scipy' >/dev/null 2>&1; then
+if ! "$repo/.venv/bin/python" -c 'import numpy, scipy; from langgraph.graph import StateGraph' >/dev/null 2>&1; then
   "$repo/.venv/bin/python" -m pip install --disable-pip-version-check -e "$repo"
 fi
 "$ros" "$repo/scripts/check_real_x2.py" --read-only --venue-state-dir "$state"

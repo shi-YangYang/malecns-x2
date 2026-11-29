@@ -8,12 +8,12 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 
-from .contract import intent_for, qualified
+from .contract import PRESETS, intent_for, qualified
 from .drive import DIRECTIONS, LEASE_SECONDS
 from .handoff import HANDSET_TAKEOVER
 from .live import atomic, load
 from .mc_profile import WireProfile
-from .pc2_wire import ident, MAX_HOLD, ROUND, exchange, tx_lock
+from .pc2_wire import ident, MAX_HOLD, ROUND, LINK_WINDOW, exchange, tx_lock
 from .robot_link import check_environment
 from .session_history import exit_receipt
 
@@ -69,7 +69,7 @@ class BoardRounds:
         self.root,self.graph=root,graph
         self.worker=worker
         self.sid=root.name.removeprefix("robot-")
-        self.case=None;self.seq=0;self.until=0.;self.ended=False
+        self.case=None;self.seq=0;self.until=0.;self.ended=False;self.hold=True;self.closed=False
         self.seen=set()
 
     def link(self):
@@ -77,7 +77,8 @@ class BoardRounds:
             m=load(self.root/"link.json")
             if (m["mode"]=="real" and m["session"]==self.sid and 0<=time.monotonic()-m["t"]<.55 and
                     type(m["ready"]) is bool and type(m["handset_generation"]) is int and m["handset_generation"]>=0):
-                return {k:m[k] for k in ("ready","reason","handset_generation")}
+                return dict(ready=m["ready"],reason=m["reason"],handset_generation=m["handset_generation"],
+                            presets_ready=m["ready"] and m.get("presets_ready") is True)
         except (OSError,KeyError,TypeError,ValueError): pass
         return dict(ready=False,reason="等待 PC2 的运控反馈",handset_generation=0)
 
@@ -85,13 +86,22 @@ class BoardRounds:
         # Always called under tx_lock; an end marker can never be retracted by renew.
         if self.case and not self.ended:
             self.ended=True
-            atomic(self.case/"drive-end.json",dict(id=self.case.name,reason=why))
+            if self.hold:
+                atomic(self.case/"drive-end.json",dict(id=self.case.name,reason=why))
+            else:
+                (self.case/"stop").touch()
 
     def expire(self):
-        if self.case and time.monotonic()>=self.until: self.end("expired")
+        if self.hold and self.case and time.monotonic()>=self.until: self.end("expired")
+
+    def revoke_late(self):
+        # Same fence as the last SDK publish. A transport grace period never
+        # extends an old press; a fresh challenge cannot resurrect it either.
+        with tx_lock(self.root): self.end("expired")
 
     def disconnect(self):
         with tx_lock(self.root):
+            self.closed=True
             self.end("expired")
             (self.root/"shutdown").touch()
             atomic(self.root/"wire-closed.json",dict(session=self.sid,request_id=self.case.name if self.case else None,t=time.monotonic()))
@@ -109,23 +119,31 @@ class BoardRounds:
             raise RuntimeError("PC2 的 SDK 执行端已退出")
         return msg
 
-    def apply(self,msg,issued):
+    def apply(self,msg,issued,*,allow_status_grace=False):
         with tx_lock(self.root):
-            if time.monotonic()-issued>=ROUND: raise TimeoutError("PC2 应答已过期")
+            if self.closed: raise ValueError("本次连接已关闭")
+            age=time.monotonic()-issued
+            late=age>=ROUND
+            if late:
+                self.end("expired")
+                if not allow_status_grace or age>=LINK_WINDOW: raise TimeoutError("PC2 应答已过期")
             (self.root/"heartbeat").touch()
             self.expire()
             op=msg.get("op")
             fields={"poll":set(),"ack":{"id"},"release":{"id"},"stop":{"id"},"expired":{"id"},
                     "renew":{"id","seq","left_ms"},
+                    "preset":{"id","origin","preset","graph","generation","symbols","window_votes","age_ms"},
                     "start":{"id","seq","left_ms","origin","direction","graph","generation","symbols","window_votes","age_ms"}}
             if op not in fields or set(msg)!=(fields[op]|{"op"}): raise ValueError("未知的无线动作字段")
             if op=="poll": return
             rid=msg["id"]
             if not ident(rid): raise ValueError("无效的请求编号")
-            if op=="start":
+            if op in ("start","preset"):
+                if late: raise TimeoutError("过期的起步应答，必须重新连接")
                 self.start(msg,issued)
                 return
             if not self.case or self.case.name!=rid: raise ValueError("不是本轮按压")
+            if not self.hold and op not in ("stop","ack"): raise ValueError("点按动作没有续租或松手操作")
             if op=="ack":
                 if not (self.case/"done.json").is_file(): raise ValueError("动作尚未结束")
                 self.case=None
@@ -147,30 +165,45 @@ class BoardRounds:
         atomic(self.case/"drive-lease.json",dict(id=self.case.name,seq=seq,until=until))
 
     def start(self,m,issued):
-        rid,key,gen=m["id"],m["direction"],m["generation"]
+        hold=m["op"]=="start"
+        rid,key,gen=m["id"],m["direction" if hold else "preset"],m["generation"]
         if (self.case or rid in self.seen or m["origin"]!=self.sid or m["graph"]!=self.graph
-                or key not in DIRECTIONS or not qualified(key,m) or type(gen) is not int or gen<0
+                or key not in (DIRECTIONS if hold else PRESETS) or not qualified(key,m) or type(gen) is not int or gen<0
                 or type(m["age_ms"]) is not int or not 0<=m["age_ms"]<5000):
-            raise ValueError("旧请求或未核验的脑模型方向")
+            raise ValueError("旧请求或未核验的脑模型动作")
         self.seen.add(rid)
         self.case=self.root/"requests"/rid;self.case.mkdir(mode=0o700)
-        self.seq=0;self.until=0.;self.ended=False
-        self.grant(m,issued)
+        self.seq=0;self.until=0.;self.ended=False;self.hold=hold
+        if hold: self.grant(m,issued)
         link=self.link()
         created=issued-m["age_ms"]/1000
         if link["handset_generation"]>gen:
             out=dict(phase="yielded",message="手柄已接管，本轮未发送。",end=HANDSET_TAKEOVER,
                      handset_generation=link["handset_generation"])
-        elif not link["ready"] or link["handset_generation"]!=gen or self.ended or time.monotonic()-created>=5:
+        elif (not link["ready"] or (not hold and not link.get("presets_ready")) or
+              link["handset_generation"]!=gen or self.ended or time.monotonic()-created>=5):
             out=dict(phase="cancelled",message="按压过期或 PC2 尚未就绪，本轮未发送。",end="not_admitted")
         else:
             atomic(self.case/"decision.json",dict(schema="malecns.live-decision.v2",session=self.sid,request_id=rid,
-                   graph_sha256=self.graph,handset_generation=gen,decoded=key,intent=intent_for(key),control="hold",
+                   graph_sha256=self.graph,handset_generation=gen,decoded=key,intent=intent_for(key),control="hold" if hold else None,
                    symbols=m["symbols"],window_votes=m["window_votes"],created_mono=created))
             atomic(self.root/"next.json",dict(session=self.sid,request_id=rid))
             return
         self.ended=True
         atomic(self.case/"done.json",dict(request_id=rid,session=self.sid,target="real",stopped=False,**out))
+
+
+def closed_receipt(state, sid, rid):
+    """Read only the last in-flight request of this exact, already sealed session."""
+    if not ident(sid) or not ident(rid): return None
+    root=state/("interactive-pc2-"+sid)/("robot-"+sid)
+    try:
+        closed=load(root/"wire-closed.json")
+        if (closed.get("session"),closed.get("request_id"))!=(sid,rid): return None
+        done=load(root/"requests"/rid/"done.json")
+        if (done.get("target"),done.get("session"),done.get("request_id"))!=("real",sid,rid): return None
+        return {k:done[k] for k in ("target","session","request_id","phase","message","end","stopped","handset_generation") if k in done}
+    except (OSError,ValueError,AttributeError,TypeError): return None
 
 
 def serve_peer(sock,state,graph,launch):

@@ -1,0 +1,100 @@
+"""The exhibit's entire tool surface. No device handles, OS commands, URLs or SDK methods."""
+from functools import lru_cache
+import json
+from pathlib import Path
+import re
+
+from .agent_policy import choose
+from .media import FACES
+
+REGION_NAMES = {"left": ("左视叶", "left optic lobe"), "right": ("右视叶", "right optic lobe"),
+                "central": ("中央脑", "central brain"), "vnc": ("腹神经索", "ventral nerve cord")}
+FACE_EN = {"wink": "wink", "curious": "curious peek", "starry": "starry eyes", "hearts": "heart bubbles"}
+CELL_NAME = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_./+-]{0,39}")
+CELL_ID = re.compile(r"[1-9][0-9]{0,15}")
+DENIAL = re.compile(r"不要|不许|别让|不想|如果|假如|而不是|而非|只(?:是)?(?:聊|问|解释)|怎么(?:样才能|让)|"
+                    r"\b(?:don.t|do not|instead of|what if|how (?:do|does|would)|never)\b")
+
+
+@lru_cache(maxsize=1)
+def neuron_index():
+    web = Path(__file__).with_name("web")
+    head = json.loads((web/"atlas.json").read_bytes())
+    pack = json.loads((web/"morphologies.json").read_bytes())
+    cord = pack["overview"]
+    if not head["graph_sha256"] == pack["graph_sha256"] == cord["graph_sha256"]:
+        raise ValueError("Atlas mismatch")
+    ids = {}; names = {}
+    for nodes, cells in ((head["nodes"], pack["cells"]), (cord["nodes"], cord["cells"])):
+        for row in nodes:
+            key = str(row[0]); name = (cells.get(key) or {}).get("type") or ""
+            ids[key] = {"id": key, "type": name}
+            if name: names.setdefault(name.casefold(), []).append(key)
+    return ids, names
+
+
+def find_cells(query):
+    ids, names = neuron_index()
+    keys = [query] if query in ids else names.get(query.casefold(), [])
+    return [ids[k] for k in keys[:6]], len(keys)
+
+
+def catalog(state):
+    # The robot/venue capabilities are owned by LiveExhibit, not by the visitor or provider.
+    return {r["key"]: r["label"] for r in state.get("catalog", ())}
+
+
+def schemas(state):
+    actions = catalog(state)
+    specs = [
+        ("find_neurons", "查图谱：按实际 body ID 或细胞类型精确查找。只读。", "query", {"type":"string","maxLength":40}),
+        ("open_neuron", "打开用户点名的神经元。ID 必须是提问中的编号或同一次查找的唯一结果。", "body_id", {"type":"string","pattern":r"^[1-9][0-9]{0,15}$"}),
+        ("open_region", "在展示屏打开脑区窗口。", "region", {"type":"string","enum":list(REGION_NAMES)}),
+        ("read_activity", "读取刚看到的真实活动；追问保持同一轮。", "region", {"type":"string","enum":["here","both",*REGION_NAMES]}),
+        ("play_expression", "只播放头屏表情，不会移动机身："+str(FACES), "face", {"type":"string","enum":list(FACES)}),
+    ]
+    if actions:
+        specs.append(("request_motion", "申请一种已开放动作。真机只弹确认，模型不能确认。"+json.dumps(actions,ensure_ascii=False),
+                      "cue", {"type":"string","enum":list(actions)}))
+    return [{"type":"function","function":{"name":n,"description":d,"parameters":{"type":"object",
+             "properties":{arg:rule},"required":[arg],"additionalProperties":False}}} for n,d,arg,rule in specs]
+
+
+def valid_call(name, args, tools):
+    for spec in tools:
+        f=spec["function"]; p=f["parameters"]["properties"]
+        if f["name"] != name or type(args) is not dict or args.keys()!=p.keys(): continue
+        key,rule=next(iter(p.items())); value=args[key]
+        if not isinstance(value,str) or not 0<len(value)<=64: return False
+        if "enum" in rule: return value in rule["enum"]
+        return bool((CELL_ID if name=="open_neuron" else CELL_NAME).fullmatch(value))
+    return False
+
+
+def local_call(q, cue, opening):
+    """A small explicit vocabulary when no provider is configured; never guess a motion."""
+    if cue: return "request_motion", {"cue":cue}
+    if opening: return "open_region", {"region":opening}
+    text = re.sub(r"^(?:请|麻烦|帮我|带我|please )+", "", q).strip()
+    for key, cn in FACES.items():
+        name = rf"(?:{cn}|{key}|{FACE_EN[key]})"
+        if re.fullmatch(rf"(?:给我看|播放|做个|来个|换成|显示|打开)?(?:表情)?[「【]?{name}[」】]?(?:表情|吧)?|(?:play|show|try) (?:the )?{name}(?: face| expression)?",text):
+            return "play_expression",{"face":key}
+    cell = re.fullmatch(r"(打开|看看|找找|查找|搜索|open |show |find |search )\s*(?:the )?(?:(?:编号|神经元|细胞|neuron|cell|#)\s*)*"
+                        r"([a-z0-9_][a-z0-9_./+\-]{0,39})(?:\s*(?:的|这个|号|神经元|细胞|窗口|neuron|cell))*",text)
+    if cell:
+        verb,key=cell.groups()
+        if CELL_ID.fullmatch(key) and verb.strip() in ("打开","看看","open","show"):
+            return "open_neuron",{"body_id":key}
+        return "find_neurons",{"query":key}
+    return None
+
+
+def cell_result(matches, count, lang):
+    t=lambda cn,en:choose(lang,cn,en)
+    if not count:
+        return dict(text=t("这张图里没找到这个神经元。可以试试细胞类型 DNd01，或输入脑图里的编号。",
+                           "I didn’t find that neuron in this atlas. Try a cell type like DNd01, or an ID from the map."))
+    msg = (t("找到了，可以点编号打开。","Found it. Tap its ID to open it.") if count==1 else
+           t(f"找到了 {count} 个同类型的神经元。你想看哪一个？",f"There are {count} neurons of this type. Which one would you like to see?"))
+    return dict(text=msg, cells=matches)

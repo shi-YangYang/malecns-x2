@@ -18,6 +18,7 @@ from .codec import observe_action
 from .drive import DIRECTIONS, Grip, HEADING_GUARD, TURN_STALLED, LINEAR_STALLED, LEASE_SECONDS, heading_tripped, stall_reason
 from .handoff import HANDSET_TAKEOVER
 from .media import FACES, MediaClient
+from .pc2_wire import LINK_WINDOW
 from .session_history import exit_receipt
 from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
 
@@ -29,8 +30,16 @@ def atomic(path, obj):
     tmp.write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False))
     os.replace(tmp, path)
 
+AGENT_CONFIRM_SECONDS = 60
+
 class Unavailable(ValueError):
     pass
+
+class WirelessOutcomeUnknown(RuntimeError):
+    pass
+
+INPUT_CAUSES=frozenset(("pointer_up","key_up","pointer_cancel","lost_capture","contact_lost","left_key",
+                        "focus_lost","page_hidden","renew_denied","renew_failed","press_failed","system_end"))
 
 class LiveExhibit:
     def __init__(self, reference, sim_prefix, launcher, output, idle_seconds=300, *, auto_start=True,
@@ -52,13 +61,16 @@ class LiveExhibit:
         self.idle_seconds, self.auto_start = idle_seconds, auto_start and self.environment!="production"
         self.press_generation = None
         self.cv = threading.Condition(threading.RLock())
+        self.connect_attempts=0
+        self.connect_after=0.
         self.history = deque(maxlen=512)
         self.seen = {}
         self.seq = 0
         self.state = dict(instance=uuid.uuid4().hex, mode=mode, environment=self.environment, brain="warming", sim="off", halted=False,
                           current=None, messages=[], graph=None, session=None, sim_error=None,
                           faces=[dict(key=k,label=v) for k,v in FACES.items()],
-                          catalog=[row for row in MENU if row["key"] in DIRECTIONS] if self.environment=="production" else MENU)
+                          catalog=MENU)
+        if self.pc2_client: self.state["wireless_connected"]=False
         self.journal = (self.output/"events.jsonl").open("x", buffering=1)
         self.grip = None
         self.stop_flag = threading.Event()
@@ -66,6 +78,8 @@ class LiveExhibit:
         self.proc = self.simroot = self.case = self.active = self.worker = None
         self.stream = None
         self.last_use = time.monotonic()
+        self.sim_demo = None
+        self.agent_turns = deque(maxlen=512)  # Only opaque IDs; never retain visitor text.
         self.suggestion_until = 0.
         self.suggestion_source = None
         self.monitor = threading.Thread(target=self._monitor, daemon=True)
@@ -106,10 +120,53 @@ class LiveExhibit:
             stamp = self._suggestion_key(cue)
             if not stamp or seq != self.seq: raise Unavailable("现在不适合发动作建议")
             self.suggestion_source = stamp
-            self.suggestion_until = time.monotonic()+30
-            item = dict(id=uuid.uuid4().hex, cue=cue, expires=time.time()+30)
+            self.suggestion_until = time.monotonic()+AGENT_CONFIRM_SECONDS
+            item = dict(id=uuid.uuid4().hex, cue=cue, expires=time.time()+AGENT_CONFIRM_SECONDS)
             self.state["suggestion"] = item
             self._event("suggestion", suggestion=item)
+
+    def claim_agent_turn(self, turn, seq):
+        if not isinstance(turn,str) or not re.fullmatch("[a-f0-9]{32}",turn): raise ValueError("无效的对话编号")
+        with self.cv:
+            if seq!=self.seq or turn in self.agent_turns: raise Unavailable("展台状态已变化或请求已处理")
+            self.agent_turns.append(turn)
+
+    def simulate_agent_action(self, cue, seq):
+        """Simulation only: one short move, never a latched direction or a future job."""
+        with self.cv:
+            if (self.mode!="dev" or self.environment!="development" or seq!=self.seq or
+                    not self._suggestion_key(cue)): raise Unavailable("仿真端未就绪")
+            rid=uuid.uuid4().hex; key=uuid.uuid4().hex if cue in DIRECTIONS else None
+            self.submit(cue,rid,grip=key)
+            if key:
+                self.renew_drive(rid,key,1)
+                self.sim_demo=(rid,key,time.monotonic()+3,False)
+            return rid
+
+    def _tick_sim_demo(self):
+        # Called under cv by the existing monitor, after lease expiry. No autonomous
+        # producer survives shutdown, and a late tick can never revive a released grip.
+        if not self.sim_demo: return
+        rid,key,deadline,sent=self.sim_demo
+        if (self.mode!="dev" or self.environment!="development" or self.active!=rid
+                or not self.grip or self.grip.key!=key or self.grip.ended):
+            self.sim_demo=None;return
+        now=time.monotonic()
+        if now>=deadline:
+            self.sim_demo=None;self.release_drive(rid,key);return
+        if not sent and self.state["current"]["phase"] in ("sent","measured"):
+            self.sim_demo=(rid,key,min(deadline,now+.75),True)
+        if not self.renew_drive(rid,key,self.grip.seq+1): self.sim_demo=None
+
+    def agent_expression(self,face,sid,seq):
+        with self.cv:
+            if self.seq!=seq or self.state["session"]!=sid: raise Unavailable("场次已变化")
+            if self.mode=="dev":
+                result=self.expression(face,sid)
+                # A momentary media event, not persisted in the state snapshot or replayed after expiry.
+                self._event("face_preview",face=face,expires=time.time()+3,session=sid)
+                return result
+        return self.expression(face,sid)
 
     def dismiss_suggestion(self, key):
         with self.cv:
@@ -153,13 +210,35 @@ class LiveExhibit:
                     self._event("system",brain="error",brain_error=str(e))
                 else: self._sim_status("error",str(e))
 
-    def _sim_status(self, status, reason=None, *, presets_ready=False):
+    def _sim_status(self, status, reason=None, *, presets_ready=False, wireless_connected=False):
         self._forget_suggestion()
+        if status=="ready":
+            self.connect_attempts=0
+        if status=="error":
+            self.connect_after=max(self.connect_after,time.monotonic()+self._retry_seconds())
         self.state.update(sim=status,sim_error=reason)
         # Keep the legacy sim fields in the API for existing control clients.
         extra = {"real_presets_ready": presets_ready} if self.mode=="real" else {}
+        if self.pc2_client: extra["wireless_connected"]=wireless_connected
         self.state.update(extra)
         self._event("system",target_status=status,target_error=reason,sim=status,sim_error=reason,session=self.state["session"],**extra)
+
+    def _retry_seconds(self):
+        return (5,10,20,30)[min(max(self.connect_attempts-1,0),3)]
+
+    def ensure_target(self):
+        """A visible control screen can open a link, never a round. All tabs share the cooldown."""
+        with self.cv:
+            now=time.monotonic()
+            if (not self.closing.is_set() and self.state["brain"]=="ready" and
+                    self.state["sim"] in ("error","off") and not self.active and
+                    self.proc is None and now>=self.connect_after):
+                self.connect_attempts=min(self.connect_attempts+1,4)
+                self.connect_after=now+self._retry_seconds()
+                try: self.start_target()
+                except OSError as exc: self._sim_status("error",str(exc))
+            return dict(session=self.state["session"],status=self.state["sim"],
+                        retry_after_ms=max(0,math.ceil((self.connect_after-now)*1000)))
 
     def start_target(self):
         with self.cv:
@@ -197,6 +276,7 @@ class LiveExhibit:
         while not self.closing.wait(.25):
             with self.cv:
                 self._expire_drive()
+                self._tick_sim_demo()
                 item = self.state.get("suggestion")
                 if item and (time.monotonic()>=self.suggestion_until or
                              self._suggestion_key(item["cue"])!=self.suggestion_source):
@@ -216,9 +296,7 @@ class LiveExhibit:
                 (root/"heartbeat").touch()
                 if self.mode=="real":
                     if not (root/"shutdown").exists():
-                        status,reason,presets=self._robot_status()
-                        if (status,reason,presets)!=(self.state["sim"],self.state["sim_error"],self.state.get("real_presets_ready",False)):
-                            self._sim_status(status,reason,presets_ready=presets)
+                        self._refresh_robot_status()
                     continue
                 if self.state["sim"]=="starting" and (root/"ready.json").exists():
                     ready=load(root/"ready.json")
@@ -227,22 +305,39 @@ class LiveExhibit:
                 if self.state["sim"]=="ready" and not self.active and time.monotonic()-self.last_use>self.idle_seconds:
                     (root/"shutdown").touch(); self._sim_status("sleeping")
 
-    def _robot_frame(self):
+    def _robot_report(self):
+        # A paired report can confirm transport even when the MC is not ready.
         try:
             link=load(self.simroot/"link.json")
             if (link["mode"]=="real" and link["session"]==self.state["session"]
-                    and 0<=time.monotonic()-link["t"]<1 and type(link.get("handset_generation")) is int
-                    and link["handset_generation"]>=self.rearm_generation and type(link.get("ready")) is bool
+                    and 0<=time.monotonic()-link["t"]<(LINK_WINDOW if self.pc2_client else 1)
+                    and type(link.get("handset_generation")) is int and link["handset_generation"]>=0 and type(link.get("ready")) is bool
                     and (not self.pc2_client or re.fullmatch("[0-9a-f]{32}",link.get("pc2_session","")))):
                 return link
         except (OSError,ValueError,KeyError,TypeError):
             pass
         return {}
 
+    def _motion_frame(self,report):
+        # Keep the original, stricter freshness and takeover fence for every motion check.
+        return report if (report and 0<=time.monotonic()-report["t"]<1
+                          and report["handset_generation"]>=self.rearm_generation) else {}
+
+    def _robot_frame(self):
+        return self._motion_frame(self._robot_report())
+
+    def _refresh_robot_status(self):
+        report=self._robot_report()
+        wifi=bool(self.pc2_client and report)
+        status,reason,presets=self._robot_status(self._motion_frame(report))
+        if (status,reason,presets,wifi)!=(self.state["sim"],self.state["sim_error"],
+                self.state.get("real_presets_ready",False),self.state.get("wireless_connected",False)):
+            self._sim_status(status,reason,presets_ready=presets,wireless_connected=wifi)
+
     def _robot_status(self,link=None):
         if link is None: link=self._robot_frame()
         if link.get("ready") is True:
-            return "ready",None,self.environment!="production" and link.get("presets_ready") is True
+            return "ready",None,link.get("presets_ready") is True
         return "waiting",link.get("reason") or "等待真机反馈",False
 
     def _available(self,link=None):
@@ -253,7 +348,7 @@ class LiveExhibit:
     def _handset_changed(self, link):
         return bool(link and self.press_generation is not None and link["handset_generation"]>self.press_generation)
 
-    def _end_drive(self, reason):
+    def _end_drive(self, reason, *, input_cause=None):
         # Caller owns cv. A release is not the independent, session-latching Stop.
         g=self.grip
         if not g or g.ended: return
@@ -262,7 +357,8 @@ class LiveExhibit:
         cur=self.state["current"]
         if cur["phase"] in ("stimulus","decoded","sent","measured"):
             cur.update(phase="stopping",stop_reason=reason)
-            self._event("release",self.active,reason=reason)
+            if input_cause: cur["input_cause"]=input_cause
+            self._event("release",self.active,reason=reason,**({"input_cause":input_cause} if input_cause else {}))
         self.cv.notify_all()
 
     def _expire_drive(self):
@@ -284,12 +380,17 @@ class LiveExhibit:
             self.cv.notify_all()
             return True
 
-    def release_drive(self,rid,key):
+    def release_drive(self,rid,key,cause=None):
         with self.cv:
             if rid!=self.active or not self.grip or self.grip.key!=key: return False
             self._expire_drive()
-            self._end_drive("release")
+            self._end_drive("release",input_cause=cause if isinstance(cause,str) and cause in INPUT_CAUSES else None)
             return True
+
+    def submit_from_panel(self,session,cue,rid,**kwargs):
+        with self.cv:
+            if not session or session!=self.state["session"]: raise Unavailable("连接已更新，请重新点选动作")
+            return self.submit(cue,rid,**kwargs)
 
     def submit(self,cue,rid,*,grip=None,suggestion=None):
         if cue not in ACTIONS or not re.fullmatch("[a-f0-9]{32}",rid): raise ValueError("无效的互动请求")
@@ -308,10 +409,10 @@ class LiveExhibit:
                     raise Unavailable("这条建议已失效")
             if not self._available(link) or self.active or self.state["halted"]:
                 raise Unavailable("执行端未就绪、正在执行，或已停止")
-            if self.environment=="production" and cue not in DIRECTIONS:
-                raise Unavailable("现场只开放手柄可接管的方向")
+            if self.environment=="production" and cue not in (*DIRECTIONS,*PRESETS):
+                raise Unavailable("不在展台动作目录")
             if self.mode=="real" and cue in PRESETS and not self._robot_status(link)[2]:
-                raise Unavailable("尚未确认本场控制源，暂不开放预设动作")
+                raise Unavailable("机器人尚未准备好播放肢体动作")
             self._forget_suggestion()
             self.press_generation=link.get("handset_generation")
             self.press_pc2=link.get("pc2_session")
@@ -367,7 +468,7 @@ class LiveExhibit:
                     self._finish(rid,"held","这次输入没有形成与请求一致的信号，没有发送动作。");return
                 link=self._robot_frame() if self.mode=="real" else {}
                 if self.pc2_client and (not self.press_pc2 or self.press_pc2!=link.get("pc2_session")):
-                    raise Unavailable("无线连接已变化，请重新按方向键")
+                    raise Unavailable("无线连接已变化，请重新点选动作")
                 if self._handset_changed(link):
                     self._finish(rid,"yielded","手柄已接管，本次未发出动作。",end=HANDSET_TAKEOVER,stopped=False);return
                 if not self._available(link): raise Unavailable("执行端已离线，未发送动作")
@@ -397,7 +498,7 @@ class LiveExhibit:
                     (case/self.stop_marker).touch(); (root/"shutdown").touch()
                     self.state["halted"]=True
                     self._sim_status("closing" if self.proc and self.proc.poll() is None else "error","动作反馈未确认，需要重新连接")
-                self._finish(rid,"failed",str(e))
+                self._finish(rid,"failed",str(e),**({"end":"link_lost"} if isinstance(e,WirelessOutcomeUnknown) else {}))
         finally:
             with self.cv:
                 self.active=None; self.case=None; self.grip=None; self.press_generation=self.press_pc2=None; self.last_use=time.monotonic()
@@ -407,7 +508,21 @@ class LiveExhibit:
         deadline=time.monotonic()+47
         last=None
         while not (case/"done.json").is_file():
-            if time.monotonic()>deadline or self.proc is None or self.proc.poll() is not None:
+            gone=self.proc is None or self.proc.poll() is not None
+            if gone and self.pc2_client and self.press_pc2 and (root/"failure.json").exists():
+                # Never reconnect control here. This separate authenticated lane
+                # can only look up the old, sealed session's terminal receipt.
+                peer=self.press_pc2; sid=self.state["session"]
+                until=time.monotonic()+8.5
+                while not self.closing.is_set() and time.monotonic()<until:
+                    d=self.media.request(sid,"receipt",peer=peer,id=rid)
+                    if isinstance(d,dict) and (d.get("session"),d.get("request_id"),d.get("target"))==(peer,rid,"real"):
+                        atomic(case/"done.json",{**d,"session":sid,"pc2_session":peer,"receipt_recovered":True})
+                        break
+                    self.closing.wait(.30)
+                if (case/"done.json").is_file(): break
+                raise WirelessOutcomeUnknown("无线连接中断，未收到本次动作的最终回执。连接恢复后请重新点选。")
+            if time.monotonic()>deadline or gone:
                 raise RuntimeError("未收到本次动作的终态")
             if (case/"feedback.json").exists():
                 msg=load(case/"feedback.json")
@@ -454,7 +569,8 @@ class LiveExhibit:
                 if phase=="failed": raise RuntimeError(done["message"])
                 if phase not in ("completed","stopped","cancelled") or (phase!="cancelled" and done.get("stopped") is not True):
                     raise RuntimeError("真机未确认停稳")
-                self._finish(rid,phase,done["message"],stopped=done.get("stopped",False),end=done.get("end"))
+                self._finish(rid,phase,done["message"],stopped=done.get("stopped",False),end=done.get("end"),
+                             **({"receipt_recovered":True} if done.get("receipt_recovered") else {}))
                 return
             if (not done["started"] and self.grip and not self.stop_flag.is_set()
                     and done.get("drive_end") in ("release","expired")):
@@ -549,15 +665,17 @@ class LiveExhibit:
             # The terminal can beat the next status tick. Never admit a new press
             # using a still-fresh "ready" snapshot from before this takeover.
             self.rearm_generation=max(self.rearm_generation,metrics.get("handset_generation",(self.press_generation or 0)+1))
-            status,reason,presets=self._robot_status()
-            if (status,reason,presets)!=(self.state["sim"],self.state["sim_error"],self.state.get("real_presets_ready",False)):
-                self._sim_status(status,reason,presets_ready=presets)
-        cur=self.state["current"];cur.update(phase=phase,result=dict(message=message,**metrics))
+            self._refresh_robot_status()
+        cur=self.state["current"]
+        if cur.get("input_cause"): metrics["input_cause"]=cur["input_cause"]
+        cur.update(phase=phase,result=dict(message=message,**metrics))
         self._event("terminal",rid,phase=phase,message=message,**metrics)
         # Visitors hear the outcome, not a ROS error, an identifier or joint diagnostics.
         # Keep the full measurement/reason on the terminal event and in the request journal.
         key=cur.get("decoded")
-        if self.mode=="real" and phase=="completed" and key in DIRECTIONS:
+        if metrics.get("end")=="link_lost": line="无线连接断了，没有收到机器人最后的回执。"
+        elif metrics.get("receipt_recovered") and metrics.get("stopped"): line="机器人已回报停稳。连接恢复后可以重新点选。"
+        elif self.mode=="real" and phase=="completed" and key in DIRECTIONS:
             line="收到运动反馈，松手后机器人停稳了。"
         elif phase=="completed" and key=="forward":
             line=f"机器人往前走了 {metrics['forward_m']*100:.0f} 厘米，站稳了！"
@@ -589,8 +707,12 @@ class LiveExhibit:
             if not self._media_session(sid): return None
         # Never block the movement lock on camera/TLS or the head-screen service.
         frame = self.media.request(sid, "frame")
+        received=time.monotonic()
         with self.cv:
-            return frame if self._media_session(sid) else None
+            if frame and self._media_session(sid):
+                left=frame[1]-math.ceil((time.monotonic()-received)*1000)
+                if left>0: return frame[0],left
+            return None
 
     def expression(self, face, sid):
         if not isinstance(face,str) or face not in FACES: raise ValueError("无效表情")
@@ -621,6 +743,7 @@ class LiveExhibit:
             except subprocess.TimeoutExpired: self.proc.terminate(); self.proc.wait(timeout=8)
             self._note_reaped(self.simroot, self.proc.returncode)
         self.monitor.join(timeout=2); self.boot.join(timeout=20)
+        if self.media: self.media.close()
         if self.stream: self.stream.close()
         self.journal.close()
 

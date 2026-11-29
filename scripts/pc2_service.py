@@ -10,7 +10,7 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 from malecns_lab.exhibit.live import atomic, load
 from malecns_lab.exhibit.media_ros import media_lane
-from malecns_lab.exhibit.pc2_board import board_environment, serve_peer
+from malecns_lab.exhibit.pc2_board import board_environment, closed_receipt, serve_peer
 from malecns_lab.exhibit.pc2_wire import paired, site, tls, tx_lock
 from malecns_lab.exhibit.robot_link import RobotLink
 from malecns_lab.exhibit.robot_session import registration, RobotSession
@@ -24,7 +24,6 @@ def sdk_worker(cfg,root):
             raise ValueError("不是 PC2 本地的展厅会话")
         link=RobotLink(sid,cfg["state_dir"])
         try:
-            link.require_rc_priority=True
             session=RobotSession(root,sid,link,tx_fence=lambda:tx_lock(root))
             def stop(*_): session.running=False
             for sig in (signal.SIGTERM,signal.SIGINT): signal.signal(sig,stop)
@@ -68,7 +67,7 @@ def main():
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as s:
         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind((cfg["ip"],cfg["port"]));s.listen(1)
         print(f"PC2 等待已配对控制端：{s.getsockname()}",flush=True)
-        with media_lane(cfg=cfg, context=ctx):
+        with media_lane(cfg=cfg, context=ctx, receipt=lambda sid,rid:closed_receipt(cfg["state_dir"],sid,rid)):
             listen(s,cfg,ctx,launch)
 
 

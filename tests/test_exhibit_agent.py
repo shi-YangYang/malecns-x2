@@ -38,8 +38,8 @@ class VisitorTools(unittest.TestCase):
         self.assertNotIn("suggest",self.ask("不要前进"))
         self.assertNotIn("suggest",self.ask("刚才为什么亮了"))
         self.state["current"]=dict(id="visible",phase="sent",cue="forward",decoded="forward",
-                                   frames=[dict(spikes=8,group_spikes={"L1L2_L":3})])
-        reply=self.ask("哪里亮了",round="visible")["text"]
+                                   frames=[dict(spikes=8,group_spikes={"R16_L":1,"R16_R":2,"L1L2_L":3,"L1L2_R":2})])
+        reply=self.ask("刚才发生了什么",round="visible")["text"]
         for evidence in ("8 次放电","左侧视觉中继","还没有确认身体"):self.assertIn(evidence,reply)
         self.assertNotIn("8 次放电",self.ask("刚才呢",round="old")["text"])
         self.assertNotIn("suggest",self.ask("先前进再左转"))
@@ -90,7 +90,8 @@ class Confirmation(unittest.TestCase):
         return self.app.snapshot()["suggestion"]["id"]
 
     def test_chat_cannot_press_and_confirmation_uses_existing_grip(self):
-        with patch.dict("os.environ",{},clear=True),serving(Server(0,self.app)) as port:
+        self.app.mode="real"; self.app.environment="commissioning"
+        with patch.object(self.app,"_robot_frame",return_value={"ready":True,"handset_generation":1}), patch.dict("os.environ",{},clear=True),serving(Server(0,self.app)) as port:
             def call(path,key=None,**data):
                 c=HTTPConnection("127.0.0.1",port,timeout=2)
                 if key is None:c.request("GET",path)
@@ -100,7 +101,9 @@ class Confirmation(unittest.TestCase):
             display=call("/api/state?view=display")[1]["token"]
             control=call("/api/state")[1]["token"]
             self.assertNotEqual(display,control)
-            self.assertIn("推荐给了控制屏",call("/api/agent/chat",display,text="让机器人前进")[1]["text"])
+            self.assertIn("60 秒",call("/api/agent/chat",display,text="让机器人前进",turn="a"*32)[1]["text"])
+            ttl=self.app.suggestion_until-time.monotonic()
+            self.assertGreater(ttl,59);self.assertLessEqual(ttl,60)
             ticket=self.app.snapshot()["suggestion"]["id"]
             body=dict(cue="forward",suggestion=ticket,id=self.rid,grip=self.grip)
             self.assertEqual(call("/api/press",display,**body)[0],403)

@@ -7,6 +7,7 @@ from pathlib import Path
 import select
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -21,7 +22,7 @@ from malecns_lab.exhibit.codec import symbols_for
 from malecns_lab.exhibit.contract import intent_for
 from malecns_lab.exhibit.live import atomic, load
 from malecns_lab.exhibit.pc2_board import BoardRounds, board_environment
-from malecns_lab.exhibit.pc2_wire import MAX_HOLD, PROTOCOL, receive, send, site, tls
+from malecns_lab.exhibit.pc2_wire import MAX_HOLD, PROTOCOL, ROUND, receive, send, site, tls
 
 REPO=Path(__file__).resolve().parents[1]
 GRAPH="c"*64
@@ -49,7 +50,7 @@ def rows(root):
 class Radio:
     """Fault injection below TLS: discard both directions without delivering EOF; or cut TCP."""
     def __init__(self,port):
-        self.port=port;self.drop=threading.Event();self.closed=False;self.peers=set()
+        self.port=port;self.drop=threading.Event();self.delay=threading.Event();self.closed=False;self.peers=set()
         self.sock=socket.socket();self.sock.bind(("127.0.0.1",0));self.sock.listen()
         self.sock.settimeout(.1);self.address=self.sock.getsockname()
         self.thread=threading.Thread(target=self.accept,daemon=True);self.thread.start()
@@ -69,6 +70,7 @@ class Radio:
                 for s in select.select([a,b],[],[],.1)[0]:
                     data=s.recv(8192)
                     if not data:return
+                    while self.delay.is_set() and not self.closed:time.sleep(.005)
                     if not self.drop.is_set():(b if s is a else a).sendall(data)
         except OSError: pass
         finally:
@@ -160,6 +162,19 @@ class PairedLoopback(unittest.TestCase):
 
 
 class Wireless(PairedLoopback):
+    def test_jitter_retires_active_grip_but_allows_receipt_on_same_connection(self):
+        r,b,p=self.host();c=self.press(r);wait(lambda:len(moves(rows(b)))>=3)
+        self.radio.delay.set();cut=time.monotonic()
+        try:
+            e=wait(lambda:load(b/"requests"/c.name/"drive-end.json"),.75)
+            self.assertEqual(e["reason"],"expired")
+            time.sleep(.05)
+        finally: self.radio.delay.clear()
+        d=wait(lambda:load(c/"done.json"))
+        self.assertEqual((d["end"],d["stopped"]),("expired",True))
+        self.assertIsNone(p.poll());self.assertFalse((b/"wire-closed.json").exists())
+        self.assertLessEqual(moves(rows(b))[-1]["t"],cut+MAX_HOLD+.02)
+
     def test_silent_partition_seals_hold_and_reconnect_does_not_replay(self):
         r,b,p=self.host();c=self.press(r);wait(lambda:len(moves(rows(b)))>=3)
         self.radio.drop.set();cut=time.monotonic()
@@ -273,13 +288,27 @@ class FullExhibit(PairedLoopback):
         s=wait(lambda:(lambda x:x if x["brain"]=="ready" else None)(state()),90)
         token=s["token"]
         self.assertEqual((s["target_status"],s["session"],s["graph"]["sha256"]),("off",None,self.graph))
+        self.assertIs(s["wireless_connected"],False)
         self.assertIn("机器人控制屏",http("/control"));self.assertIn("思考过程",http("/display"))
         self.assertFalse(list(self.state.glob("*/robot-*")))
-        http("/api/start",{});wait(lambda:state()["target_status"]=="ready")
+        connection=http("/api/connect",{});sid=connection["session"]
+        self.assertEqual(http("/api/connect",{})["session"],sid)
+        wait(lambda:state()["target_status"]=="ready")
+        self.assertIs(state()["wireless_connected"],True)
         b,=self.state.glob("*/robot-*");hr,=out.glob("interactive-*/robot-*")
+        self.assertFalse([e for e in rows(b) if e["kind"]!="boot"])
+        self.assertEqual(len(s["catalog"]),33)
+        rid=uid();payload=dict(cue="wave",id=rid,session=sid)
+        self.assertTrue(http("/api/cue",payload)["new"])
+        self.assertFalse(http("/api/cue",payload)["new"])
+        wave=wait(lambda:(lambda x:x if x and x["phase"] in ("completed","failed","held") else None)(state()["current"]),15)
+        self.assertEqual(wave["phase"],"completed",wave.get("result"))
+        self.assertEqual([e["motion"] for e in rows(b) if e["kind"]=="preset"],[1002])
+        self.assertFalse([e for e in rows(b) if e["kind"]=="velocity"])
+        wait(lambda:state()["real_presets_ready"])
         def drive(key,preempt):
             rid,grip=uid(),uid();data={"id":rid,"grip":grip}
-            self.assertTrue(http("/api/press",{**data,"cue":key})["new"])
+            self.assertTrue(http("/api/press",{**data,"cue":key,"session":sid})["new"])
             started=time.monotonic();seq=0
             while time.monotonic()-started<10:
                 seq+=1;self.assertTrue(http("/api/renew",{**data,"seq":seq})["live"],state()["current"])
@@ -297,14 +326,57 @@ class FullExhibit(PairedLoopback):
                 return cur if cur["id"]==rid and cur["phase"] in ("yielded","stopped","completed","failed") else None
             return wait(finished)
         first=drive("forward",True);self.assertEqual((first["phase"],first["result"]["stopped"]),("yielded",False))
+        blocked=wait(lambda:(lambda s:s if s["target_status"]=="waiting" and s["wireless_connected"] else None)(state()))
+        self.assertIsNotNone(blocked["target_error"])
         (b/"test-rc").unlink();wait(lambda:state()["target_status"]=="ready")
         second=drive("right",False);self.assertIn(second["phase"],("stopped","completed"))
         self.assertTrue(second["result"]["stopped"]);self.assertIsNone(web.poll())
-        print(f" [exhibit] {s['graph']['neurons']} neurons; pages=200/200; PC2 clock offset=86400s; decoded=forward/right; "
+        print(f" [exhibit] {s['graph']['neurons']} neurons; pages=200/200; PC2 clock offset=86400s; decoded=wave/forward/right; "
               f"handset={first['phase']}, new press/release={second['phase']}",flush=True)
 
 
 class Deadline(unittest.TestCase):
+    def test_one_shot_has_no_lease_and_expired_or_foreign_taps_cannot_dispatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)/("robot-"+uid());(root/"requests").mkdir(parents=True);b=BoardRounds(root,GRAPH)
+            word=list(symbols_for("wave"));rid=uid()
+            msg=dict(op="preset",id=rid,origin=b.sid,preset="wave",graph=GRAPH,generation=3,
+                     symbols=word,window_votes=[[x,x] for x in word],age_ms=0)
+            atomic(root/"link.json",dict(mode="real",session=b.sid,t=time.monotonic(),ready=True,reason=None,
+                                        handset_generation=3,presets_ready=True))
+            for changes in (dict(origin=uid()),dict(preset="idle"),dict(window_votes=[]),dict(interrupt=True)):
+                with self.assertRaises(ValueError):b.apply({**msg,**changes},time.monotonic())
+            with self.assertRaises(TimeoutError):b.apply(msg,time.monotonic()-ROUND-.05,allow_status_grace=True)
+            self.assertFalse((root/"next.json").exists())
+            b.apply(msg,time.monotonic());case=b.case
+            self.assertEqual(load(case/"decision.json")["intent"],intent_for("wave"))
+            self.assertFalse((case/"drive-lease.json").exists())
+            with self.assertRaises(ValueError):b.apply(dict(op="renew",id=rid,seq=1,left_ms=500),time.monotonic())
+            b.revoke_late();self.assertTrue((case/"stop").exists())
+            b.disconnect()
+            with self.assertRaises(ValueError):b.apply(msg,time.monotonic())
+
+    def test_partial_reply_revokes_at_original_deadline_before_finishing_read(self):
+        a,b=socket.socketpair();self.addCleanup(a.close);self.addCleanup(b.close)
+        revoked=threading.Event();result=[]
+        packet=struct.pack("!I",11)+b'{"ok":true}'
+        def run():
+            now=time.monotonic()
+            result.append(receive(a,now+1,cutoff=now+.07,on_cutoff=revoked.set))
+        t=threading.Thread(target=run);t.start()
+        b.sendall(packet[:2]);self.assertTrue(revoked.wait(.5));self.assertTrue(t.is_alive())
+        b.sendall(packet[2:]);t.join(1);self.assertEqual(result,[{"ok":True}])
+
+    def test_late_start_never_opens_a_request_even_during_status_grace(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)/("robot-"+uid());(root/"requests").mkdir(parents=True);b=BoardRounds(root,GRAPH)
+            rid=uid();word=list(symbols_for("forward"))
+            msg=dict(op="start",id=rid,origin=b.sid,direction="forward",graph=GRAPH,generation=1,
+                     symbols=word,window_votes=[[x,x] for x in word],seq=1,left_ms=710,age_ms=0)
+            with self.assertRaises(TimeoutError): b.apply(msg,time.monotonic()-ROUND-.1,allow_status_grace=True)
+            self.assertIsNone(b.case);self.assertFalse(list((root/"requests").iterdir()))
+            self.assertFalse((root/"next.json").exists())
+
     def test_pc2_uses_internal_dds_not_wifi_or_builtin_transports(self):
         xml="""<dds><profiles><transport_descriptors><transport_descriptor><transport_id>udp</transport_id>
         <type>UDPv4</type><interfaceWhiteList><address>10.0.1.41</address></interfaceWhiteList></transport_descriptor>

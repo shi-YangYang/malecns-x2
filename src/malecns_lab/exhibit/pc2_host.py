@@ -4,10 +4,10 @@ import socket
 import time
 
 from .contract import read_robot_decision
-from .drive import DrivePermit
+from .drive import DIRECTIONS, DrivePermit
 from .handoff import HANDSET_TAKEOVER
 from .live import atomic, load
-from .pc2_wire import ident, paired, PROTOCOL, receive, ROUND, send, tls
+from .pc2_wire import ident, paired, PROTOCOL, receive, ROUND, LINK_WINDOW, send, tls
 from .robot_session import registration
 
 
@@ -38,7 +38,7 @@ class HostRounds:
         link=m["link"];gen=link["handset_generation"]
         if type(gen) is not int or gen<0 or type(link["ready"]) is not bool: raise ValueError("无效 PC2 状态")
         atomic(self.root/"link.json",dict(mode="real",session=self.sid,pc2_session=peer,t=time.monotonic(),
-               ready=link["ready"],reason=link["reason"],handset_generation=gen,presets_ready=False))
+               ready=link["ready"],reason=link["reason"],handset_generation=gen,presets_ready=link.get("presets_ready") is True))
         op=self.operation(m,gen)
         return dict(protocol=PROTOCOL,session=peer,nonce=nonce,**op)
 
@@ -64,28 +64,32 @@ class HostRounds:
             self.seen.add(rid)
             d,self.case=read_robot_decision(self.root,rid)
             if d.get("pc2_session")!=self.peer: raise ValueError("按压来自上一个无线连接")
-            self.gen=d["handset_generation"];self.permit=DrivePermit(self.case,rid)
+            self.gen=d["handset_generation"]
+            self.permit=DrivePermit(self.case,rid) if d["decoded"] in DIRECTIONS else None
             self.seq=0;self.ended=False;self.feedback_at=None
-        rid=self.case.name;until=self.permit.read()
-        ms=max(0,int((until-time.monotonic())*1000))
+        rid=self.case.name
+        ms=max(0,int((self.permit.read()-time.monotonic())*1000)) if self.permit else None
         stop=(self.case/"stop").exists()
         if d is not None:
             age=math.ceil((time.monotonic()-d["created_mono"])*1000)
-            if gen!=self.gen or not m["link"]["ready"] or not ms or stop or not 0<=age<5000:
+            allowed=bool(ms) if self.permit else m["link"].get("presets_ready") is True
+            if gen!=self.gen or not m["link"]["ready"] or not allowed or stop or not 0<=age<5000:
                 yielded=gen>self.gen
                 self.finish(dict(phase="yielded" if yielded else "cancelled",request_id=rid,target="real",stopped=False,
-                                 end=HANDSET_TAKEOVER if yielded else self.permit.ended or "not_admitted",
+                                 end=HANDSET_TAKEOVER if yielded else (self.permit and self.permit.ended) or "not_admitted",
                                  handset_generation=gen,message="手柄已接管，本轮未发送。" if yielded else "按压已结束或未就绪，本轮未发送。"))
                 return {"op":"poll"}
+            proof=dict(id=rid,origin=d["pc2_session"],graph=d["graph_sha256"],symbols=d["symbols"],
+                       window_votes=d["window_votes"],generation=self.gen,age_ms=age)
+            if not self.permit:
+                return dict(op="preset",preset=d["decoded"],**proof)
             self.seq=self.permit.seq
-            return dict(op="start",id=rid,origin=d["pc2_session"],direction=d["decoded"],graph=d["graph_sha256"],
-                        symbols=d["symbols"],window_votes=d["window_votes"],generation=self.gen,
-                        seq=self.seq,left_ms=ms,age_ms=age)
+            return dict(op="start",direction=d["decoded"],seq=self.seq,left_ms=ms,**proof)
         if not self.ended:
-            if stop or not ms:
+            if stop or ms==0:
                 self.ended=True
                 return dict(op="stop" if stop else "release" if self.permit.ended=="release" else "expired",id=rid)
-            if gen==self.gen and self.permit.seq>self.seq:
+            if self.permit and gen==self.gen and self.permit.seq>self.seq:
                 self.seq=self.permit.seq
                 return dict(op="renew",id=rid,seq=self.seq,left_ms=ms)
         return {"op":"poll"}
@@ -93,12 +97,12 @@ class HostRounds:
 
 def run_client(root,cfg):
     host=HostRounds(root);ctx=tls(cfg,server=False)
-    # Exactly one TCP/TLS connection per deliberate "connect"; no retry or outgoing queue.
+    # One TLS session per worker. A new worker can never replay its predecessor's requests.
     with socket.create_connection((cfg["ip"],cfg["port"]),timeout=3) as raw:
         raw.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
         with ctx.wrap_socket(raw,server_hostname=cfg.get("server_name",cfg["ip"])) as sock:
             paired(sock,cfg)
             while host.alive():
-                msg=receive(sock,time.monotonic()+2*ROUND)
+                msg=receive(sock,time.monotonic()+LINK_WINDOW)
                 if not host.alive(): break
                 send(sock,host.step(msg),time.monotonic()+ROUND)

@@ -307,6 +307,11 @@ export async function createAtlas(canvas,url=nativeURL){
   }
   draw();
   return {
+    openNeuron(bodyId){
+      if(!alive||!/^\d{1,16}$/.test(bodyId))return false;
+      const i=lookup.get(Number(bodyId));
+      return i!==undefined&&explorer?.openCell(i)===true;
+    },
     setFrame(input){
       const next=windowData(a,lookup,vncIds,input);
       if(!alive||!next||next.end<=latest)return false;

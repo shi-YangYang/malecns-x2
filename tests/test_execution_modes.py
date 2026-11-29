@@ -111,7 +111,7 @@ class ModeRouting(unittest.TestCase):
                 atomic(app.simroot/"link.json",dict(mode="real",session=app.state["session"],t=time.monotonic(),ready=True,presets_ready=False,handset_generation=0))
                 self.assertTrue(app._available())
                 from malecns_lab.exhibit.live import Unavailable
-                with self.assertRaisesRegex(Unavailable,"本场控制源"):app.submit("wave","a"*32)
+                with self.assertRaisesRegex(Unavailable,"尚未准备好播放"):app.submit("wave","a"*32)
                 self.assertIsNone(app.active);self.assertFalse(list((app.simroot/"requests").iterdir()))
             finally:app.stream.close();app.journal.close()
 
@@ -206,7 +206,8 @@ class PhysicalRounds(unittest.TestCase):
     def test_ack_without_playback_does_not_complete(self):
         decision(self.root,self.rid,"wave")
         with self.assertRaisesRegex(RuntimeError,"未确认"):self.session.handle(self.rid)
-        self.assertEqual([c for c in self.link.calls if c[0]=="preset"],[("preset",1002,False),("preset",1002,True)])
+        # An ACK without matched playback is not authority to interrupt another player.
+        self.assertEqual([c for c in self.link.calls if c[0]=="preset"],[("preset",1002,False)])
     def test_stop_cancels_a_playing_gesture_only_once(self):
         case=decision(self.root,self.rid,"wave")
         def stop():
@@ -335,10 +336,12 @@ class HandoffEvidence(unittest.TestCase):
         self.now+=.01;self.frame(name="rc",mode="LOCOMOTION_DEFAULT")
         self.assertIsNotNone(self.f.ready_reason(gate="drive"))
 
-    def test_venue_requires_observed_handset_priority_and_our_actual_registration(self):
-        self.f.require_rc_priority=True
-        self.quiet(name="test");self.assertIn("手柄优先权",self.f.ready_reason(idle=True))
+    def test_unseen_selection_is_not_a_veto_but_a_known_priority_conflict_is(self):
+        self.quiet(name="");self.assertIsNone(self.f.rc_priority)
+        self.assertIsNone(self.f.ready_reason(idle=True))
+        self.assertFalse(self.f.owns());self.assertIsNotNone(self.f.ready_reason(gate="drive"))
         self.quiet(priority=30);self.assertIn("优先级",self.f.ready_reason(idle=True))
+        self.quiet(name="test");self.assertIn("优先级",self.f.ready_reason(idle=True))
         self.quiet();self.assertIsNone(self.f.ready_reason(idle=True))
         self.quiet(name="test",priority=90);self.assertIn("登记",self.f.ready_reason(idle=True))
         self.assertFalse(self.f.can_brake())

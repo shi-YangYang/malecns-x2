@@ -391,7 +391,15 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     const entry=stack.at(-1),r=regions[entry.k];
     return {...active.directory(),name:r.name,accent:r.accent,state:(entry.finder??={kind:"nodes",query:"",page:0})};
   });
-  return {update,openRegion,vncSignal(on){buttons.get("vnc").classList.toggle("has-spikes",on);},formsChanged(){if(active){active.refresh();describeHeader(stack.at(-1));}help.refresh();},
+  // Enter exactly the same region -> cell navigation stack as a visitor tap.
+  function openCell(i){
+    if(!lastView||stack.length||closing||!Number.isInteger(i)||!positions[i])return false;
+    const k=where[i],button=buttons.get(k)||canvas,at=center(button);
+    openRegion(k,at,button);
+    if(stack.at(-1)?.k!==k)return false;
+    selectCell(i,at);return stack.at(-1)?.i===i;
+  }
+  return {update,openRegion,openCell,vncSignal(on){buttons.get("vnc").classList.toggle("has-spikes",on);},formsChanged(){if(active){active.refresh();describeHeader(stack.at(-1));}help.refresh();},
     get isOpen(){return !!stack.length;},destroy(){
     finder.destroy();help.destroy();stopped();active?.dispose();mark?.remove();pins.replaceChildren();scene.classList.remove("lens-open");pins.inert=canvas.inert=false;if(root.open)root.close();
     backButton.removeEventListener("click",back);closeButton.removeEventListener("click",close);shade.removeEventListener("click",close);

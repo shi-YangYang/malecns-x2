@@ -47,13 +47,7 @@
       </div>
     </section>
     <div class="transport">
-      <div id="agentSuggestion" class="agent-suggestion" hidden>
-        <span role="status" id="suggestionNote"></span>
-        <button id="acceptSuggestion" type="button" hidden>确认动作</button>
-        <button id="skipSuggestion" type="button">忽略</button>
-      </div>
       <div class="session-slot" role="group" aria-label="体验状态" tabindex="-1"><span id="readiness" role="status"></span>
-        <button id="start" class="arcade-key launch" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-power"></use></svg>开始体验</span></button>
         <button id="resume" class="arcade-key resume" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-play"></use></svg>继续体验</span></button>
       </div>
       <button id="stop" class="arcade-key stop" type="button" disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-stop"></use></svg>立即停止</span></button>
@@ -132,4 +126,14 @@
 
 </main>
 <dialog id="credits" aria-labelledby="creditsTitle"><article><header><strong id="creditsTitle">关于作品</strong><button id="closeCredits" type="button" aria-label="关闭">×</button></header><div id="creditText"></div></article></dialog>
+<dialog id="agentSuggestion" class="motion-approval" aria-labelledby="suggestionTitle" aria-describedby="suggestionNote">
+  <section>
+    <p class="approval-kicker">点点请求 · 真机动作</p>
+    <h2 id="suggestionTitle">执行这个动作？</h2>
+    <p id="suggestionNote"></p>
+    <div class="approval-time"><span>剩余确认时间</span><span role="timer" aria-live="off"><b id="approvalSeconds">60</b> 秒</span></div>
+    <progress id="approvalMeter" max="60" value="60" aria-hidden="true"></progress>
+    <div class="approval-buttons"><button id="skipSuggestion" type="button" autofocus>取消</button><button id="acceptSuggestion" type="button">执行</button></div>
+  </section>
+</dialog>
 </body></html>

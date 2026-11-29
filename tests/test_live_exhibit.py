@@ -59,11 +59,12 @@ class InteractionGates(unittest.TestCase):
         self.assertTrue(entered.wait(2))
         self.assertTrue(self.app.renew_drive(self.rid,self.key,1))
         self.assertFalse(self.app.release_drive(self.rid,"0"*32))
-        self.assertTrue(self.app.release_drive(self.rid,self.key))
+        self.assertTrue(self.app.release_drive(self.rid,self.key,"pointer_cancel"))
         self.assertFalse(self.app.renew_drive(self.rid,self.key,2))
         finish.set();self.app.worker.join(2)
         self.assertFalse((self.app.simroot/"next.json").exists())
         self.assertEqual(self.app.state["current"]["result"]["end"],"release")
+        self.assertEqual(self.app.state["current"]["result"]["input_cause"],"pointer_cancel")
         self.assertFalse(self.app.state["halted"])
 
     def test_release_before_press_ack_never_authorises_motion(self):

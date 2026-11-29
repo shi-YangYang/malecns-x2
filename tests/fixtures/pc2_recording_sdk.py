@@ -35,9 +35,10 @@ class RecordingSDK(PhysicalFeedback):
 
     def __init__(self,root):
         super().__init__("test_exhibit")
-        self.unique=self.profile_ok=self.require_rc_priority=True
+        self.unique=self.profile_ok=True
         self.registered=False;self.v=self.w=self.x=self.yaw=0.
-        self.owner="rc";self.manual=False;self.root=root;self.last=time.monotonic()
+        self.owner="";self.manual=False;self.root=root;self.last=time.monotonic()
+        self.row=None;self.play_until=0.
         self.record("boot")
 
     def record(self,kind,**data):
@@ -55,6 +56,14 @@ class RecordingSDK(PhysicalFeedback):
         self.v,self.w=forward,turn
         if forward or turn: self.owner=self.source
 
+    def preset(self,row,cancel=False):
+        self.record("preset",motion=row["motion"],area=row["area"],cancel=cancel)
+        self.row=row;self.play_until=0. if cancel else time.monotonic()+.35
+        f=Future();f.set_result(NS(response=NS(header=NS(code=0),state=NS(value=400),task_id=1 if not cancel else 2)));return f
+
+    def joint_values(self,names):
+        return [(.22 if self.last<self.play_until else 0.,0.) for _ in names]
+
     def spin(self):
         time.sleep(.015)
         now=time.monotonic();dt=now-self.last;self.last=now
@@ -71,7 +80,9 @@ class RecordingSDK(PhysicalFeedback):
         self._mc(NS(header=h,fsm_state=NS(current_state=5 if walking else 4),body_status=NS(value=1),
                     input_source=NS(name=self.owner,priority=80 if self.owner=="rc" else 40,timeout=1000),
                     action_info=NS(status=NS(value=100),action_desc="LOCOMOTION_DEFAULT" if walking else "STAND_DEFAULT"),
-                    motion_status=NS(player_state=NS(value=0)),
+                    motion_status=NS(player_state=NS(value=2 if now<self.play_until else 0),type=NS(value=1),
+                                     control_area=NS(value=self.row["area"] if self.row else 0),
+                                     motion=str(self.row["motion"]) if self.row else ""),
                     speed_status=NS(speed_mode=NS(value=1),angular_bounds=NS(min_value=-1.,max_value=1.),
                                     forward_bounds=NS(min_value=-1.,max_value=.8))))
         self.x+=self.v*dt;self.yaw+=self.w*dt

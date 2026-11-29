@@ -1,5 +1,5 @@
 """Real local HTTP, Unix sockets and pinned TLS. Only camera samples and AimDK are doubles."""
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from http.client import HTTPConnection
 import json
@@ -12,7 +12,7 @@ import threading
 import time
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import uuid
 
 from malecns_lab.exhibit.http import Server
@@ -20,6 +20,7 @@ from malecns_lab.exhibit.live import LiveExhibit, Unavailable
 from malecns_lab.exhibit.media import FACES, FRESH, FrameCache, MediaClient, PC3_DIR, local_socket, media_listener
 from malecns_lab.exhibit.media_ros import RosMedia, receive_compressed
 from malecns_lab.exhibit.pc2_wire import site, tls
+from malecns_lab.exhibit.pc2_board import closed_receipt
 
 ROOT=Path(__file__).resolve().parents[1]
 JPEG=(ROOT/"tests/fixtures/media-chart.jpg").read_bytes()
@@ -68,10 +69,34 @@ def media_app(sid,media,root):
 
 
 class MediaTests(unittest.TestCase):
+    def test_overlapping_screens_share_one_fresh_capture_in_the_same_session(self):
+        client=MediaClient()
+        entered,joined,release=(threading.Event() for _ in range(3))
+        class ObservedFuture(Future):
+            def result(self,*args,**kw):
+                if not self.done(): joined.set()
+                return super().result(*args,**kw)
+        def frame(*args):
+            entered.set(); self.assertTrue(release.wait(2))
+            return JPEG,320
+        with patch("malecns_lab.exhibit.media.Future",ObservedFuture), \
+             patch.object(client,"_request_one",side_effect=frame) as upstream, ThreadPoolExecutor(2) as pool:
+            first=pool.submit(client.request,"session-A","frame")
+            self.assertTrue(entered.wait(1))
+            self.assertIsNone(client.request("session-B","frame"))
+            second=pool.submit(client.request,"session-A","frame")
+            try: self.assertTrue(joined.wait(1))
+            finally: release.set()
+            for job in (first,second):
+                data,ttl=job.result(1);self.assertEqual(data,JPEG);self.assertTrue(0<ttl<=320)
+            self.assertEqual(upstream.call_count,1);self.assertIsNone(client.pending_frame)
+
     def test_sensor_timestamp_controls_freshness_not_tcp_arrival(self):
         stamp=NS(sec=7,nanosec=0)
-        msg=NS(data=JPEG,header=NS(stamp=stamp))
+        msg=NS(data=JPEG+b"\x00"*17000,header=NS(stamp=stamp))
         cache=FrameCache()
+        for malformed in (JPEG[:-2]+b"\x00"*8, JPEG+b"junk\x00"):
+            cache.put(malformed,1);self.assertIsNone(cache.get()[0])
         for invalid in (6_999_999_999,8_000_000_000):
             receive_compressed(cache,msg,invalid);self.assertIsNone(cache.get()[0])
         receive_compressed(cache,msg,7_600_000_000)
@@ -92,7 +117,7 @@ class MediaTests(unittest.TestCase):
             for config in (None,pair):
                 with self.subTest(transport="paired" if config else "wired"):
                     backend=CameraAndScreen();stop=threading.Event();client=MediaClient(config)
-                    opts={"cfg":board,"context":tls(board,server=True)} if config else {"sid":sid}
+                    opts={"cfg":board,"context":tls(board,server=True),"receipt":lambda p,r:closed_receipt(root,p,r)} if config else {"sid":sid}
                     app=media_app(sid,client,root)
                     th=threading.Thread(target=media_listener,args=(stop,backend),kwargs=opts);th.start()
                     try:
@@ -105,6 +130,10 @@ class MediaTests(unittest.TestCase):
                             code,headers,data=http("GET",path)
                             self.assertEqual((code,headers.get("Content-Type"),data),(200,"image/jpeg",JPEG))
                             self.assertTrue(0<int(headers["X-Frame-Ttl-Ms"])<=FRESH*1000)
+                            self.assertGreaterEqual(int(headers["X-Frame-Work-Ms"]),0)
+                            if config:
+                                sock=client.stream[2]
+                                self.assertEqual(http("GET",path)[0],200);self.assertIs(client.stream[2],sock)
                             self.assertEqual(http("GET",path+"0")[0],503)
                             b={"face":"hearts","session":sid}
                             self.assertEqual(http("POST","/api/face",b)[0],409)
@@ -121,11 +150,26 @@ class MediaTests(unittest.TestCase):
                             backend.cache.put(JPEG,3)
                             self.assertEqual(http("GET",path)[2],JPEG)
                             if config:
+                                peer=uuid.uuid4().hex;rid=uuid.uuid4().hex
+                                state=root/("interactive-pc2-"+peer)/("robot-"+peer)
+                                req=state/"requests"/rid;req.mkdir(parents=True)
+                                done={"session":peer,"request_id":rid,"target":"real","phase":"stopped","stopped":True,"message":"已停稳","end":"release"}
+                                (req/"done.json").write_text(json.dumps(done))
+                                self.assertIsNone(client.request(sid,"receipt",peer=peer,id=rid))
+                                (state/"wire-closed.json").write_text(json.dumps({"session":peer,"request_id":rid}))
+                                self.assertEqual(client.request(sid,"receipt",peer=peer,id=rid),done)
+                                self.assertIsNone(client.request(sid,"receipt",peer=peer,id=uuid.uuid4().hex))
+                                host_case=root/"host-case";host_case.mkdir()
+                                (root/"failure.json").write_text("{}")
+                                app.proc=None;app.pc2_client=config;app.press_pc2=peer;app._finish=Mock()
+                                app._await_feedback(rid,host_case,root,"right")
+                                app._finish.assert_called_once_with(rid,"stopped","已停稳",stopped=True,end="release",receipt_recovered=True)
+                                self.assertEqual(json.loads((host_case/"done.json").read_text())["session"],sid)
                                 settings=json.loads(config.read_text());settings["peer_sha256"]="0"*64
                                 wrong=config.with_name("wrong.json");wrong.write_text(json.dumps(settings))
                                 self.assertIsNone(MediaClient(wrong).request(sid,"face",face="wink"))
                             self.assertEqual(len(backend.calls),1)
-                    finally: stop.set();th.join(2)
+                    finally: client.close();stop.set();th.join(2)
                     self.assertIsNone(app.real_camera(sid))
                     if not config: self.assertFalse(Path(local_socket(sid)).exists())
 

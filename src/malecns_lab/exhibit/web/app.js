@@ -1,6 +1,7 @@
-import {setupCockpit} from './cockpit.js';
+import {setupCockpit,panelConnection} from './cockpit.js';
 import {bindDrivePad} from './drive-pad.js';
-import {bindAgentChat,bindSuggestions} from './agent-chat.js';
+import {bindAgentChat} from './agent-chat.js';
+import {bindConfirmation} from './agent-confirm.js';
 
 const $=id=>document.getElementById(id);
 const NS='http://www.w3.org/2000/svg';
@@ -147,8 +148,6 @@ function buildMenu(){
   for(const a of entries){label[a.key]=a.label;kind[a.key]=a.group;}
   if($('baseActions')){
     const grid=$('presetActions');
-    const venue=state.environment==='production';
-    document.body.toggleAttribute('data-venue',venue);
     function button(a,base){
       const b=document.createElement('button');b.type='button';b.id=a.key;b.dataset.cue=a.key;
       b.disabled=true;b.className='arcade-key '+(base?'base-choice':'preset-choice');
@@ -157,7 +156,6 @@ function buildMenu(){
       const face=document.createElement('span');face.className='key-face';face.append(icon(glyph),caption);b.append(face);return b;
     }
     $('baseActions').replaceChildren(...entries.filter(a=>a.group==='基础动作').map(a=>button(a,true)));
-    if(venue){grid.replaceChildren();menuInstance=state.instance;return;}
     const presets=entries.filter(a=>a.group!=='基础动作'), buttons=new Map(presets.map(a=>[a.key,button(a,false)]));
     mountPresetPicker(groups,(group,changed=false)=>{
       grid.toggleAttribute('data-reveal',changed);
@@ -177,6 +175,9 @@ const phaseText={stimulus:'正在接收',decoded:'收到信号',sent:'准备动�
   stopping:'正在停止',completed:'动作完成',stopped:'已停稳',cancelled:'已取消',yielded:'手柄已接管',held:'这次没动',failed:'未确认完成'};
 let state,token,connected=false,submission=null,atlas=null,source=null;
 const cockpit=setupCockpit(post);
+const connector=$('baseActions')&&panelConnection(()=>post('connect'),()=>connected&&!document.hidden&&
+  state?.brain==='ready'&&['off','error'].includes(state.target_status)&&!submission&&!busy());
+document.addEventListener('visibilitychange',()=>connector?.sync());
 const interruptible=new Set(['stimulus','decoded','sent','measured']);
 const inFlight=new Set([...interruptible,'stopping']),sendingControls=new Set();
 let stoppingId=null;
@@ -247,10 +248,17 @@ function appendNarration(id,part,fromSnapshot=false){
   }else if(!typingTimer)paintChat();
 }
 const agentChat=bindAgentChat({post,begin:(id,prompt)=>beginTurn(id,null,true,prompt),
-  answer:(id,t)=>appendNarration(id,{time:0,text:t}),round:()=>state?.current?.id??null,
+  answer:(id,t)=>appendNarration(id,{time:0,text:t}),
+  openNeuron:id=>atlas?.openNeuron(id)??false,
+  observation:()=>({round:state?.current?.id??null,windows:state?.current?.frames?.length??0}),
   clearChat:()=>{for(const [id,t] of turns)if(id.startsWith('chat-')){t.group.remove();turns.delete(id);}}});
-const suggestions=bindSuggestions({post,confirm:(item)=>beginRound('cue',{
-  id:crypto.randomUUID().replaceAll('-',''),cue:item.cue,suggestion:item.id})});
+const driveTransport={
+  renew:({id,grip},seq)=>post('renew',{id,grip,seq}),
+  release:({id,grip,cause})=>post('release',{id,grip,cause},true),renewMs:150
+};
+const approval=bindConfirmation({post,...driveTransport,
+  gesture:item=>beginRound('cue',{id:crypto.randomUUID().replaceAll('-',''),cue:item.cue,suggestion:item.id}),
+  direction:(item,{id,grip})=>beginRound('press',{id,grip,cue:item.cue,suggestion:item.id})});
 // The service keeps the last result for its journal. A fresh visitor only joins
 // a live round; a spectator who saw that round can keep reading its outcome.
 function adoptSnapshot(s){
@@ -264,6 +272,16 @@ function adoptSnapshot(s){
   if(oldId!==s.current?.id)atlas?.clear();
   if(busy() && cur.frames?.length)atlas?.setFrame(cur.frames.at(-1));
 }
+function waitingHint(s){
+  if(s.brain==='warming')return '正在准备…';
+  if(s.target_status==='error')return '连接暂时中断，正在自动重试…';
+  if(['off','starting'].includes(s.target_status))return s.mode==='real'?'正在连接机器人…':'正在连接仿真…';
+  if(s.mode!=='real'||s.target_status!=='waiting')return '';
+  if(s.wireless_connected===false)return '等待无线连接…';
+  const why=s.target_error||'等待机器人就绪';
+  if(why.includes('运控报告 SAFE'))return '机器人处于保护状态，方向键暂未开放';
+  return why;
+}
 function render(){
   if(!state)return;
   const focused=document.activeElement;
@@ -275,20 +293,20 @@ function render(){
   const cue=active?cur.cue:!unavailable?submission?.cue:null;
   const expired=cur?.result?.end==='expired';
   const drift=cur?.stop_reason==='heading_guard'||cur?.feedback?.drive_end==='heading_guard'||cur?.result?.end==='heading_guard';
-  text('readiness',cur?.phase==='stopping'?(drift?'方向偏了，正在收步…':'正在停止…'):state.halted?'互动已暂停':
-    cue?'本轮动作：'+label[cue]:!unavailable&&expired?'按住信号中断，松开后再按':!unavailable&&drift&&cur?.phase==='stopped'?'已站稳，松开再按就能继续':!unavailable?(state.mode==='real'?'点按控制':'按住方向键，松开停'):state.mode==='real'&&state.target_status==='waiting'?(state.target_error||'等待机器人就绪'):'');
+  const hint=cur?.phase==='stopping'?(drift?'方向偏了，正在收步…':state.environment==='production'&&kind[cur.cue]!=='基础动作'?'正在等待肢体动作结束…':'正在停止…'):state.halted?'互动已暂停':
+    cue?'本轮动作：'+label[cue]:!unavailable&&expired?'按住信号中断，松开后再按':!unavailable&&drift&&cur?.phase==='stopped'?'已站稳，松开再按就能继续':!unavailable?(state.mode==='real'?'点按控制':'按住方向键，松开停'):waitingHint(state);
+  text('readiness',!connected?'正在连接展台…':state.wireless_connected?['无线已连接',hint].filter(Boolean).join(' · '):hint);
   for(const b of document.querySelectorAll('[data-cue]')){
     const presetLocked=state.mode==='real' && b.closest('#presetActions') && !state.real_presets_ready;
     setKeyLock(b,unavailable||!!presetLocked,locked);
     b.classList.toggle('chosen',active&&cur.cue===b.dataset.cue);
   }
   if($('stop'))$('stop').disabled=!active||stoppingId===cur?.id;
-  for(const id of ['start','resume'])if($(id))setKeyLock($(id),!connected,sendingControls.has(id));
+  if($('resume'))setKeyLock($('resume'),!connected,sendingControls.has('resume'));
   show('resume',state.halted&&!pending&&ready);
-  show('start',state.brain==='ready'&&['error','off'].includes(state.target_status)&&!pending);
   // These controls can disappear under a visitor's finger or keyboard focus.
   // Return to the status, not to a key that Enter could inadvertently execute.
-  if(['start','resume','stop'].includes(focused?.id)&&(focused.hidden||focused.disabled)&&
+  if(['resume','stop'].includes(focused?.id)&&(focused.hidden||focused.disabled)&&
      (document.activeElement===focused||document.activeElement===document.body))
     $('readiness').parentElement.focus({preventScroll:true});
   text('decoded',cur?.decoded?label[cur.decoded]||'—':cur?.phase==='held'?'没听清':'—');
@@ -296,12 +314,17 @@ function render(){
   document.body.dataset.requestId=cur?.id??'';document.body.dataset.phase=cur?.phase??'idle';
   if($('atlas'))document.body.toggleAttribute('data-atlas-idle',connected&&state.brain==='ready'&&!pending);
   cockpit?.sync(state,connected);
+  connector?.sync(ready);
   agentChat?.sync(connected);
-  suggestions?.sync(state,connected&&!unavailable&&!locked);
+  approval?.sync(state,connected&&!unavailable&&!locked,connected&&!unavailable);
 }
 function directionNotice(d){
   const reason=d?.message;
+  if(d?.end==='link_lost')return '无线连接中断，没收到机器人最后的回执。正在自动重连。';
+  if(d?.receipt_recovered&&d?.stopped)return '机器人已回报停稳。无线连接正在恢复。';
   if(d?.phase==='yielded')return '手柄已接管。等机器人站稳，再重新按方向键。';
+  if(d?.phase!=='failed'&&['pointer_cancel','lost_capture','contact_lost','left_key','focus_lost','page_hidden'].includes(d?.input_cause))
+    return '触摸或焦点已离开，本次按住已结束。松开后重新按住。';
   if(state.mode==='real' && typeof reason==='string'){
     if(reason.includes('起步')||reason.includes('持续行走'))return '机器人没能持续行走，本轮已结束。';
     if(reason.includes('首条指令未收到'))return '机器人没有确认本次控制权，本轮已结束。';
@@ -315,6 +338,7 @@ function apply(ev){
   if(ev.instance!==state.instance){location.reload();return;}
   if(ev.seq<=state.seq)return;
   state.seq=ev.seq;const d=ev.data, rid=ev.request_id;
+  if(ev.kind==='face_preview'){cockpit?.agentPreview(d);return;}
   if(ev.kind==='system'||ev.kind==='suggestion') Object.assign(state,d);
   else if(ev.kind==='stimulus'){
     if(rid===submission?.id)submission=null;
@@ -323,9 +347,9 @@ function apply(ev){
     beginTurn(rid,d.cue,true);
     atlas?.clear();text('actionError','');
   }else if(ev.kind==='stop'){
-    drivePad?.end();state.halted=true;if(rid && state.current?.id===rid) state.current.phase='stopping';
+    approval?.end();drivePad?.end();state.halted=true;if(rid && state.current?.id===rid) state.current.phase='stopping';
   }else if(ev.kind==='release'){
-    drivePad?.end(rid);if(state.current?.id===rid)Object.assign(state.current,{phase:'stopping',stop_reason:d.reason});
+    drivePad?.end(rid);approval?.end(rid);if(state.current?.id===rid)Object.assign(state.current,{phase:'stopping',stop_reason:d.reason});
   }else if(ev.kind==='message'){
     appendNarration(rid,d);
   }else if(rid && state.current?.id===rid){
@@ -334,12 +358,12 @@ function apply(ev){
     if(ev.kind==='decoded'){c.decoded=d.decoded;c.phase='decoded';}
     if(ev.kind==='dispatched') c.phase='sent';
     if(ev.kind==='feedback'){c.feedback=d;c.phase=d.phase;}
-    if(ev.kind==='terminal'){drivePad?.end(rid);c.phase=d.phase;c.result=d;text('actionError',directionNotice(d));}
+    if(ev.kind==='terminal'){drivePad?.end(rid);approval?.end(rid);c.phase=d.phase;c.result=d;text('actionError',directionNotice(d));}
   }
   render();
 }
 async function post(route,payload={},keepalive=false){
-  const response=await fetch('/api/'+route,{method:'POST',keepalive,headers:{'Content-Type':'application/json','X-Exhibit-Token':token},body:JSON.stringify(payload)});
+  const response=await fetch('/api/'+route,{method:'POST',keepalive,...(route==='connect'?{signal:AbortSignal.timeout(6500)}:{}),headers:{'Content-Type':'application/json','X-Exhibit-Token':token},body:JSON.stringify(payload)});
   const data=await response.json();
   if(!response.ok)throw new Error(response.status===409?(payload.suggestion?'这条建议已失效，请重新选择动作。':'请等当前动作结束，或先恢复互动。'):'操作未送达，请稍后再试。');
   return data;
@@ -348,20 +372,18 @@ const canPress=b=>!!b&&!b.disabled&&!b.hidden&&!b.hasAttribute('aria-disabled')&
 async function beginRound(route,payload){
   const req={id:payload.id,cue:payload.cue,from:state.seq,accepted:false};
   submission=req;text('actionError','');render();
-  try{await post(route,payload);req.accepted=true;}
+  try{await post(route,{...payload,session:state.session});req.accepted=true;}
   catch(e){if(submission===req){submission=null;text('actionError',e.message);render();}throw e;}
 }
-const drivePad=bindDrivePad($('baseActions'),{canPress,renewMs:150,
-  press:({cue,id,grip})=>beginRound('press',{cue,id,grip,...suggestions?.ticket(cue)}),
-  renew:({id,grip},seq)=>post('renew',{id,grip,seq}),
-  release:({id,grip})=>post('release',{id,grip},true)
+const drivePad=bindDrivePad($('baseActions'),{canPress,...driveTransport,
+  press:({cue,id,grip})=>beginRound('press',{cue,id,grip})
 });
 document.addEventListener('click',e=>{
   // Ignore synthesized clicks on direction keys, including the click following a release.
   const b=e.target.closest?.('#presetActions [data-cue]');if(!canPress(b))return;
-  beginRound('cue',{id:crypto.randomUUID().replaceAll('-',''),cue:b.dataset.cue,...suggestions?.ticket(b.dataset.cue)}).catch(()=>{});
+  beginRound('cue',{id:crypto.randomUUID().replaceAll('-',''),cue:b.dataset.cue}).catch(()=>{});
 });
-for(const id of ['stop','resume','start']) if($(id)) $(id).addEventListener('click',async()=>{
+for(const id of ['stop','resume']) if($(id)) $(id).addEventListener('click',async()=>{
   if($(id).disabled||$(id).hidden||$(id).hasAttribute('aria-disabled'))return;
   const rid=state.current?.id;
   if(id==='stop')stoppingId=rid;else sendingControls.add(id);
@@ -372,7 +394,7 @@ for(const id of ['stop','resume','start']) if($(id)) $(id).addEventListener('cli
 });
 async function main(){
   const r=await fetch($('agentForm')?'/api/state?view=display':'/api/state');if(!r.ok)throw new Error('控制服务未连接');
-  const s=await r.json();token=s.token;delete s.token;show('cloudNote',!!s.cloud_chat);adoptSnapshot(s);render();
+  const s=await r.json();if(leaving)return;token=s.token;delete s.token;show('cloudNote',!!s.cloud_chat);adoptSnapshot(s);render();
   source=new EventSource('/api/events?since='+state.seq);
   source.onopen=()=>{connected=true;render();};
   source.onerror=()=>{connected=false;drivePad?.end();render();};
@@ -401,6 +423,19 @@ about.addEventListener('close',()=>{if(!about.open&&location.hash==='#credits')h
 syncCredits();
 $('closeCredits').addEventListener('click',()=>about.close());
 about.addEventListener('click',e=>{if(e.target===about)about.close();});
-main().catch(()=>{text('feedback','暂时离线');text('cameraNote','暂时没有画面');text('actionError','没有连上展台，请刷新再试。');});
-window.addEventListener('pagehide',()=>{clearTimeout(typingTimer);source?.close();atlas?.destroy();cockpit?.destroy();});
+let bootTimer,bootFailures=0,leaving=false;
+async function openScreen(){
+  if(document.hidden||leaving)return;
+  try{await main();}
+  catch{if(!leaving){
+    text('readiness','正在重新连接展台…');text('cameraNote','暂时没有画面');
+    bootTimer=setTimeout(startScreen,[5000,10000,20000,30000][Math.min(bootFailures++,3)]);
+  }}
+}
+let booting=false;
+async function startScreen(){if(booting||source||leaving)return;clearTimeout(bootTimer);booting=true;
+  try{await openScreen();}finally{booting=false;}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!source)startScreen();});
+startScreen();
+window.addEventListener('pagehide',()=>{leaving=true;clearTimeout(bootTimer);connector?.destroy();clearTimeout(typingTimer);source?.close();atlas?.destroy();cockpit?.destroy();});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});

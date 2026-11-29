@@ -2,7 +2,7 @@ FROM python:3.12-slim-bookworm
 WORKDIR /opt/exhibit
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/exhibit/src
 # The venue reads an already-built graph. No training stack, raw tables or ROS.
-RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: numpy==2.5.5 scipy==1.18.1
+RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: numpy==2.5.5 scipy==1.18.1 langgraph==1.2.24
 COPY src/malecns_lab/ src/malecns_lab/
 COPY scripts/start_exhibit.py scripts/pc2_client.py scripts/
 COPY deploy/venue-entry.py deploy/

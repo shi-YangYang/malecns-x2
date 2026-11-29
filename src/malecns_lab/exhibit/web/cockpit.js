@@ -1,3 +1,29 @@
+// Connect-only scheduler. Render/SSE events, multiple visibility changes and a slow
+// request all share one timer. A server retry deadline is authoritative across tabs.
+export function panelConnection(ensure, eligible, {now=()=>performance.now(), later=setTimeout, cancel=clearTimeout}={}){
+  let timer=null, due=0, inFlight=false, disposed=false, failures=0;
+  function sync(ready=false){
+    if(ready){failures=0;due=0;}
+    if(disposed||!eligible()){
+      if(timer!==null){cancel(timer);timer=null;}
+      return;
+    }
+    if(timer!==null||inFlight)return;
+    timer=later(async()=>{
+      timer=null;
+      if(disposed||!eligible())return;
+      inFlight=true;
+      const delay=[5000,10000,20000,30000][Math.min(failures++,3)];
+      try{
+        const reply=await ensure();
+        due=now()+Math.max(1000,reply.retry_after_ms||delay);
+      }catch{due=now()+delay;}
+      finally{inFlight=false;sync();}
+    },Math.max(0,due-now()));
+  }
+  return {sync,destroy(){disposed=true;sync();}};
+}
+
 // Media never submits an action or renews a direction key.
 const $=id=>document.getElementById(id);
 export function setupCockpit(post){
@@ -22,6 +48,15 @@ export function setupCockpit(post){
   function syncKeys(){
     for(const b of $('faceActions').children)b.disabled=!online||faceBusy||(state.mode==='real'&&!available);
   }
+  async function playPreview(item){
+    preview.hidden=false;text($('previewTitle'),'预览 · '+item.label);
+    video.src='/static/faces/'+item.key+'.mp4';video.muted=true;await video.play();
+  }
+  function agentPreview(event){
+    const item=state?.faces?.find(x=>x.key===event.face);
+    if(!item||state.mode!=='dev'||event.session!==state.session||event.expires*1000<=Date.now()||document.hidden)return;
+    pick('faces');playPreview(item).catch(()=>{closePreview();text($('faceNote'),'表情预览暂不可用');});
+  }
   async function choose(item){
     if(faceBusy||!online||(state.mode==='real'&&!available))return;
     const ticket=++faceEpoch;faceBusy=true;syncKeys();text($('faceNote'),'');
@@ -29,8 +64,7 @@ export function setupCockpit(post){
       const response=await post('face',{face:item.key,session:state.session});
       if(ticket!==faceEpoch)return;
       if(response.status==='preview'&&state.mode==='dev'){
-        preview.hidden=false;text($('previewTitle'),'预览 · '+item.label);
-        video.src='/static/faces/'+item.key+'.mp4';video.muted=true;await video.play();
+        await playPreview(item);
       }else if(response.status==='accepted'&&state.mode==='real'){
         text($('faceNote'),'头屏已接收「'+item.label+'」');
       }else throw Error();
@@ -38,14 +72,13 @@ export function setupCockpit(post){
     finally{if(ticket===faceEpoch){faceBusy=false;syncKeys();}}
   }
   function mount(){
-    const venue=state.environment==='production';$('gestureTab').hidden=venue;
     $('faceActions').replaceChildren(...(state.faces||[]).map(item=>{
       const b=document.createElement('button'),face=document.createElement('span'),pic=document.createElement('img'),name=document.createElement('span');
       b.type='button';b.dataset.face=item.key;b.className='arcade-key face-key';face.className='key-face';
       pic.alt='';pic.src='/static/faces/'+item.key+'.png';name.textContent=item.label;face.append(pic,name);b.append(face);
       b.onclick=()=>choose(item);return b;
     }));
-    pick(venue?'faces':'gestures');
+    pick('gestures');
   }
   function clearFrame(){
     clearTimeout(expiry);displayed=false;image.hidden=true;standby.hidden=false;image.removeAttribute('src');
@@ -65,18 +98,40 @@ export function setupCockpit(post){
       if(!r.ok)throw Error();
       const ttl=real?Number(r.headers.get('X-Frame-Ttl-Ms')):1900;
       if(!Number.isFinite(ttl)||ttl<=0)throw Error();
+      // TTL is measured *after* the server has fetched the JPEG. Count the
+      // HTTP transit and local decode, not the same Wi-Fi trip a second time.
+      const work=real?Number(r.headers.get('X-Frame-Work-Ms')):0;
+      const prepaid=Number.isFinite(work)?Math.max(0,Math.min(work,performance.now()-started)):0;
       temp=URL.createObjectURL(await r.blob());const check=new Image();check.src=temp;await check.decode();
-      const left=Math.min(ttl,real?850:1900)-(performance.now()-started);
+      const left=Math.min(ttl,real?850:1900)-(performance.now()-started-prepaid);
       if(current!==epoch||control.signal.aborted||left<=0)throw Error();
       const old=objectUrl;objectUrl=temp;temp=null;image.src=objectUrl;
       image.hidden=false;standby.hidden=true;displayed=true;if(old)URL.revokeObjectURL(old);
       clearTimeout(expiry);expiry=setTimeout(clearFrame,left);
-    }catch{if(current===epoch&&displayed)clearFrame();}
+      return true;
+    }catch{
+      // One missed real frame is not a disconnect. Its predecessor still has
+      // its original expiry timer; never rearm that timer on a miss.
+      if(!real&&current===epoch&&displayed)clearFrame();
+    }
     finally{clearTimeout(timer);if(temp)URL.revokeObjectURL(temp);if(request===control)request=null;}
   }
   let clock;
   function startPoll(){
-    clearInterval(clock);if(channel){poll();clock=setInterval(poll,state.mode==='real'?220:380);}
+    clearTimeout(clock);
+    if(!channel)return;
+    if(state.mode!=='real'){poll();clock=setInterval(poll,380);return;}
+    // Keep at most one image in flight. A slow capture drops a refresh slot,
+    // not the last frame's expiry or the next control heartbeat.
+    const ticket=epoch;
+    async function tick(){
+      if(ticket!==epoch||!channel||document.hidden)return;
+      const start=performance.now(),fresh=await poll();
+      if(ticket===epoch&&channel&&!document.hidden){
+        clock=setTimeout(tick,Math.max(12,(fresh||displayed?100:220)-(performance.now()-start)));
+      }
+    }
+    tick();
   }
   function sync(s,connected){
     const changed=instance!==s.instance||session!==s.session||(!connected&&online);
@@ -92,10 +147,10 @@ export function setupCockpit(post){
     const next=online&&session&&looking&&!document.hidden?s.mode+':'+session:'';
     if(next!==channel){resetCamera(next);startPoll();}
     text($('cameraNote'),real?
-      (!connected?'正在连接展台':!session||s.target_status==='off'?'开始体验后查看机器人视野':looking?'等待相机画面':'相机未连接'):
-      !connected?'正在连接展台':s.target_status==='off'?'点「开始体验」唤醒机器人':s.target_status==='error'?'仿真画面未连接':s.target_status==='ready'?'正在接收画面':'机器人正在准备');
+      (!connected?'正在连接展台':!session||s.target_status==='off'?'正在连接机器人相机':looking?'等待相机画面':'相机未连接'):
+      !connected?'正在连接展台':s.target_status==='off'?'正在连接仿真':s.target_status==='error'?'仿真画面未连接':s.target_status==='ready'?'正在接收画面':'机器人正在准备');
   }
   const visibility=()=>{if(state)sync(state,online);};
   document.addEventListener('visibilitychange',visibility);
-  return {sync,destroy(){resetCamera('');clearInterval(clock);++faceEpoch;if(!preview.hidden)closePreview();document.removeEventListener('visibilitychange',visibility);}};
+  return {sync,agentPreview,destroy(){resetCamera('');clearInterval(clock);++faceEpoch;if(!preview.hidden)closePreview();document.removeEventListener('visibilitychange',visibility);}};
 }

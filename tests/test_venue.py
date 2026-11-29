@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from xml.etree import ElementTree as ET
 
 from scripts.start_exhibit import arguments
-from malecns_lab.exhibit.contract import intent_for, read_robot_decision
+from malecns_lab.exhibit.contract import MENU, PRESETS, intent_for, read_robot_decision
 from malecns_lab.exhibit.live import LiveExhibit, Unavailable, atomic, load
 from malecns_lab.exhibit.venue import wired_profile
 
@@ -87,17 +87,39 @@ class VenueHandoff(unittest.TestCase):
         self.assertFalse(a.snapshot()["current"]["result"]["stopped"])
         self.assertFalse(a.state["halted"]);self.assertFalse((a.simroot/"shutdown").exists())
 
-    def test_preemptibility_is_enforced_on_both_ends(self):
-        a=self.app;self.assertFalse(a._robot_status()[2])
-        self.assertEqual({x["key"] for x in a.snapshot()["catalog"]},{"forward","backward","left","right"})
+    def test_shared_catalog_requires_live_preset_capability_and_same_session(self):
+        a=self.app;self.assertTrue(a._robot_status()[2])
+        self.assertEqual(a.snapshot()["catalog"],MENU)
+        self.assertEqual(len(PRESETS),29)
         rid="a"*32
-        with self.assertRaises(Unavailable):a.submit("wave",rid)
+        with self.assertRaises(Unavailable):a.submit_from_panel("old","wave",rid)
+        for capability in (False,None):
+            atomic(self.link,{**load(self.link),"presets_ready":capability})
+            with self.assertRaises(Unavailable):a.submit("wave",rid)
+        with self.assertRaises(Unavailable):a.submit("idle",rid)
         case=a.simroot/"requests"/rid;case.mkdir()
-        d=dict(decoded="wave",handset_generation=11,intent=intent_for("wave"))
+        d=dict(decoded="idle",handset_generation=11,intent=intent_for("idle"))
         atomic(case/"decision.json",d)
-        with self.assertRaisesRegex(ValueError,"四个方向|方向"):read_robot_decision(a.simroot,rid)
+        with self.assertRaisesRegex(ValueError,"目录"):read_robot_decision(a.simroot,rid)
         atomic(case/"decision.json",dict(decoded="forward"))
         with self.assertRaisesRegex(ValueError,"手柄状态"):read_robot_decision(a.simroot,rid)
+
+    def test_all_tabs_share_backoff_and_connect_does_not_resume_or_dispatch(self):
+        a=self.app
+        self.assertEqual(a.ensure_target()["session"],a.state["session"])
+        self.assertEqual(self.spawn.call_count,1)
+        a.proc=None;a.state.update(sim="off",halted=True)
+        now=100.
+        with patch("time.monotonic",side_effect=lambda:now), patch.object(a,"start_target",side_effect=OSError("offline")) as launch:
+            for delay in (5,10,20,30,30):
+                self.assertEqual(a.ensure_target()["retry_after_ms"],delay*1000)
+                n=launch.call_count
+                for _ in range(3): a.ensure_target()
+                self.assertEqual(launch.call_count,n)
+                now+=delay
+        self.assertEqual(launch.call_count,5)
+        self.assertTrue(a.state["halted"]);self.assertIsNone(a.active)
+        self.assertFalse((a.simroot/"next.json").exists())
 
     def test_takeover_receipt_fences_even_a_fresh_pre_takeover_ready_snapshot(self):
         self.press();a=self.app

@@ -7,10 +7,12 @@ import json
 import re
 from pathlib import Path
 import secrets
+import time
 from urllib.parse import urlsplit, parse_qs
 
 from .drive import DIRECTIONS
-from .agent import VisitorAgent, confirmation
+from .agent import VisitorAgent, action_name, confirmation
+from .agent_policy import choose
 from .live import Unavailable
 from .media import FACES
 
@@ -24,6 +26,7 @@ STATIC={"drive-pad.js":"text/javascript","app.js":"text/javascript","atlas.js":"
 STATIC.update({f"faces/{key}.{ext}":mime for key in FACES for ext,mime in (("mp4","video/mp4"),("png","image/png"))})
 STATIC["cockpit.js"]="text/javascript"
 STATIC["agent-chat.js"]="text/javascript"
+STATIC["agent-confirm.js"]="text/javascript"
 
 class Server(ThreadingHTTPServer):
     daemon_threads=True
@@ -67,8 +70,10 @@ class Handler(BaseHTTPRequestHandler):
             frame=app.camera()
             return self.reply(200,frame,"image/png") if frame else self.reply(503,{"error":"没有可用画面"})
         if url.path=="/api/camera.jpg":
+            start=time.monotonic()
             frame=app.real_camera(parse_qs(url.query).get("session",[""])[0])
-            return (self.reply(200,frame[0],"image/jpeg",{"X-Frame-Ttl-Ms":str(frame[1])})
+            return (self.reply(200,frame[0],"image/jpeg",{"X-Frame-Ttl-Ms":str(frame[1]),
+                        "X-Frame-Work-Ms":str(int((time.monotonic()-start)*1000))})
                     if frame else self.reply(503,{"error":"暂无实时画面"}))
         if url.path=="/api/events":
             try: cursor=int(self.headers.get("Last-Event-ID") or parse_qs(url.query).get("since",["0"])[0])
@@ -120,14 +125,26 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=="/api/agent/chat":
                 state=app.snapshot()
                 answer=self.server.agent.reply(body,state)
-                if "suggest" in answer:
-                    cue=answer.pop("suggest")
+                lang=answer["lang"]
+                if "suggest" in answer or "face" in answer:
+                    cue=answer.pop("suggest",None);face=answer.pop("face",None)
                     try:
-                        app.offer_suggestion(cue,state["seq"])
-                        offered=True
+                        app.claim_agent_turn(body.get("turn"),state["seq"])
+                        if face:
+                            result=app.agent_expression(face,state["session"],state["seq"])
+                            if result["status"]=="preview":
+                                answer["text"]=choose(lang,"已把表情预览发到控制屏。","I sent the expression preview to the control screen.")
+                            else:
+                                answer["text"]=choose(lang,"头屏已接收这次表情请求。","The head display accepted the expression request.")
+                        elif app.mode=="real":
+                            app.offer_suggestion(cue,state["seq"])
+                            answer["text"]=confirmation(cue,lang,True)
+                        else:
+                            app.simulate_agent_action(cue,state["seq"]);label=action_name(cue,lang)
+                            answer["text"]=choose(lang,f"已请仿真里的 X2 试试「{label}」，看控制屏上的反馈吧。",
+                                                  f"I asked the simulated X2 to try “{label}”. Watch the control screen for feedback.")
                     except Unavailable:
-                        offered=False
-                    answer["text"]=confirmation(cue,answer["lang"],offered)
+                        answer["text"]=(confirmation(cue,lang,False) if cue else choose(lang,"这次没有收到头屏确认。","There was no confirmation from the head display."))
                 return self.reply(200,answer)
             if self.path=="/api/agent/dismiss":
                 return self.reply(200,{"dismissed":app.dismiss_suggestion(body.get("id"))})
@@ -138,18 +155,18 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path!="/api/cue" and (not isinstance(key,str) or not re.fullmatch("[a-f0-9]{32}",key)):
                     raise ValueError("无效的按键")
                 if self.path=="/api/renew": return self.reply(200,{"live":app.renew_drive(rid,key,body.get("seq"))})
-                if self.path=="/api/release": return self.reply(200,{"matched":app.release_drive(rid,key)})
+                if self.path=="/api/release": return self.reply(200,{"matched":app.release_drive(rid,key,body.get("cause"))})
                 cue=body.get("cue")
                 if not isinstance(cue,str) or (cue in DIRECTIONS)!=(self.path=="/api/press"):
                     raise ValueError("方向键需要按住")
                 suggestion=body.get("suggestion")
                 if suggestion is not None and (not isinstance(suggestion,str) or not re.fullmatch("[a-f0-9]{32}",suggestion)):
                     raise ValueError("无效的建议")
-                fresh=app.submit(cue,rid,grip=key if self.path=="/api/press" else None,**({"suggestion":suggestion} if suggestion else {}))
+                fresh=app.submit_from_panel(body.get("session"),cue,rid,grip=key if self.path=="/api/press" else None,**({"suggestion":suggestion} if suggestion else {}))
                 return self.reply(202 if fresh else 200,{"request_id":rid,"new":fresh})
             if self.path=="/api/stop": return self.reply(200,{"request_id":app.stop()})
             if self.path=="/api/resume": app.resume(); return self.reply(200,{"ok":True})
-            if self.path=="/api/start": return self.reply(202,{"session":app.start_target()})
+            if self.path in ("/api/connect","/api/start"): return self.reply(202,app.ensure_target())
             return self.reply(404,{"error":"未找到"})
         except Unavailable as e: return self.reply(409,{"error":str(e)})
         except (ValueError,TypeError): return self.reply(400,{"error":"无效的控制请求"})

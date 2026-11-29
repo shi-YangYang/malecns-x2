@@ -5,7 +5,7 @@ English · [简体中文](README.zh-CN.md)
 Control an AgiBot X2 using a fruit fly connectome. A visitor selects an action, the exhibit stimulates the MaleCNS model, and a readout decodes the resulting neural activity. The action goes to the simulator or robot only if the readout matches the request.
 
 - **Control screen:** Hold a direction to move and release to stop. Watch the simulated X2 during development, or see the robot’s front camera and choose a face animation when connected to hardware.
-- **Brain display:** Explore the atlas, neurons and connections, or ask the fly what happened during the last interaction. The guide can open a brain region or suggest a movement; only the player at the control screen can act on that suggestion.
+- **Brain display:** Explore the atlas, neurons and connections, or ask the fly what happened during the last interaction. Pip can open a named neuron, play a face animation, or try an action. Simulation can run directly; physical motion requires confirmation at the control screen.
 
 ## Start the two screens
 
@@ -18,7 +18,9 @@ cp -n .env.example .env
 chmod 600 .env
 ```
 
-In `.env`, set `X2_AGENT_CHAT_URL` (the full HTTPS Chat Completions endpoint), `X2_AGENT_MODEL`, and `X2_AGENT_API_KEY` if your provider requires it. Development, the wired service and the wireless Docker deployment use the same file. Only the [empty template](.env.example) belongs in Git. Leave it blank for offline atlas tours, or configure it for exhibit questions in English or Chinese. Both languages use the same [Chinese persona prompt](src/malecns_lab/exhibit/prompts/guide.zh-CN.txt).
+In `.env`, set `X2_AGENT_CHAT_URL` (the full HTTPS Chat Completions endpoint), `X2_AGENT_MODEL`, and `X2_AGENT_API_KEY` if your provider requires it. Development, the wired service and the wireless Docker deployment use the same file. Only the [empty template](.env.example) belongs in Git. Pip uses LangGraph; the cloud model must support Chat Completions with automatic function calling. Leave the file blank to use explicit offline requests such as “Open DNd01” or “Play starry eyes”. In an existing development environment, install the new dependency with `.venv/bin/python -m pip install -e .`. Both languages use the same [Chinese persona prompt](src/malecns_lab/exhibit/prompts/guide.zh-CN.txt).
+
+Physical motion opens a control-screen dialog naming the action, with a **60-second countdown**. Tap Execute for a gesture; hold to move and release to stop for directions. Cancellation, expiry and handset takeover never start a pending action. Head-display animations do not move the body and need no motion confirmation.
 
 ### Development: official MuJoCo simulator
 
@@ -41,7 +43,7 @@ One x86-64 Ubuntu mini PC drives two separate touchscreens. The CPU runs the neu
 
 Install Chrome or Chromium **on the Ubuntu host**. The deployment script starts the service, not the browser. Open one page on each screen manually; automatic dual-screen Kiosk startup is not included.
 
-At opening time, use the original handset to stand the X2 upright, then tap **Start** once it is steady. Visitors can drive in four directions; the handset takes priority. Face animations are separate from motion. All 29 body presets are reserved for simulation and supervised hardware commissioning (`--mode real`). Check the wireless receiver, camera and handset takeover on site before admitting visitors.
+At opening time, use the original handset to stand the X2 upright, then open the control screen. It connects automatically, retrying after 5, 10 and 20 seconds, then every 30 seconds. Both modes offer four directions, 29 body presets and face animations. Reconnecting never replays an action. A preset already playing on the X2 may finish after the wireless link drops. Check the wireless receiver, camera and handset takeover on site before admitting visitors.
 
 [Hardware, wiring and opening procedure](docs/展厅部署.md) · [Offline kit and one-command deployment](docs/展厅部署.md#一键部署) · [SDK capabilities and simulation coverage](docs/X2-SDK能力清单.md) (guides in Chinese)
 

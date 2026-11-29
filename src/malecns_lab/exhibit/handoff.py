@@ -141,9 +141,8 @@ class PhysicalFeedback:
         self.wire_profile, self.profile_ok = wire_profile, False
         self.rc = RcNeutral()
         self.retired = RetiredSource(retired_proof)
-        self.rc_timeout = 1000
-        self.rc_priority = None
-        self.require_rc_priority = False
+        self.rc_timeout = SOURCE_TIMEOUT_MS
+        self.rc_priority = None  # MC reports a priority only for the selected source.
         self.stand_since = self.still_since = None
 
     def _new(self, key, msg):
@@ -191,6 +190,7 @@ class PhysicalFeedback:
             self.profile_ok = matched
             self.rc.invalidate()
             self.rc_priority = None
+            self.rc_timeout = SOURCE_TIMEOUT_MS
             self.mc = self.odom = self.stand_since = self.still_since = None
             self.retired.since = self.retired.last = None
             self.stamps.clear()
@@ -274,7 +274,7 @@ class PhysicalFeedback:
             return "等待单台 X2 的新鲜运控和腿部里程计反馈"
         m = self.mc[1]
         if gate == "await_owner": gate = "drive_start" if self.owns() else "standby"
-        if gate not in ("standby","drive_start","drive","drive_settle","preset"): return "未知实机请求"
+        if gate not in ("standby","drive_start","drive","drive_settle","preset","preset_playback"): return "未知实机请求"
         passive = gate in ("drive_start", "drive_settle") and self.owns() and not idle
         locomotion = not idle and (passive or gate == "drive") and self.owns()
         fsm = fsm_state(m)
@@ -289,22 +289,27 @@ class PhysicalFeedback:
         if prior:
             why = self.retired.reason(src)
             if why: return why
-        if src.name == "rc" and not SDK_PRIORITY < src.priority <= 100: return "未确认遥控器优先级"
-        if self.require_rc_priority and not (self.rc_priority is not None and SDK_PRIORITY < self.rc_priority <= 100):
-            return "等待现场确认手柄优先权"
+        # A fresh session need not have seen the handset *selected*. Its actual
+        # dated, neutral input is still required below, as is proof for a retired
+        # source above. A known priority conflict remains a veto.
+        if self.rc_priority is not None and not SDK_PRIORITY < self.rc_priority <= 100:
+            return "手柄优先级与展台冲突，动作未开放"
         if self.owns() and (src.priority, src.timeout) != (SDK_PRIORITY, SOURCE_TIMEOUT_MS):
             return "本场控制源优先级或超时与登记不符"
         if not 0 < self.rc_timeout <= 10000: return "未确认遥控器的超时配置"
         why = self.rc.reason(stamp_ns(m), self.rc_timeout)
         if why: return why
-        if gate != "standby" and not self.owns():
+        # Playback is observation after an admitted, non-interrupting one-shot. Unlike
+        # velocity, the factory player doesn't acquire the locomotion input source.
+        if gate not in ("standby","preset_playback") and not self.owns():
             return "预设需要本场已确认的控制源" if gate == "preset" else "本场未持有速度控制权"
-        if (idle or gate != "preset") and m.motion_status.player_state.value != 0:
+        if (idle or gate not in ("preset","preset_playback")) and m.motion_status.player_state.value != 0:
             return "等待机器人结束当前动作"
         if gate == "drive" and not self.moving_confirmed():
             return "未收到行走运行确认，不续发速度"
         still_for = SOURCE_TIMEOUT_MS/1000. + .20 if prior else STILL_FOR
-        if (idle or prior) and (not self.stationary() or self.still_since is None or self.stand_since is None
+        if gate=="preset_playback" and not self.stationary(): return "预设期间底盘未停稳"
+        if (idle or (prior and gate!="preset_playback")) and (not self.stationary() or self.still_since is None or self.stand_since is None
                      or min(self.mc[0]-self.stand_since, self.odom[0]-self.still_since) < still_for):
             return "等待机器人持续站稳"
         return None

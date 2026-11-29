@@ -49,7 +49,6 @@ def check(args):
     if get_rmw_implementation_identifier()!="rmw_fastrtps_cpp": raise RuntimeError("实机 DDS 不匹配")
     runs=args.venue_state_dir.resolve() if args.venue_state_dir else Path(__file__).resolve().parents[1]/"runs"
     fb=PhysicalFeedback(retired_proof=lambda name: reaped_source(runs, name), wire_profile=WireProfile.read(runs))
-    fb.require_rc_priority=args.venue_state_dir is not None
     rclpy.init(args=[]);node=None
     try:
         node=rclpy.create_node("malecns_status_"+str(time.monotonic_ns()%1000000000),enable_rosout=False,start_parameter_services=False)

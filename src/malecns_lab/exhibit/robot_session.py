@@ -50,6 +50,7 @@ class RobotSession:
         self.seen = set()
         self.case = self.permit = None
         self.gate = "standby"
+        self.venue=load(root/"bridge_registration.json").get("environment")=="production"
         self.epoch = None
         self.press_generation = None
         self.reported_ready=False;self.reported_generation=None
@@ -73,7 +74,7 @@ class RobotSession:
                 why = why or "手柄或运控状态已变更，本次按住已结束"
             atomic(self.root/"link.json",dict(mode="real",session=self.sid,t=now,ready=not why,
                    reason=why,handset_generation=gen,
-                   presets_ready=self.case is None and not why and self.link.owns()))
+                   presets_ready=self.case is None and not why and (self.venue or self.link.owns())))
             self.reported_ready,self.reported_generation=not why,gen
             self.last_status = now
 
@@ -246,10 +247,12 @@ class RobotSession:
     def gesture(self, key, d):
         row=PRESETS[key]; names=[j["joint"] for j in row["feedback"]]
         baseline=[p for p,_ in self.link.joint_values(names)]
-        self.before_send(d)
-        reply=self.link.preset(row)
+        with self.tx_fence():
+            self.before_send(d)
+            reply=self.link.preset(row)  # interrupt=False; never replace an existing performance.
+        self.gate="preset_playback" if self.venue else "preset"
         started=self.clock(); limit=started+row["duration_ms"]/1000+8
-        cancel=None; cancel_at=None; interrupted_at=None; playing=moved=False; quiet=None
+        cancel=None; cancel_at=None; interrupted_at=None; playing=moved=False; quiet=None; stop_requested=False
         def matches(m):
             return (m.control_area.value==row["area"] and m.type.value==1 and
                     Path(m.motion).name in (str(row["motion"]),row["asset"],Path(row["asset"]).stem))
@@ -257,18 +260,24 @@ class RobotSession:
             nonlocal cancel,cancel_at
             if cancel_at is None:
                 mc=self.link.mc[1] if self.link.mc else None
-                if (not self.may_stop_own_command() or not mc
-                        or (mc.motion_status.player_state.value in (1,2) and not matches(mc.motion_status))):
-                    raise RuntimeError("控制源或播放器已变更，未中断其他动作")
-                if reply.done() and reply.result().response.header.code!=0:
-                    raise RuntimeError("真机未接受预设")
+                ack=reply.result().response if reply.done() else None
+                if (not self.may_stop_own_command() or not mc or self.link.mc[0]<=started
+                        or mc.motion_status.player_state.value not in (1,2) or not matches(mc.motion_status)
+                        or not ack or ack.header.code!=0 or ack.state.value!=400 or not ack.task_id):
+                    raise RuntimeError("展台已停发，未确认原厂动作中止")
                 cancel_at=self.clock()   # never send an interrupt twice, even on timeout
                 cancel=self.link.preset(row,cancel=True)
         try:
             while self.clock()<limit:
                 self.tick()
                 self.check_handset()
-                if self.end() and cancel_at is None: interrupt()
+                if self.end() and cancel_at is None:
+                    if self.venue:
+                        # The player's interrupt targets a body area, not this task ID.
+                        # Never interrupt someone else's performance on the public console.
+                        stop_requested=True
+                        if not self.alive(): raise RuntimeError("连接已结束，未确认原厂动作停稳")
+                    else: interrupt()
                 self.guard()
                 for future,since in ((reply,started),(cancel,cancel_at)):
                     if future is None: continue
@@ -297,11 +306,12 @@ class RobotSession:
                         and self.link.mc[0]>interrupted_at) or (cancel_at is None and playing and moved)):
                     if quiet is None: quiet=self.clock()
                     if self.clock()-quiet>=.5:
-                        return result("stopped" if cancel is not None else "completed","播放器已结束，关节已停稳。")
+                        return result("stopped" if stop_requested or cancel is not None else "completed",
+                                      "播放器已结束，关节已停稳。")
                 else: quiet=None
             raise RuntimeError("未确认真机预设结束")
         except BaseException:
-            if self.may_stop_own_command():
+            if not self.venue and self.may_stop_own_command():
                 interrupt()  # scoped to this source and area; no mode switch or global stop
                 self.link.spin()
             raise
@@ -311,7 +321,7 @@ class RobotSession:
         self.case=case
         key=d["decoded"]
         self.permit=DrivePermit(case,rid) if key in DIRECTIONS else None
-        self.gate="preset" if key in PRESETS else "standby"
+        self.gate="preset" if key in PRESETS and not self.venue else "standby"
         self.epoch=self.link.rc.epoch
         self.press_generation=d["handset_generation"]
         self.last_sample=-math.inf

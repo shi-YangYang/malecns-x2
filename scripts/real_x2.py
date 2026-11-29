@@ -19,7 +19,6 @@ def main(root):
         production=reg.get("environment")=="production"
         if production: bind_wired_dds(root.parent.parent,root)
         link=RobotLink(sid, root.parent.parent)
-        link.require_rc_priority=production
         try:
             session=RobotSession(root,sid,link)
             def stop(*_):
