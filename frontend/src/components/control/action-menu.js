@@ -1,4 +1,4 @@
-import { $, text } from '../../shared/dom.js';
+import { $ } from '../../shared/dom.js';
 import { icon } from '../shared/icons.js';
 
 export function createActionMenu() {
@@ -27,174 +27,62 @@ export function createActionMenu() {
     3017: 'clap',
     3031: 'wave',
   };
-  let pickerLife;
-  function mountPresetPicker(groups, filter) {
-    const trigger = $('presetGroup'),
-      list = $('presetOptions'),
-      root = trigger.parentElement;
+  let tabsLife;
+  function mountCategoryTabs(groups, filter) {
+    const rail = $('presetOptions'), panel = $('presetActions');
     const entries = [['featured', '精选动作'], ...groups.map((g) => [g, g])];
-    // One list and one selection, whether it is an inline arcade selector or a popup.
-    pickerLife?.abort();
-    pickerLife = new AbortController();
-    const events = { signal: pickerLife.signal },
-      wide = matchMedia('(min-width:1280px)');
-    let selected = 0,
-      inline;
-    const options = entries.map(([, name], i) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'picker-option';
-      b.setAttribute('role', 'option');
-      b.setAttribute('aria-selected', String(i === selected));
-      b.append(document.createTextNode(name), icon('check'));
-      return b;
+    tabsLife?.abort();
+    tabsLife = new AbortController();
+    const events = { signal: tabsLife.signal };
+    let selected = 0;
+    const tabs = entries.map(([, name], i) => {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'picker-option';
+      tab.id = 'preset-category-' + i;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-controls', panel.id);
+      tab.setAttribute('aria-selected', String(i === 0));
+      tab.tabIndex = i === 0 ? 0 : -1;
+      tab.textContent = name;
+      return tab;
     });
-    list.replaceChildren(...options);
-    trigger.disabled = !groups.length;
-    function tabStop(i) {
-      options.forEach((b, j) => {
-        b.tabIndex = inline && j === i ? 0 : -1;
-      });
-    }
-    function layout() {
-      const next = wide.matches && entries.length > 1 && entries.length <= 4;
-      if (next === inline) return;
-      const hadFocus = root.contains(document.activeElement);
-      inline = next;
-      root.toggleAttribute('data-inline', inline);
-      root.classList.remove('opens-up');
-      // Enter the new layout at the committed selection, without sliding across axes.
-      list.removeAttribute('data-glide');
-      list.style.setProperty('--choice-index', selected);
-      trigger.hidden = inline;
-      list.hidden = list.inert = !inline;
-      list.style.removeProperty('max-height');
-      trigger.setAttribute('aria-expanded', 'false');
-      list.setAttribute('aria-orientation', inline ? 'horizontal' : 'vertical');
-      tabStop(selected);
-      if (hadFocus) (inline ? options[selected] : trigger).focus({ preventScroll: true });
-    }
-    function place() {
-      if (inline || list.hidden) return;
-      const r = trigger.getBoundingClientRect(),
-        p = root.closest('.pad').getBoundingClientRect();
-      const below = Math.min(innerHeight, p.bottom) - r.bottom - 12,
-        above = r.top - Math.max(0, p.top) - 12;
-      const up = below < list.scrollHeight + 2 && above > below;
-      root.classList.toggle('opens-up', up);
-      list.style.maxHeight = Math.max(0, up ? above : below) + 'px';
-    }
-    function open() {
-      if (inline) return;
-      list.removeAttribute('data-glide');
-      list.hidden = list.inert = false;
-      trigger.setAttribute('aria-expanded', 'true');
-      place();
-      options[selected].focus({ preventScroll: true });
-      options[selected].scrollIntoView({ block: 'nearest' });
-    }
-    function close(restore = false) {
-      if (inline || list.hidden) return;
-      trigger.setAttribute('aria-expanded', 'false');
-      if (restore) trigger.focus({ preventScroll: true });
-      list.hidden = list.inert = true;
-    }
-    function choose(i) {
-      if (i < 0 || list.inert) return;
-      if (i === selected) {
-        tabStop(i);
-        close(true);
-        return;
+    function choose(i, focus = false) {
+      if (!tabs[i]) return;
+      if (selected !== i) {
+        tabs[selected].tabIndex = -1;
+        tabs[selected].setAttribute('aria-selected', 'false');
+        selected = i;
+        tabs[i].tabIndex = 0;
+        tabs[i].setAttribute('aria-selected', 'true');
+        rail.setAttribute('data-glide', '');
+        rail.style.setProperty('--choice-index', i);
+        panel.setAttribute('aria-labelledby', tabs[i].id);
+        filter(entries[i][0], true);
       }
-      options[selected].setAttribute('aria-selected', 'false');
-      selected = i;
-      options[i].setAttribute('aria-selected', 'true');
-      tabStop(i);
-      list.setAttribute('data-glide', '');
-      list.style.setProperty('--choice-index', i);
-      const [key, name] = entries[i];
-      text('groupName', name);
-      trigger.setAttribute('aria-label', '选择动作分类：' + name);
-      filter(key, true);
-      close(true);
+      if (focus) tabs[i].focus({preventScroll: true});
+      if (rail.scrollWidth > rail.clientWidth) tabs[i].scrollIntoView({block:'nearest',inline:'nearest'});
     }
-    trigger.addEventListener('click', () => (list.hidden ? open() : close(true)), events);
-    trigger.addEventListener(
-      'keydown',
-      (e) => {
-        if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
-          e.preventDefault();
-          open();
-        }
-      },
-      events,
-    );
-    list.addEventListener(
-      'keydown',
-      (e) => {
-        const i = options.indexOf(document.activeElement),
-          n = options.length;
-        if (i < 0) return;
-        if (!inline && e.key === 'Escape') {
-          e.preventDefault();
-          close(true);
-          return;
-        }
-        if (e.key === 'Tab') {
-          if (!inline) close(true);
-          return;
-        }
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          choose(i);
-          return;
-        }
-        const next = {
-          Home: 0,
-          End: n - 1,
-          [inline ? 'ArrowRight' : 'ArrowDown']: (i + 1) % n,
-          [inline ? 'ArrowLeft' : 'ArrowUp']: (i + n - 1) % n,
-        }[e.key];
-        if (next !== undefined) {
-          e.preventDefault();
-          tabStop(next);
-          options[next].focus({ preventScroll: inline });
-        }
-      },
-      events,
-    );
-    list.addEventListener(
-      'click',
-      (e) => choose(options.indexOf(e.target.closest('[role="option"]'))),
-      events,
-    );
-    document.addEventListener(
-      'pointerdown',
-      (e) => {
-        if (!root.contains(e.target)) close();
-      },
-      events,
-    );
-    root.addEventListener(
-      'focusout',
-      (e) => {
-        if (!root.contains(e.relatedTarget)) {
-          close();
-          tabStop(selected);
-        }
-      },
-      events,
-    );
-    wide.addEventListener('change', layout, events);
-    window.addEventListener('resize', place, events);
-    layout();
-    filter(entries[selected][0]);
+    rail.removeAttribute('data-glide');
+    rail.style.setProperty('--choice-index', 0);
+    rail.replaceChildren(...tabs);
+    panel.setAttribute('aria-labelledby', tabs[0].id);
+    rail.addEventListener('click', (e) => choose(tabs.indexOf(e.target.closest('[role="tab"]'))), events);
+    rail.addEventListener('keydown', (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const i = tabs.indexOf(e.target), n = tabs.length;
+      if (i < 0) return;
+      const j = {Home:0, End:n-1, ArrowLeft:(i+n-1)%n, ArrowRight:(i+1)%n}[e.key];
+      if (j === undefined) return;
+      e.preventDefault();
+      choose(j, true);
+    }, events);
+    filter(entries[0][0]);
   }
   let menuInstance = null;
   // The gesture picker keeps focus-only arrow navigation and single-click activation.
   function bindPresetNavigation(grid) {
     if (!grid) return;
-    grid.setAttribute('role', 'group');
     grid.setAttribute('aria-description', '方向键选择，回车或空格执行。');
     grid.addEventListener('keydown', (e) => {
       const directions = {
@@ -266,7 +154,7 @@ export function createActionMenu() {
       );
       const presets = entries.filter((a) => a.group !== '基础动作'),
         buttons = new Map(presets.map((a) => [a.key, button(a, false)]));
-      mountPresetPicker(groups, (group, changed = false) => {
+      mountCategoryTabs(groups, (group, changed = false) => {
         grid.toggleAttribute('data-reveal', changed);
         const all =
           group === 'featured'

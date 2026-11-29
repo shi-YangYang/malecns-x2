@@ -1,4 +1,4 @@
-import {cameraFrame} from '../../api/exhibit-client.js';
+import {cameraFrame, FaceRequestError} from '../../api/exhibit-client.js';
 import {message} from '../shared/message.js';
 
 // Connect-only scheduler. Render/SSE events, multiple visibility changes and a slow
@@ -74,11 +74,13 @@ export function setupCockpit(post){
         await playPreview(item);
       }else if(response.status==='accepted'&&state.mode==='real'){
         message.success('头屏已接收「'+item.label+'」。', {key:'face'});
-      }else throw Error();
-    }catch{
+      }else throw new FaceRequestError();
+    }catch(error){
       if(ticket===faceEpoch && tab==='faces'){
         if(!preview.hidden)closePreview();
-        message.error(state.mode==='real'?'未收到头屏确认。':'表情预览暂不可用。', {key:'face'});
+        const notice=state.mode!=='real'?'表情预览暂不可用。':
+          error instanceof FaceRequestError?error.message:'表情状态未知，请先看一下机器人头屏。';
+        message.error(notice, {key:'face'});
       }
     }
     finally{if(ticket===faceEpoch){faceBusy=false;syncKeys();}}

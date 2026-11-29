@@ -1,0 +1,15 @@
+[Unit]
+Description=Read-only X2 motion-board publisher verifier
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -B %h/.local/share/malecns-x2/writer-witness/scripts/pc2_verify_publishers.py
+UMask=0077
+NoNewPrivileges=yes
+Restart=always
+RestartSec=4
+
+[Install]
+WantedBy=default.target

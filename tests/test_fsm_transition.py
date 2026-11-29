@@ -55,7 +55,9 @@ class RecordedDrive(unittest.TestCase):
         for row in FRAMES:
             if row[0]<0: link.frame(row)
         link.ms=0;td=tempfile.TemporaryDirectory();self.addCleanup(td.cleanup)
-        root=Path(td.name);s=RobotSession(root,"sid",link,clock=link.clock)
+        root=Path(td.name)
+        (root/"bridge_registration.json").write_text(json.dumps({"environment":"production"}))
+        s=RobotSession(root,"sid",link,clock=link.clock)
         s.case=root/"request";s.case.mkdir();s.epoch=link.rc.epoch
         s.press_generation=link.rc.handset_generation
         s.end=lambda: "release" if link.ms>=release else None

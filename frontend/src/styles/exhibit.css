@@ -112,28 +112,12 @@ body[data-view="display"]{
   transform:translate(var(--choice-x),var(--choice-y))
 }
 
-.selection-rail{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0 10px;margin-top:clamp(14px,2.8vh,30px);border-bottom:1px solid var(--deck-edge)}
-.picker-caption{color:var(--deck-muted);font-size:clamp(.81rem,.92vw,1.08rem);font-weight:600}
-.preset-picker{position:relative;max-width:77%;z-index:4}
-.picker-key{--cap-face:linear-gradient(#203c58,#182d43);--cap-glyph:var(--signal);--cap-rim:#42678b;--cap-side:#0c1b2b;--key-gap:.45em;--key-pad:5px 11px;max-width:100%;font-size:clamp(.85rem,.97vw,1.07rem)}
-.picker-key .icon{width:15px;height:15px;transition:transform .12s}.picker-key[aria-expanded="true"] .icon{transform:rotate(180deg)}
-.preset-options{position:absolute;display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(44px,1fr);align-content:start;top:calc(100% + 9px);right:0;width:max-content;min-width:max(100%,11rem);max-width:75vw;max-height:48vh;overflow:auto;overscroll-behavior:contain;padding:5px;border:1px solid #375b7b;border-radius:12px;background:#142337;box-shadow:0 12px 30px #020913a8}
-.preset-picker:not([data-inline]) .preset-options{--choice-x:0px;--choice-y:calc(var(--choice-index) * 100%)}
-.preset-options::before{border-radius:7px;background:#1c3954;box-shadow:inset 3px 0 var(--signal)}
-.opens-up .preset-options{top:auto;bottom:calc(100% + 6px)}
-.picker-option{display:flex;align-items:center;justify-content:space-between;gap:.75rem;min-width:0;width:100%;min-height:44px;margin:0;padding:6px 10px;border:0;border-radius:7px;color:#c9d9e9;background:transparent;box-shadow:none;text-align:start;font-weight:600;font-size:.95rem}
-.picker-option .icon{width:16px;height:16px;visibility:hidden}.picker-option[aria-selected="true"] .icon{visibility:visible}
-.picker-option[aria-selected="true"]{background:transparent;color:#b1f4ff;font-weight:730}
+/* Use the same touch tabs at every kiosk width; never swap them for a dropdown. */
+.preset-options{--choice-gap:2px;position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max(44px,4.5em),1fr);gap:var(--choice-gap);min-width:0;width:100%;overflow-x:auto;overscroll-behavior-inline:contain;margin:0;padding:0;border-bottom:1px solid var(--deck-edge);font-size:clamp(.78rem,.92vw,.99rem)}
+.preset-options::before{border-radius:6px 6px 0 0;background:linear-gradient(90deg,#28a8ff,#66e4ff) center bottom/76% 3px no-repeat,linear-gradient(0deg,#3596ed22,transparent 84%)}
+.picker-option{position:relative;display:grid;place-items:center;min-width:0;min-height:46px;width:100%;margin:0;padding:5px 1px 8px;border:0;border-radius:2px;background:transparent;box-shadow:none;color:#d8e7ed;white-space:nowrap;font:inherit;font-weight:600}
+.picker-option[aria-selected="true"]{background:transparent;color:#9ceeff;font-weight:730}
 .picker-option:focus-visible{outline-offset:-3px}.picker-option:active{background:#284b68}
-.selection-rail:has(.preset-picker[data-inline]){padding:0;margin-top:clamp(16px,2.8vh,30px);border:0}
-.selection-rail:has(.preset-picker[data-inline])>.picker-caption{display:none}
-.preset-picker[data-inline]{width:100%;max-width:none}
-.preset-picker[data-inline] .preset-options{--choice-gap:2px;position:relative;inset:auto;display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-rows:auto;grid-auto-flow:column;gap:var(--choice-gap);width:100%;min-width:0;max-width:none;max-height:none;overflow:visible;padding:0;background:transparent;border:0;border-bottom:1px solid var(--deck-edge);border-radius:0;box-shadow:none}
-.preset-picker[data-inline] .preset-options::before{bottom:-1px;border-radius:6px 6px 0 0;background:linear-gradient(90deg,#28a8ff,#66e4ff) center bottom/76% 3px no-repeat,linear-gradient(0deg,#3596ed22,transparent 84%);box-shadow:none}
-.preset-picker[data-inline] .picker-option{position:relative;color:#d8e7ed;justify-content:center;min-height:46px;padding:5px 1px 8px;border-radius:2px;white-space:nowrap;font-size:clamp(.78rem,.92vw,.99rem)}
-.preset-picker[data-inline] .picker-option .icon{display:none}
-.preset-picker[data-inline] .picker-option[aria-selected="true"]{background:transparent;color:#9ceeff}
-.preset-picker[data-inline] .picker-option:focus-visible{outline-offset:-3px}
 
 /* Recessed circular switches use the same sapphire resin as the D-pad.
    The cap and pictogram travel together; captions and hit boxes never move. */
@@ -436,7 +420,7 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
 @media(min-width:1700px){:root,[data-theme="dark"]{--pico-font-size:110%}}
 @media(max-height:620px) and (min-width:801px){
   .play-layout{--gutter:clamp(12px,1.35vw,22px)}.session-slot{min-height:44px}.transport{gap:6px;padding-top:6px}
-  .selection-rail{margin-top:12px;padding:6px 0}.gesture-grid{--puck:clamp(48px,10vh,62px);grid-auto-rows:calc(var(--puck) + 36px);gap:5px;margin-top:9px;padding:6px 4px}
+  .gesture-grid{--puck:clamp(48px,10vh,62px);grid-auto-rows:calc(var(--puck) + 36px);gap:5px;margin-top:9px;padding:6px 4px}
   .preset-choice>.key-face{gap:5px}
   .scene-caption{--inset:12px}.fly-window{width:90px}
 }
@@ -460,14 +444,13 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
 }
 @media(forced-colors:active){
   :is(.finder-kinds,.preset-options)::before{border:2px solid Highlight;background:transparent;box-shadow:none}
-  .preset-picker[data-inline] .preset-options::before{border:0;border-bottom:3px solid Highlight;background:transparent}
+  .preset-options::before{border:0;border-bottom:3px solid Highlight;background:transparent}
   .rocker-shell{display:none}.arcade-key>.key-face{border-color:ButtonText;box-shadow:none}.arcade-key:is(:disabled,[aria-disabled="true"]:not(.chosen):not([data-held]))>.key-face{border-color:GrayText;color:GrayText}
   .preset-choice>.key-face::before{border:2px solid ButtonText;background:ButtonFace;box-shadow:none}.preset-choice:disabled>.key-face::before,.preset-choice[aria-disabled="true"]:not(.chosen)>.key-face::before{border-color:GrayText}
   .arcade-key.chosen>.key-face::after{background:Highlight;forced-color-adjust:none}
 }
 @media(prefers-reduced-motion:no-preference){
   :is(.finder-kinds,.preset-options)[data-glide]::before{transition:transform 260ms cubic-bezier(.22,.74,.2,1)}
-  .preset-picker:not([data-inline]) .preset-options[data-glide]::before{transition-duration:150ms}
   /* These are visual transitions, not locks. Native close(), hidden, inert
      and focus restoration take effect before the last painted frame. */
   @supports (transition-behavior:allow-discrete){
@@ -486,13 +469,6 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
     #credits article{transform:translateY(8px) scale(.985);transition:transform 165ms var(--surface-ease)}
     #credits[open] article{transform:none}
 
-    .preset-picker:not([data-inline]) .preset-options{
-      --menu-away:translateY(-6px);opacity:1;transform:none;
-      transition:opacity 160ms ease,transform 160ms cubic-bezier(.2,.78,.22,1),display 160ms allow-discrete
-    }
-    .preset-picker.opens-up .preset-options{--menu-away:translateY(6px)}
-    .preset-picker:not([data-inline]) .preset-options[hidden]{opacity:0;transform:var(--menu-away);pointer-events:none}
-
     .lens-tooltip,.lens-link-card{opacity:1;transition:opacity 115ms ease,display 115ms allow-discrete}
     .lens-link-card{transform:none;transform-origin:top left;transition:opacity 155ms ease,transform 155ms cubic-bezier(.2,.78,.22,1),display 155ms allow-discrete}
     .lens-tooltip[hidden],.lens-link-card[hidden]{opacity:0;pointer-events:none}
@@ -504,7 +480,6 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
       :is(#regionFinder,#brainGuide,#credits)[open]{opacity:0;transform:var(--surface-away,none)}
       :is(#regionFinder,#brainGuide)[open]::backdrop{opacity:0}
       #credits[open] article{transform:translateY(8px) scale(.985)}
-      .preset-picker:not([data-inline]) .preset-options:not([hidden]){opacity:0;transform:var(--menu-away)}
       .lens-tooltip:not([hidden]),.lens-link-card:not([hidden]){opacity:0}
       .lens-link-card:not([hidden]){transform:translateY(5px) scale(.985)}
     }
@@ -536,7 +511,6 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
 .bank-switch>button{margin:0;min-height:44px;padding:4px 9px;border:0;border-radius:7px;background:transparent;color:#a8bed4;font-size:1rem;font-weight:680;box-shadow:none}
 .bank-switch>button[aria-pressed=true]{color:#edfcff}
 .shelf{min-height:0;min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr)}
-.pilot-bank .selection-rail,.pilot-bank .selection-rail:has(.preset-picker[data-inline]){margin:0;padding:0;border:0}
 .pilot-bank .gesture-grid{--puck:clamp(44px,7.5vh,82px);grid-auto-rows:calc(var(--puck) + 32px);gap:8px;align-self:stretch;margin:0;padding:6px 3px}
 .pilot-bank .preset-choice{font-size:clamp(.85rem,1vw,1.1rem)}
 .pilot-bank .preset-choice>.key-face{gap:5px}

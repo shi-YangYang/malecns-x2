@@ -26,7 +26,13 @@ class WireProfile:
             if (p.resolve() != p or not stat.S_ISREG(s.st_mode) or s.st_uid != os.getuid()
                     or s.st_mode & 0o077 or s.st_size > 4096):
                 return None
-            v = json.loads(p.read_bytes())
+            return cls.parse(json.loads(p.read_bytes()))
+        except (OSError, ValueError, RuntimeError):
+            return None
+
+    @classmethod
+    def parse(cls, v):
+        try:
             if v["profile"] != PROFILE: return None
             ends = []
             for key, typ in zip(("mc", "odom"), TYPES):
@@ -39,7 +45,7 @@ class WireProfile:
                     or ends[0][2] == ends[1][2]):
                 return None
             return cls(tuple(ends))
-        except (OSError, KeyError, TypeError, ValueError, RuntimeError):
+        except (KeyError, TypeError, ValueError):
             return None
 
     def matches(self, node):

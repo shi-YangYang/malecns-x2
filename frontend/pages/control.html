@@ -28,16 +28,8 @@
         </div>
       </div>
       <div id="gestureShelf" class="shelf">
-    <div class="selection-rail">
-      <span class="picker-caption" aria-hidden="true">动作分类</span>
-      <div class="preset-picker">
-        <button id="presetGroup" class="arcade-key picker-key" type="button" aria-label="选择动作分类：精选动作" aria-haspopup="listbox" aria-expanded="false" aria-controls="presetOptions" disabled>
-          <span class="key-face"><span id="groupName">精选动作</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-chevron"></use></svg></span>
-        </button>
-        <div id="presetOptions" class="preset-options" role="listbox" aria-label="动作分类" hidden></div>
-      </div>
-    </div>
-        <div class="gesture-grid" id="presetActions" role="group" aria-labelledby="gestureTab"></div>
+        <div id="presetOptions" class="preset-options" role="tablist" aria-label="动作分类"></div>
+        <div class="gesture-grid" id="presetActions" role="tabpanel" aria-label="肢体动作"></div>
       </div>
       <div id="faceShelf" class="shelf" hidden>
         <div id="faceActions" class="face-grid" role="group" aria-label="头屏表情"></div>

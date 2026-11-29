@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+from malecns_lab.exhibit.boot_identity import BootWireProfile
 from malecns_lab.exhibit.live import atomic, load
 from malecns_lab.exhibit.media_ros import media_lane
 from malecns_lab.exhibit.pc2_board import board_environment, closed_receipt, serve_peer
@@ -22,7 +23,7 @@ def sdk_worker(cfg,root):
         if (root.parent.parent!=cfg["state_dir"] or r.get("transport")!="pc2-local" or
                 r["environment"]!="production" or r["graph_sha256"]!=cfg["graph_sha256"]):
             raise ValueError("不是 PC2 本地的展厅会话")
-        link=RobotLink(sid,cfg["state_dir"])
+        link=RobotLink(sid,cfg["state_dir"],wire_profile=BootWireProfile())
         try:
             session=RobotSession(root,sid,link,tx_fence=lambda:tx_lock(root))
             def stop(*_): session.running=False

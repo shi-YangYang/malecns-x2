@@ -12,7 +12,7 @@ from .contract import PRESETS, intent_for, qualified
 from .drive import DIRECTIONS, LEASE_SECONDS
 from .handoff import HANDSET_TAKEOVER
 from .live import atomic, load
-from .mc_profile import WireProfile
+from .boot_identity import enrollment
 from .pc2_wire import ident, MAX_HOLD, ROUND, LINK_WINDOW, exchange, tx_lock
 from .robot_link import check_environment
 from .session_history import exit_receipt
@@ -40,8 +40,9 @@ def board_environment(cfg):
             b"Jetson Orin NX" not in board_model()):
         raise ValueError("需要已核验的 X2 PC2 Orin NX 运行环境")
     check_environment()
+    enrollment()  # Pin required; a late certificate or ROS writer gates motion, not the listener.
     if (os.getenv("ROS_DOMAIN_ID","0")!="0" or os.getenv("ROS_DISCOVERY_SERVER")
-            or not ident(cfg["graph_sha256"],64) or WireProfile.read(cfg["state_dir"]) is None):
+            or not ident(cfg["graph_sha256"],64)):
         raise ValueError("PC2 的运控发布端、模型指纹或 DDS 域未核验")
     profiles={Path(os.environ[k]).resolve() for k in ("FASTRTPS_DEFAULT_PROFILES_FILE","FASTDDS_DEFAULT_PROFILES_FILE") if os.getenv(k)}
     if len(profiles)!=1: raise ValueError("PC2 需要唯一的机内 Fast DDS 配置")

@@ -423,7 +423,7 @@ class Deadline(unittest.TestCase):
             with (patch("platform.system",return_value="Linux"),patch("platform.machine",return_value="aarch64"),
                   patch.object(Path,"read_bytes",return_value=b"NVIDIA Jetson Orin NX"),
                   patch("malecns_lab.exhibit.pc2_board.check_environment"),
-                  patch("malecns_lab.exhibit.pc2_board.WireProfile.read",return_value=True),
+                  patch("malecns_lab.exhibit.pc2_board.enrollment",return_value=True),
                   patch.dict(os.environ,{"FASTRTPS_DEFAULT_PROFILES_FILE":str(p)},clear=True)):
                 p.write_text(xml);board_environment(cfg)
                 for bad in (xml.replace("10.0.1.41",cfg["ip"]),xml.replace(">false<",">true<"),

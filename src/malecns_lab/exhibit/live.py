@@ -225,7 +225,8 @@ class LiveExhibit:
         extra = {"real_presets_ready": presets_ready} if self.mode=="real" else {}
         if self.pc2_client: extra["wireless_connected"]=wireless_connected
         self.state.update(extra)
-        self._event("system",target_status=status,target_error=reason,sim=status,sim_error=reason,session=self.state["session"],**extra)
+        self._event("system",target_status=status,target_error=reason,sim=status,sim_error=reason,
+                    session=self.state["session"],halted=self.state["halted"],**extra)
 
     def _retry_seconds(self):
         return (5,10,20,30)[min(max(self.connect_attempts-1,0),3)]
@@ -850,11 +851,16 @@ class LiveExhibit:
         if not isinstance(face,str) or face not in FACES: raise ValueError("无效表情")
         if self.mode=="dev": return {"status":"preview"}
         with self.cv:
-            if not self._media_session(sid) or self.state["halted"] or not self._available():
-                raise Unavailable("头屏尚未就绪")
+            if self.state["halted"]:
+                raise Unavailable("互动已暂停，点「继续体验」后再选表情。")
+            if not self._media_session(sid):
+                raise Unavailable("连接已更新，表情没有发送。请等控制页就绪。")
+            if not self._available():
+                raise Unavailable("机器人尚未就绪，表情没有发送。")
         accepted = self.media.request(sid, "face", face=face)
         with self.cv:
-            if not self._media_session(sid) or not accepted: raise Unavailable("未收到头屏确认")
+            if not self._media_session(sid) or accepted is not True:
+                raise Unavailable("没收到播放回执，请先看一下机器人头屏。")
         return {"status":"accepted"}
 
     def camera(self):

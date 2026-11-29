@@ -1,11 +1,14 @@
 [Unit]
 Description=MaleCNS X2 PC2 wireless receiver (listen only until paired)
+Wants=malecns-pc2-witness.service
+After=malecns-pc2-witness.service
 ConditionPathExists=%h/.config/malecns-x2/pc2-container.env
 # The paired Wi-Fi address may appear long after boot. Never bind another address.
 StartLimitIntervalSec=0
 
 [Service]
 Type=exec
+ExecStartPre=/usr/bin/mkdir -p %t/malecns-writer-proof
 EnvironmentFile=%h/.config/malecns-x2/pc2-container.env
 ExecStart=/usr/bin/podman --remote=false start --attach ${PC2_CONTAINER_ID}
 ExecStop=/usr/bin/podman --remote=false stop --time 25 ${PC2_CONTAINER_ID}

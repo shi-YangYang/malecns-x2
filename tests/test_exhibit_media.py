@@ -194,6 +194,38 @@ class MediaTests(unittest.TestCase):
             app.media.request=change
             self.assertIsNone(app.real_camera(sid))
 
+    def test_wireless_ready_keeps_pause_visible_and_faces_require_real_receipt(self):
+        with tempfile.TemporaryDirectory() as d:
+            sid=uuid.uuid4().hex
+            media=Mock()
+            app=media_app(sid,media,d)
+            app.pc2_client=True; app.active=None; app._event=Mock(); app._forget_suggestion=Mock()
+            app.state["halted"]=True
+            with app.cv:
+                app._sim_status("ready",wireless_connected=True)
+            status=app._event.call_args.kwargs
+            self.assertTrue(status["wireless_connected"])
+            self.assertTrue(status["halted"])
+            with local_http(app) as http:
+                def face(session):
+                    status,_,body=http("POST","/api/face",{"face":"starry","session":session})
+                    return status,json.loads(body)
+                self.assertEqual(face(sid),(409,{"error":"互动已暂停，点「继续体验」后再选表情。"}))
+                media.request.assert_not_called()
+                app.resume()
+                app._event.assert_called_with("system",halted=False)
+                self.assertEqual(face("old")[0],409)
+                app.state["sim"]="waiting"
+                self.assertEqual(face(sid),(409,{"error":"机器人尚未就绪，表情没有发送。"}))
+                media.request.assert_not_called()
+                app.state["sim"]="ready"
+                for receipt in (False,None,True):
+                    media.request.reset_mock(); media.request.return_value=receipt
+                    result=face(sid)
+                    expected=(200,{"status":"accepted"}) if receipt else (409,{"error":"没收到播放回执，请先看一下机器人头屏。"})
+                    self.assertEqual(result,expected)
+                    media.request.assert_called_once_with(sid,"face",face="starry")
+
     def test_node_uses_ack_not_future_presence_and_never_retries(self):
         backend=CameraAndScreen();node,typ,clients=backend.head.ros;c=clients[0]
         for result in (False,None):

@@ -24,6 +24,9 @@ pair="$conf/wifi"; pin="$conf/pc2-container.env"
 [[ ! -e $pin && ! -L $pin && ! -e $unitdir/$unit && ! -L $unitdir/$unit ]] ||
     die "已配置接收器；未改动。日常启停请用 systemctl --user。"
 if systemctl --user cat "$unit" >/dev/null 2>&1; then die "同名服务已存在；未改动。"; fi
+witness="$conf/witness/public"
+[[ -r "$witness/enrollment.json" ]] || die "请先完成一次本机运控板来源登记。"
+runtime="${XDG_RUNTIME_DIR:?}/malecns-writer-proof"; mkdir -p "$runtime"
 state=$(python3 - "$pair/site.json" <<'PY'
 import json, os, sys
 from pathlib import Path
@@ -31,9 +34,9 @@ p=Path(json.loads(Path(sys.argv[1]).read_text())["state_dir"])
 # Mount only the dedicated private directory, never e.g. an entire home or system tree.
 if (not p.is_absolute() or p != p.resolve() or not p.is_dir() or
         p.stat().st_uid != os.getuid() or p.stat().st_mode & 0o077 or
-        not (p/".x2-mc-wire.json").is_file() or p in (Path("/"), Path.home()) or
+        p in (Path("/"), Path.home()) or
         ":" in str(p) or "\n" in str(p)):
-    raise SystemExit("site.json 的 state_dir 须是已核验的私有状态目录（0700，含运控身份文件）。")
+    raise SystemExit("site.json 的 state_dir 须是已核验的私有状态目录（0700）。")
 print(p)
 PY
 )
@@ -43,6 +46,7 @@ args=(--pull=never --network=host --ipc=host --cap-drop=all
       --security-opt=no-new-privileges --read-only '--tmpfs=/tmp:rw,nosuid,nodev'
       --volume="$repo/scripts:/opt/malecns-x2/scripts:ro" --volume="$repo/src:/opt/malecns-x2/src:ro"
       --volume="$repo/deploy/pc2-receiver-entrypoint.sh:/opt/pc2-entrypoint.sh:ro"
+      --volume="$witness:/etc/malecns-writer-pin:ro" --volume="$runtime:/run/malecns-writer-proof:ro"
       --volume="$pair:/etc/malecns-pc2:ro" --volume="$state:$state:rw"
       --volume="$sdk:$sdk:ro" --volume=/opt/ros:/opt/ros:ro
       --volume=/usr/lib/aarch64-linux-gnu:/host-libs/aarch64-linux-gnu:ro

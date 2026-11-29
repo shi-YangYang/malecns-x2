@@ -138,7 +138,7 @@ class PhysicalFeedback:
         self.stamps = {}
         self.attitudes = deque()
         self.unique = False
-        self.wire_profile, self.profile_ok = wire_profile, False
+        self.wire_profile, self.profile_ok, self.profile_epoch = wire_profile, False, None
         self.rc = RcNeutral()
         self.retired = RetiredSource(retired_proof)
         self.rc_timeout = SOURCE_TIMEOUT_MS
@@ -186,8 +186,9 @@ class PhysicalFeedback:
     def sample_graph(self, node):
         self.unique = all(node.count_publishers(t) == 1 for t in (MC, ODOM))
         matched = bool(self.unique and self.wire_profile and self.wire_profile.matches(node))
-        if self.profile_ok != matched:
-            self.profile_ok = matched
+        epoch = getattr(self.wire_profile, "identity", None) if matched else None
+        if self.profile_ok != matched or self.profile_epoch != epoch:
+            self.profile_ok, self.profile_epoch = matched, epoch
             self.rc.invalidate()
             self.rc_priority = None
             self.rc_timeout = SOURCE_TIMEOUT_MS
@@ -269,7 +270,8 @@ class PhysicalFeedback:
 
     def ready_reason(self, *, idle=False, gate="standby"):
         now = time.monotonic()
-        if self.unique and not self.profile_ok: return "未匹配已核验的 X2 运控发布端，动作未开放"
+        if self.unique and not self.profile_ok:
+            return getattr(self.wire_profile, "reason", "未匹配已核验的 X2 运控发布端，动作未开放")
         if not self.unique or not self.mc or not self.odom or now-min(self.mc[0],self.odom[0]) > FRESH:
             return "等待单台 X2 的新鲜运控和腿部里程计反馈"
         m = self.mc[1]

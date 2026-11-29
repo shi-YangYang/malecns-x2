@@ -1,5 +1,21 @@
 import { AgentContextResetError, consumeAgentStream } from './agent-stream.js';
 
+// Face requests are single-shot. An uncertain receipt does not mean the screen did not play it.
+export class FaceRequestError extends Error {
+  constructor(message = '没收到播放回执，请先看一下机器人头屏。') { super(message); }
+}
+
+async function faceFailure(response) {
+  if (response?.status === 409) {
+    const body = await response.json().catch(() => ({}));
+    if (typeof body?.error === 'string' && body.error.length > 0 && body.error.length <= 100)
+      return new FaceRequestError(body.error);
+  }
+  if (response?.status === 403)
+    return new FaceRequestError('控制页连接已更新，请刷新页面后再选表情。');
+  return new FaceRequestError();
+}
+
 export function createExhibitClient() {
   let token;
   async function snapshot(display) {
@@ -20,8 +36,10 @@ export function createExhibitClient() {
         body: JSON.stringify(payload),
       });
     } catch {
+      if (route === 'face') throw new FaceRequestError();
       throw new Error('未收到展台回执，请先确认当前状态。');
     }
+    if (!response.ok && route === 'face') throw await faceFailure(response);
     if (!response.ok)
       throw new Error(
         response.status === 409
@@ -33,6 +51,7 @@ export function createExhibitClient() {
     try {
       return await response.json();
     } catch {
+      if (route === 'face') throw new FaceRequestError();
       throw new Error('未收到展台回执，请先确认当前状态。');
     }
   }

@@ -24,7 +24,7 @@ def check_environment():
 
 
 class RobotLink(PhysicalFeedback):
-    def __init__(self, sid, runs):
+    def __init__(self, sid, runs, *, wire_profile=None):
         check_environment()
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
@@ -42,7 +42,7 @@ class RobotLink(PhysicalFeedback):
         self.ros = rclpy
         self.Velocity, self.Register, self.Preset, self.Op = McLocomotionVelocity, SetMcInputSource, SetMcPresetMotion, McInputAction
         super().__init__(source_name(sid), retired_proof=lambda name: reaped_source(runs, name),
-                         wire_profile=WireProfile.read(runs))
+                         wire_profile=WireProfile.read(runs) if wire_profile is None else wire_profile)
         self.registered = False
         self.joints = {}
         self.robot_readers = 0
@@ -77,7 +77,10 @@ class RobotLink(PhysicalFeedback):
             if time.monotonic() >= end: break
         time.sleep(max(0., end-time.monotonic()))
         if time.monotonic() >= self.next_graph:
+            previous = self.profile_epoch
             self.sample_graph(self.node)
+            if self.profile_epoch != previous:
+                self.joints.clear()
             self.robot_readers = external_velocity_readers(self.node)
             self.next_graph = time.monotonic()+.25
 
