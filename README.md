@@ -9,7 +9,14 @@ Control an AgiBot X2 using a fruit fly connectome. A visitor selects an action, 
 
 ## Start the two screens
 
-Both modes use the same [control screen](http://127.0.0.1:8765/control) and [brain display](http://127.0.0.1:8765/display). Once the service is running, open both addresses in a browser on the host.
+Once the environment is set up, run one command from the project root and open both screens on that host:
+
+| Mode | Start command | Control screen | Brain display |
+|---|---|---|---|
+| Development · simulation | `npm run dev` | [Open controls](http://127.0.0.1:8766/control) | [Open display](http://127.0.0.1:8766/display) |
+| Production · Wi-Fi to PC2 | `npm run prod` | [Open controls](http://127.0.0.1:8765/control) | [Open display](http://127.0.0.1:8765/display) |
+
+No `npm install` is needed. Without Node.js, use `./run dev` or `./run prod` instead.
 
 **Configure Pip, the fruit-fly guide:** On the exhibit host, run this once from the repository or unpacked venue kit:
 
@@ -24,11 +31,7 @@ Physical motion opens a control-screen dialog naming the action, with a **60-sec
 
 ### Development: official MuJoCo simulator
 
-On x86-64 Ubuntu, set up the official X2 motion controller, MuJoCo runtime and ROS 2 Humble. The simulation runtime is not bundled with this repository. [Initialize the connectome](#initialize-the-connectome) on first use, then run from the repository root:
-
-```bash
-.venv/bin/python scripts/start_exhibit.py
-```
+On x86-64 Ubuntu, set up the official X2 motion controller, MuJoCo runtime and ROS 2 Humble. The simulation runtime is not bundled with this repository. [Initialize the connectome](#initialize-the-connectome) on first use, then use the development command above. A Mac can serve the two web pages; to see the robot move in the official simulator, run development mode on the configured Ubuntu host.
 
 Development starts the simulator once; the web page does not poll to reconnect or require a robot. Try forward, backward, left turn or right turn, or choose from the [29 motion and body-part combinations documented in the SDK](specs/spec-001-arcade-exhibit/spec.md#能选哪些动作).
 
@@ -38,8 +41,8 @@ One x86-64 Ubuntu mini PC drives two separate touchscreens. The CPU runs the neu
 
 | Connection to the robot | One-time setup | Start command (choose one) |
 |---|---|---|
-| Wi-Fi to the onboard PC2 | Install Docker Engine and Compose on the mini PC. Set up and pair the PC2 receiver; it calls the SDK on the robot. | `./deploy/venue.sh pc2` |
-| Dedicated Ethernet to the X2 | Install ROS 2 Humble and an x86-64 AimDK matching the robot’s `v0.0.0-g14fe2e8` build; configure the wired interface. | `./deploy/venue.sh wired` |
+| Wi-Fi to the onboard PC2 | Install Docker Engine and Compose on the mini PC. Set up and pair the PC2 receiver; it calls the SDK on the robot. | `npm run prod` |
+| Dedicated Ethernet to the X2 | Install ROS 2 Humble and an x86-64 AimDK matching the robot’s `v0.0.0-g14fe2e8` build; configure the wired interface. | `npm run prod:wired` (or `./run prod:wired`) |
 
 Install Chrome or Chromium **on the Ubuntu host**. The deployment script starts the service, not the browser. Open one page on each screen manually; automatic dual-screen Kiosk startup is not included.
 

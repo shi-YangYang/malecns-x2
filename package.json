@@ -1,0 +1,9 @@
+{
+  "name": "malecns-x2",
+  "private": true,
+  "scripts": {
+    "dev": "./run dev",
+    "prod": "./run prod",
+    "prod:wired": "./run prod:wired"
+  }
+}

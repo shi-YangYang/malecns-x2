@@ -1,0 +1,33 @@
+#!/bin/sh
+# Shortcuts for the two screens. No dependency installation or transport discovery.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+usage() {
+    printf '%s\n' '用法：./run dev | prod | prod:wired' \
+        '  dev         开发双屏 · 仿真 · 8766' \
+        '  prod        展厅双屏 · Wi-Fi 到 PC2 · 8765' \
+        '  prod:wired  展厅双屏 · 有线直连 X2 · 8765'
+}
+case "${1:-}" in
+    dev)
+        shift
+        if [ ! -f "$root/scripts/start_exhibit.py" ]; then
+            echo '开发模式请在源码仓库运行；离线展台包只含生产服务。' >&2
+            exit 1
+        fi
+        if [ ! -x "$root/.venv/bin/python" ]; then
+            echo '尚未配置 Python 开发环境，请先按 README.zh-CN.md 中的初始化说明准备 .venv。' >&2
+            exit 1
+        fi
+        # Forward options such as --port, but keep this shortcut on simulation.
+        exec "$root/.venv/bin/python" "$root/scripts/start_exhibit.py" --port 8766 "$@" --environment development
+        ;;
+    prod|prod:wired)
+        route=pc2
+        if [ "$1" = prod:wired ]; then route=wired; fi
+        shift
+        exec "$root/deploy/venue.sh" "$route" "$@"
+        ;;
+    ''|-h|--help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

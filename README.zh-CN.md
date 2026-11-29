@@ -9,7 +9,14 @@
 
 ## 启动双屏
 
-两种模式共用[控制屏](http://127.0.0.1:8765/control)和[大脑展示屏](http://127.0.0.1:8765/display)。服务启动后，在运行它的电脑上用浏览器打开这两个地址。
+环境准备好后，在项目根目录运行一条命令，再在这台电脑上打开两块屏：
+
+| 模式 | 启动命令 | 控制屏 | 大脑展示屏 |
+|---|---|---|---|
+| 开发 · 仿真 | `npm run dev` | [打开控制屏](http://127.0.0.1:8766/control) | [打开展示屏](http://127.0.0.1:8766/display) |
+| 生产 · Wi-Fi 连接 PC2 | `npm run prod` | [打开控制屏](http://127.0.0.1:8765/control) | [打开展示屏](http://127.0.0.1:8765/display) |
+
+无需 `npm install`。没装 Node.js 的电脑直接运行 `./run dev` 或 `./run prod`，效果相同。
 
 **配置果蝇向导「点点」（Pip）**：在展台主机的仓库或离线包根目录执行一次：
 
@@ -24,11 +31,7 @@ chmod 600 .env
 
 ### 开发：官方 MuJoCo
 
-在 Ubuntu x86-64 上先配置官方 X2 运控、MuJoCo 运行包和 ROS 2 Humble（仓库未附带仿真运行环境）。首次使用先[初始化连接组](#初始化连接组)，然后从仓库根目录运行：
-
-```bash
-.venv/bin/python scripts/start_exhibit.py
-```
+在 Ubuntu x86-64 上先配置官方 X2 运控、MuJoCo 运行包和 ROS 2 Humble（仓库未附带仿真运行环境）。首次使用先[初始化连接组](#初始化连接组)。Mac 可以运行双屏网页；要看到机器人在官方仿真里运动，请在配好仿真的 Ubuntu 主机上运行开发模式。
 
 启动时只连一次仿真；网页不会反复重连，也不需要真机。可体验前进、倒退、左转、右转，以及 SDK 文档中的 [29 种预设动作组合](specs/spec-001-arcade-exhibit/spec.md#能选哪些动作)。
 
@@ -38,8 +41,8 @@ chmod 600 .env
 
 | 展台如何连接机器人 | 首次准备 | 启动命令（二选一） |
 |---|---|---|
-| Wi-Fi → 机载 PC2 | 小主机安装 Docker Engine 和 Compose；先配对并配置好 PC2 接收器，由它调用机内 SDK。 | `./deploy/venue.sh pc2` |
-| 专用网线 → X2 | 小主机安装 ROS 2 Humble 和匹配机载 `v0.0.0-g14fe2e8` 的 x86-64 AimDK，完成有线配置。 | `./deploy/venue.sh wired` |
+| Wi-Fi → 机载 PC2 | 小主机安装 Docker Engine 和 Compose；先配对并配置好 PC2 接收器，由它调用机内 SDK。 | `npm run prod` |
+| 专用网线 → X2 | 小主机安装 ROS 2 Humble 和匹配机载 `v0.0.0-g14fe2e8` 的 x86-64 AimDK，完成有线配置。 | `npm run prod:wired`（或 `./run prod:wired`） |
 
 Chrome 或 Chromium 装在 **Ubuntu 宿主机**上。部署脚本只启动服务；目前要手动在两块屏上打开页面，未包含开机自动进入双屏的 Kiosk 配置。
 

@@ -51,6 +51,7 @@ if [[ $mode == pc2 ]]; then
       kit="$tmp/malecns-venue"
       mkdir -p "$kit/deploy"
       cp -p "$repo/deploy/"{venue.sh,compose.venue.yaml} "$kit/deploy/"
+      cp -p "$repo/run" "$repo/package.json" "$kit/"
       cp -p "$repo/.env.example" "$kit/"  # Only the empty template travels with the kit.
       docker image inspect --format '{{.Id}}' malecns-x2-venue:local > "$kit/venue-image.id"
       docker save -o "$kit/venue-image.tar" malecns-x2-venue:local
