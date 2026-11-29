@@ -49,7 +49,7 @@
     <div class="voice-stage">
       <div id="chatWelcome" class="chat-empty">
         <div class="welcome-intro">
-          <span class="pip-avatar welcome-avatar" aria-hidden="true"><svg viewBox="0 0 72 72"><use href="#pip-face"/></svg></span>
+          <span class="pip-avatar welcome-avatar" aria-hidden="true"><svg viewBox="0 0 98 82"><use href="#pip-fly"/></svg></span>
           <div><h3>想探索什么？</h3><p>一起逛逛果蝇的大脑吧。</p></div>
         </div>
         <div class="welcome-prompts" role="group" aria-label="试试这样问">
@@ -71,41 +71,63 @@
     </form>
   </section>
 </main>
-<!-- One portrait for the welcome and every reply. The compound eyes stay legible at badge size. -->
+<!-- Both sizes use the same side-on fruit fly; the chat never requests an image service. -->
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
   <defs>
-    <linearGradient id="pip-shell" x2=".7" y2="1" gradientUnits="objectBoundingBox">
-      <stop stop-color="#659fc2"/><stop offset=".45" stop-color="#376588"/><stop offset="1" stop-color="#19334e"/>
+    <linearGradient id="pip-wing" x2=".3" y2="1">
+      <stop stop-color="#ebfdff" stop-opacity=".95"/><stop offset=".55" stop-color="#aad6e4" stop-opacity=".82"/><stop offset="1" stop-color="#78b7ca" stop-opacity=".62"/>
     </linearGradient>
-    <linearGradient id="pip-iris" x2=".65" y2="1" gradientUnits="objectBoundingBox">
-      <stop stop-color="#b4ffef"/><stop offset=".36" stop-color="#6af1df"/><stop offset=".72" stop-color="#39bcd0"/><stop offset="1" stop-color="#257ca5"/>
+    <linearGradient id="pip-coat" x2=".28" y2="1">
+      <stop stop-color="#ffdfa3"/><stop offset=".55" stop-color="#edac6c"/><stop offset="1" stop-color="#bd744e"/>
     </linearGradient>
-    <pattern id="pip-facets" width="7" height="12" patternUnits="userSpaceOnUse">
-      <path d="m0 0 3.5 2v4L0 8m3.5-6L7 0m-3.5 6L7 8v4M0 8v4" fill="none" stroke="#184e70" stroke-opacity=".28" stroke-width=".85"/>
-    </pattern>
-    <g id="pip-eye">
-      <ellipse cx="19" cy="36" rx="12.7" ry="16.2" transform="rotate(-16 19 36)" fill="url(#pip-iris)" stroke="#254a67" stroke-width="2"/>
-      <ellipse cx="19" cy="36" rx="12.2" ry="15.7" transform="rotate(-16 19 36)" fill="url(#pip-facets)"/>
-      <path d="M10.2 32.2c-.2-4.1 2-7.3 5.3-8.6" fill="none" stroke="#e7fff9" stroke-width="2.8" stroke-linecap="round"/>
-    </g>
+    <radialGradient id="pip-ruby" cx=".32" cy=".22" r=".83">
+      <stop stop-color="#ffbaac"/><stop offset=".47" stop-color="#f87676"/><stop offset=".84" stop-color="#d44459"/><stop offset="1" stop-color="#aa354d"/>
+    </radialGradient>
+    <path id="pip-abdomen" d="M45 43c-8-5-19-1-27 5-6 4-11 12-10 15 2 5 17 7 28 2 12-5 18-16 9-22Z"/>
+    <clipPath id="pip-stripes"><use href="#pip-abdomen"/></clipPath>
   </defs>
-  <symbol id="pip-face" viewBox="0 0 72 72">
-    <g stroke="#93cddd" fill="none" stroke-width="2.5" stroke-linecap="round">
-      <path d="M29 24Q28 15 21 12m22 12q1-9 8-12"/>
-      <path d="m22 12-2-3m30 3 3-3" stroke-width="3.6"/>
+  <symbol id="pip-fly" viewBox="0 0 98 82">
+    <!-- Far wing and legs behind the body, nearer wing folded towards the viewer. -->
+    <path d="M54 45C43 38 30 18 32 9c1-6 7-7 12-2 9 10 15 28 13 37Z" fill="url(#pip-wing)" opacity=".83" stroke="#c5e3ec" stroke-width="1.2"/>
+    <path d="M54 42C49 29 41 16 36 10" fill="none" stroke="#688fa2" stroke-opacity=".64" stroke-width="1.2"/>
+    <g fill="none" stroke="#c89475" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m42 57-14 8-3 7-5 1m30-17-4 10 3 4m10-16 9 7 7-2"/>
     </g>
-    <path d="M12 33q2-15 24-15t24 15c4 15-10 26-24 28C22 59 8 48 12 33Z" fill="url(#pip-shell)" stroke="#75abc4" stroke-width="1.3"/>
-    <use href="#pip-eye"/><use href="#pip-eye" transform="translate(72 0) scale(-1 1)"/>
-    <g fill="#bbdde6"><circle cx="36" cy="25.5" r="1.6"/><circle cx="32.2" cy="27.7" r="1.05"/><circle cx="39.8" cy="27.7" r="1.05"/></g>
-    <path d="M32.5 49.6q3.5 4.3 7 0" fill="none" stroke="#d0edf2" stroke-width="2.2" stroke-linecap="round"/>
+    <use href="#pip-abdomen" fill="url(#pip-coat)"/>
+    <g clip-path="url(#pip-stripes)" fill="#88584c">
+      <path d="M11 52q-1 12 10 19l-7 1Q4 64 6 56Zm9-8q-3 13 11 25l-5 1Q12 61 16 47Zm12-4q-5 15 9 25l-4 3Q20 57 28 41Z"/>
+    </g>
+    <path d="M32 48c1-9 9-15 17-14 10 1 17 10 13 20-3 8-13 13-21 9-8-3-12-8-9-15Z" fill="url(#pip-coat)"/>
+    <g fill="none" stroke="#e2ad86" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5">
+      <path d="m40 61-6 9-8 4m23-14 2 11 5 3m1-19 9 9 7-1"/>
+    </g>
+    <path d="M51 46C37 47 15 37 6 24c-5-8-2-14 6-14 14 0 36 18 42 32 1 2 0 4-3 4Z" fill="url(#pip-wing)" stroke="#d3eaf1" stroke-width="1.5"/>
+    <g fill="none" stroke="#6b9aab" stroke-opacity=".75" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M50 43C36 38 20 26 9 16m26 19-11-2m16 5-3-7"/>
+    </g>
+    <path d="M51 41c1-10 10-17 21-15 12 1 21 11 19 22-2 12-13 20-25 17-11-2-18-13-15-24Z" fill="url(#pip-coat)"/>
+    <path d="M83 32c4 1 8 6 8 12 0 3-1 6-3 8-3-2-5-6-6-10-1-5-1-8 1-10Z" fill="#cc5261"/>
+    <g fill="none" stroke="#f6c18b" stroke-width="2.3" stroke-linecap="round">
+      <path d="M75 29q1-6 5-9m1 12q3-6 8-6"/>
+    </g>
+    <path d="M54 42c3-9 11-14 18-11 8 3 10 13 6 21-4 9-13 13-20 8-6-4-7-12-4-18Z" fill="url(#pip-ruby)"/>
+    <path d="M57.8 42.5q1.8-5.2 6.2-7.1" fill="none" stroke="#ffded1" stroke-linecap="round" stroke-width="2.8"/>
+    <g fill="#ac3b54" opacity=".4">
+      <path d="m61 55 2-1.2 2 1.2v2.2l-2 1.2-2-1.2zm5-3 2-1.2 2 1.2v2.2l-2 1.2-2-1.2zm5-3 2-1.2 2 1.2v2.2l-2 1.2-2-1.2z"/>
+    </g>
+    <path d="M79 56q3.2 2.7 6.6-.7" fill="none" stroke="#825049" stroke-linecap="round" stroke-width="1.8"/>
   </symbol>
 </svg>
 <template id="chatTurnTemplate">
   <div class="chat-turn">
-    <div class="chat-entry" data-role="user"><span class="chat-by">你</span><p class="chat-message" dir="auto"></p></div>
+    <div class="chat-entry" data-role="user">
+      <div class="visitor-column"><span class="chat-by">你</span><p class="chat-message" dir="auto"></p></div>
+      <span class="visitor-avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.3"/><path d="M5.5 20v-1.8A4.2 4.2 0 0 1 9.7 14h4.6a4.2 4.2 0 0 1 4.2 4.2V20"/></svg></span>
+    </div>
     <div class="chat-entry" data-role="assistant">
-      <span class="pip-avatar" role="img" aria-label="点点"><svg viewBox="0 0 72 72" aria-hidden="true"><use href="#pip-face"/></svg></span>
+      <span class="pip-avatar" role="img" aria-label="点点"><svg viewBox="0 0 98 82" aria-hidden="true"><use href="#pip-fly"/></svg></span>
       <div class="reply-column">
+        <span class="chat-by guide-by">果蝇向导</span>
         <p class="chat-message" dir="auto"><span class="chat-pending"><span class="waiting-label"></span>…</span><span class="chat-ink" aria-hidden="true" hidden></span><span class="chat-verbatim"></span></p>
         <div class="chat-actions"></div>
       </div>

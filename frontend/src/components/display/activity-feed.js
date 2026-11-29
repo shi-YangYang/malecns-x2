@@ -7,6 +7,7 @@ function createTurnView(template, id, question, live, visitor) {
   const user = group.querySelector('[data-role="user"]');
   user.querySelector('.chat-message').textContent = question;
   const avatar = group.querySelector('.pip-avatar');
+  const author = group.querySelector('.guide-by');
   const waiting = group.querySelector('.chat-pending');
   const waitLabel = waiting.querySelector('.waiting-label');
   const ink = group.querySelector('.chat-ink');
@@ -15,6 +16,7 @@ function createTurnView(template, id, question, live, visitor) {
   const actions = group.querySelector('.chat-actions');
   ink.append(visible);
   avatar.setAttribute('aria-label', visitor ? '点点' : '果蝇');
+  author.textContent = visitor ? '果蝇向导' : '动作旁白';
   waitLabel.textContent = visitor ? '思考中' : '等待回应';
 
   return {
@@ -22,6 +24,7 @@ function createTurnView(template, id, question, live, visitor) {
     setLanguage(english) {
       group.lang = english ? 'en' : 'zh-CN';
       user.querySelector('.chat-by').textContent = english ? 'You' : '你';
+      author.textContent = english ? 'Fly guide' : '果蝇向导';
       avatar.setAttribute('aria-label', english ? 'Pip' : '点点');
     },
     waiting(label) {
@@ -94,10 +97,12 @@ export function createActivityFeed(chat, labelFor) {
     if (!turn || !part.text) return;
     const key = part.time + ':' + part.text;
     if (turn.seen.has(key)) return;
+    // A separate narration event is a new paragraph in the same turn;
+    // provider deltas in writeReply are fragments, never paragraph boundaries.
+    const phrase = turn.seen.size ? '\n\n' + part.text : part.text;
     turn.seen.add(key);
-    // Announce the whole phrase, not one update per painted character.
-    turn.view.spoken.append(document.createTextNode(part.text));
-    turn.pending.push(...part.text);
+    turn.view.spoken.append(document.createTextNode(phrase));
+    turn.pending.push(...phrase);
     if (fromSnapshot) {
       const follow = atChatEnd();
       turn.view.visible.appendData(turn.pending.splice(0).join(''));
