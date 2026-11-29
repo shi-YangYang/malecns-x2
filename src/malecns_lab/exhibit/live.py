@@ -852,7 +852,7 @@ class LiveExhibit:
         if self.mode=="dev": return {"status":"preview"}
         with self.cv:
             if self.state["halted"]:
-                raise Unavailable("互动已暂停，点「继续体验」后再选表情。")
+                raise Unavailable("需现场确认，表情没有发送。")
             if not self._media_session(sid):
                 raise Unavailable("连接已更新，表情没有发送。请等控制页就绪。")
             if not self._available():

@@ -45,7 +45,7 @@ export function createExhibitClient() {
         response.status === 409
           ? payload.suggestion
             ? '这条建议已失效，请重新选择动作。'
-            : '请等当前动作结束，或先恢复互动。'
+            : '当前还不能执行，请查看控制页状态。'
           : '操作未获确认，请先查看当前状态。',
       );
     try {

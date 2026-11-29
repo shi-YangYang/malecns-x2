@@ -35,15 +35,11 @@
         <div id="faceActions" class="face-grid" role="group" aria-label="头屏表情"></div>
       </div>
     </section>
-    <div class="transport">
-      <div class="session-slot" role="group" aria-label="体验状态" tabindex="-1"><span id="readiness" role="status"></span>
-        <button id="resume" class="arcade-key resume" type="button" hidden disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-play"></use></svg>继续体验</span></button>
-      </div>
-      <button id="stop" class="arcade-key stop" type="button" disabled><span class="key-face"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-stop"></use></svg>立即停止</span></button>
-    </div>
   </section>
   <section class="robot-card" aria-label="机器人画面">
-    <div class="camera-stage"><div class="camera-frame">
+    <div class="camera-stage">
+      <span id="readiness" class="connection-tag" role="status" aria-atomic="true" data-state="connecting">连接中</span>
+      <div class="camera-frame">
       <img id="camera" alt="机器人实时画面" hidden>
       <div id="cameraOff" class="standby"><svg class="standby-specimen" viewBox="0 0 240 280" focusable="false" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
         <defs>

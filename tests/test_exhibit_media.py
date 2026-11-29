@@ -210,7 +210,7 @@ class MediaTests(unittest.TestCase):
                 def face(session):
                     status,_,body=http("POST","/api/face",{"face":"starry","session":session})
                     return status,json.loads(body)
-                self.assertEqual(face(sid),(409,{"error":"互动已暂停，点「继续体验」后再选表情。"}))
+                self.assertEqual(face(sid),(409,{"error":"需现场确认，表情没有发送。"}))
                 media.request.assert_not_called()
                 app.resume()
                 app._event.assert_called_with("system",halted=False)

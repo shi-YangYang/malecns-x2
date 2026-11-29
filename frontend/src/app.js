@@ -43,10 +43,8 @@ const connector =
   );
 document.addEventListener('visibilitychange', () => connector?.sync());
 const interruptible = new Set(['stimulus', 'decoded', 'sent', 'measured']);
-const inFlight = new Set([...interruptible, 'stopping']),
-  sendingControls = new Set();
-let stoppingId = null,
-  padOwner = null;
+const inFlight = new Set([...interruptible, 'stopping']);
+let padOwner = null;
 const normalKeyUp = new Set(['pointer_up', 'key_up', 'direction_change']);
 let seenRequest = null;
 function busy() {
@@ -127,87 +125,23 @@ function adoptSnapshot(s) {
   if (oldId !== s.current?.id) atlas?.clear();
   if (busy() && cur.frames?.length) atlas?.setFrame(cur.frames.at(-1));
 }
-function waitingHint(s) {
-  if (s.brain === 'warming') return '正在准备…';
-  if (s.target_status === 'error')
-    return s.environment === 'production'
-      ? '连接暂时中断，正在自动重试…'
-      : s.mode === 'dev'
-        ? '仿真未连接'
-        : '机器人未连接';
-  if (['off', 'starting'].includes(s.target_status))
-    return s.mode === 'real' ? '正在连接机器人…' : '正在连接仿真…';
-  if (s.mode !== 'real' || s.target_status !== 'waiting') return '';
-  if (s.wireless_connected === false) return '等待无线连接…';
-  const why = s.target_error || '等待机器人就绪';
-  if (why.includes('运控报告 SAFE')) return '机器人处于保护状态，方向键暂未开放';
-  return why;
-}
 function render() {
   if (!state) return;
-  const focused = document.activeElement;
   menu.sync(state);
   const cur = state.current,
     ready = state.target_status === 'ready' && state.brain === 'ready',
     pending = busy();
   const active = connected && !state.halted && interruptible.has(cur?.phase);
-  if (!pending || state.halted || stoppingId !== cur?.id) stoppingId = null;
   const unavailable = !connected || !ready || state.halted,
     locked = !!submission || pending;
   if (unavailable || (padOwner && padOwner.session !== state.session)) padOwner = null;
   const steering = myDirection();
-  const cue = active ? cur.cue : !unavailable ? submission?.cue : null;
-  const expired = cur?.result?.end === 'expired';
-  const drift =
-    cur?.stop_reason === 'heading_guard' ||
-    cur?.feedback?.drive_end === 'heading_guard' ||
-    cur?.result?.end === 'heading_guard';
   const nextCue = steering && cur && padOwner.down && padOwner.previous?.id === cur.id ? padOwner.cue : null;
-  const hint = nextCue
-    ? '切换到：' + label[nextCue]
-    : cur?.phase === 'stopping'
-      ? drift
-        ? '方向偏了，正在收步…'
-        : state.environment === 'production' && kind[cur.cue] !== '基础动作'
-          ? '正在等待肢体动作结束…'
-          : steering
-            ? '松开已回中，可按其他方向'
-            : '正在停止…'
-      : state.halted
-        ? '互动已暂停'
-        : cue
-          ? '本轮动作：' + label[cue]
-          : !unavailable && expired
-            ? '按住信号中断，松开后再按'
-            : !unavailable && drift && cur?.phase === 'stopped'
-              ? '已站稳，松开再按就能继续'
-              : !unavailable
-                ? '点按控制'
-                : waitingHint(state);
-  text(
-    'readiness',
-    !connected
-      ? '正在连接展台…'
-      : state.wireless_connected
-        ? ['无线已连接', hint].filter(Boolean).join(' · ')
-        : hint,
-  );
   for (const b of document.querySelectorAll('[data-cue]')) {
     const presetLocked = state.mode === 'real' && b.closest('#presetActions') && !state.real_presets_ready;
     setKeyLock(b, unavailable || !!presetLocked, locked && !(steering && b.closest('#baseActions')));
     b.classList.toggle('chosen', nextCue ? nextCue === b.dataset.cue : active && cur.cue === b.dataset.cue);
   }
-  if ($('stop')) $('stop').disabled = !(active || (steering && padOwner.down)) || stoppingId === cur?.id;
-  if ($('resume')) setKeyLock($('resume'), !connected, sendingControls.has('resume'));
-  show('resume', state.halted && !pending && ready);
-  // These controls can disappear under a visitor's finger or keyboard focus.
-  // Return to the status, not to a key that Enter could inadvertently execute.
-  if (
-    ['resume', 'stop'].includes(focused?.id) &&
-    (focused.hidden || focused.disabled) &&
-    (document.activeElement === focused || document.activeElement === document.body)
-  )
-    $('readiness').parentElement.focus({ preventScroll: true });
   document.body.dataset.requestId = cur?.id ?? '';
   document.body.dataset.phase = cur?.phase ?? 'idle';
   if ($('atlas'))
@@ -385,24 +319,6 @@ document.addEventListener('click', (e) => {
   if (!canPress(b)) return;
   beginRound('cue', { id: crypto.randomUUID().replaceAll('-', ''), cue: b.dataset.cue }).catch(() => {});
 });
-for (const id of ['stop', 'resume'])
-  if ($(id))
-    $(id).addEventListener('click', async () => {
-      if ($(id).disabled || $(id).hidden || $(id).hasAttribute('aria-disabled')) return;
-      const rid = state.current?.id;
-      if (id === 'stop') stoppingId = rid;
-      else sendingControls.add(id);
-      render();
-      try {
-        await post(id);
-      } catch (e) {
-        if (id === 'stop' && stoppingId === rid) stoppingId = null;
-        message.error(e.message, { key: 'action' });
-      } finally {
-        sendingControls.delete(id);
-        render();
-      }
-    });
 // Polls and SSE retries describe one outage; never queue a message per attempt.
 let linkReported = false;
 function reportLinkLoss() {
@@ -452,7 +368,6 @@ async function openScreen() {
   } catch {
     if (!leaving) {
       reportLinkLoss();
-      text('readiness', '正在重新连接展台…');
       text('cameraNote', '暂时没有画面');
       bootTimer = setTimeout(startScreen, [5000, 10000, 20000, 30000][Math.min(bootFailures++, 3)]);
     }

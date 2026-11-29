@@ -27,16 +27,33 @@ export function panelConnection(ensure, eligible, {now=()=>performance.now(), la
   return {sync,destroy(){disposed=true;sync();}};
 }
 
+// The badge describes the control connection, not the current action or camera frame.
+function connectionBadge(s, online) {
+  if (!online) return ['connecting', '连接中', '正在连接展台'];
+  if (s.halted) return ['blocked', '待现场确认', '控制暂不可用，请联系现场工作人员'];
+  if (s.brain === 'error') return ['offline', '暂不可用', '脑模型尚未就绪'];
+  if (s.target_status === 'ready' && s.brain === 'ready')
+    return ['connected', '已连接', s.mode === 'real' ? '已连接机器人' : '已连接仿真'];
+  if (s.target_status === 'waiting' && s.wireless_connected === true)
+    return ['connected', '已连接', s.target_error || '已连接机器人，正在等待动作就绪'];
+  if (s.target_status === 'error' && s.environment !== 'production')
+    return ['offline', '未连接', s.target_error || '仿真未连接'];
+  return ['connecting', '连接中', s.target_error || '正在等待连接就绪'];
+}
+
 // Media never submits an action or renews a direction key.
 const $=id=>document.getElementById(id);
 export function setupCockpit(post){
   if(!$('camera'))return null;
   let state,online=false,available=false,instance,session,tab='gestures',faceEpoch=0,faceBusy=false;
+  let previewEpoch=0;
   let channel='',epoch=0,request,objectUrl,expiry,displayed=false;
   const video=$('previewFilm'), preview=$('facePreview'), image=$('camera'), standby=$('cameraOff');
   const text=(el,t)=>{if(el.textContent!==t)el.textContent=t;};
   function closePreview(){
-    preview.hidden=true;video.pause();video.removeAttribute('src');video.load();
+    ++previewEpoch;video.onerror=null;
+    preview.hidden=true;video.pause();video.removeAttribute('src');video.removeAttribute('poster');video.load();
+    message.dismiss('face-preview');
   }
   $('closePreview').onclick=()=>{closePreview();if(!document.activeElement||document.activeElement===$('closePreview')||document.activeElement===document.body)
     $('faceActions').querySelector('button:enabled')?.focus({preventScroll:true});};
@@ -51,39 +68,48 @@ export function setupCockpit(post){
   function syncKeys(){
     for(const b of $('faceActions').children)b.disabled=!online||faceBusy||(state.mode==='real'&&!available);
   }
-  async function playPreview(item){
-    preview.hidden=false;text($('previewTitle'),'预览 · '+item.label);
-    video.src='/static/faces/'+item.key+'.mp4';video.muted=true;await video.play();
+  function playPreview(item) {
+    const ticket = ++previewEpoch, asset = '/static/faces/' + item.key;
+    message.dismiss('face-preview');
+    text($('previewTitle'), '表情预览 · ' + item.label);
+    video.poster = asset + '.png';
+    preview.hidden = false;
+    // Keep the poster visible if the kiosk cannot decode or autoplay this clip.
+    function stillFrame() {
+      if (ticket !== previewEpoch) return;
+      ++previewEpoch;
+      video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
+      message.info('动画暂不可播放，已显示表情图。', {key:'face-preview'});
+    }
+    video.onerror = stillFrame;
+    video.muted = true;
+    video.src = asset + '.mp4';
+    video.play().catch(stillFrame);
   }
   function agentPreview(event){
     const item=state?.faces?.find(x=>x.key===event.face);
     if(!item||state.mode!=='dev'||event.session!==state.session||event.expires*1000<=Date.now()||document.hidden)return;
-    const ticket = faceEpoch;
-    pick('faces');playPreview(item).catch(()=>{
-      if(ticket!==faceEpoch || tab!=='faces' || preview.hidden)return;
-      closePreview();message.error('表情预览暂不可用。', {key:'face'});
-    });
+    pick('faces');playPreview(item);
   }
-  async function choose(item){
-    if(faceBusy||!online||(state.mode==='real'&&!available))return;
-    const ticket=++faceEpoch;faceBusy=true;syncKeys();
-    try{
-      const response=await post('face',{face:item.key,session:state.session});
-      if(ticket!==faceEpoch)return;
-      if(response.status==='preview'&&state.mode==='dev'){
-        await playPreview(item);
-      }else if(response.status==='accepted'&&state.mode==='real'){
-        message.success('头屏已接收「'+item.label+'」。', {key:'face'});
-      }else throw new FaceRequestError();
-    }catch(error){
-      if(ticket===faceEpoch && tab==='faces'){
-        if(!preview.hidden)closePreview();
-        const notice=state.mode!=='real'?'表情预览暂不可用。':
-          error instanceof FaceRequestError?error.message:'表情状态未知，请先看一下机器人头屏。';
-        message.error(notice, {key:'face'});
-      }
+  async function choose(item) {
+    if (faceBusy || !online || (state.mode === 'real' && !available)) return;
+    playPreview(item);
+    if (state.mode !== 'real') return;
+    const ticket = ++faceEpoch;
+    faceBusy = true; syncKeys();
+    try {
+      const reply = await post('face', {face:item.key, session:state.session});
+      if (ticket !== faceEpoch) return;
+      if (reply?.status !== 'accepted') throw new FaceRequestError();
+      if (!preview.hidden) message.success('头屏已接收「' + item.label + '」。', {key:'face'});
+    } catch (error) {
+      if (ticket === faceEpoch) message.error(error instanceof FaceRequestError ? error.message :
+        '表情状态未知，请先看一下机器人头屏。', {key:'face'});
+    } finally {
+      if (ticket === faceEpoch) { faceBusy = false; syncKeys(); }
     }
-    finally{if(ticket===faceEpoch){faceBusy=false;syncKeys();}}
   }
   function mount(){
     $('faceActions').replaceChildren(...(state.faces||[]).map(item=>{
@@ -147,10 +173,16 @@ export function setupCockpit(post){
     tick();
   }
   function sync(s,connected){
-    const changed=instance!==s.instance||session!==s.session||(!connected&&online);
+    const newSession=instance!==s.instance||session!==s.session;
+    const changed=newSession||(!connected&&online);
     state=s;online=connected;
     available=online&&!s.halted&&s.target_status==='ready'&&s.brain==='ready';
-    if(changed){++faceEpoch;faceBusy=false;message.dismiss('face');if(!preview.hidden)closePreview();}
+    if(changed){++faceEpoch;faceBusy=false;message.dismiss('face');}
+    if(newSession&&!preview.hidden)closePreview();
+    const badge=$('readiness'), [tone, caption, detail]=connectionBadge(s, connected);
+    if(badge.dataset.state!==tone)badge.dataset.state=tone;
+    if(badge.title!==detail)badge.title=detail;
+    text(badge,caption);
     if(instance!==s.instance){mount();instance=s.instance;}
     session=s.session;syncKeys();
     const real=s.mode==='real';document.body.dataset.cameraKind=real?'real':'sim';
@@ -159,9 +191,7 @@ export function setupCockpit(post){
     const looking=real?['starting','waiting','ready'].includes(s.target_status):s.target_status==='ready';
     const next=online&&session&&looking&&!document.hidden?s.mode+':'+session:'';
     if(next!==channel){resetCamera(next);startPoll();}
-    text($('cameraNote'),real?
-      (!connected?'正在连接展台':!session||s.target_status==='off'?'正在连接机器人相机':looking?'等待相机画面':'相机未连接'):
-      !connected?'正在连接展台':s.target_status==='off'?'正在连接仿真':s.target_status==='error'?'仿真画面未连接':s.target_status==='ready'?'正在接收画面':'机器人正在准备');
+    text($('cameraNote'),real?'等待相机画面':s.target_status==='error'?'仿真暂无画面':'等待仿真画面');
   }
   const visibility=()=>{if(state)sync(state,online);};
   document.addEventListener('visibilitychange',visibility);
