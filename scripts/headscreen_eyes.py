@@ -13,6 +13,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 N, UNIT = 368, 154  # Supersampled local lens surface; u points toward the temple.
 LANCZOS = Image.Resampling.LANCZOS
 POSTER_FRAME = 34
+SCREEN = (800, 480)
+EYE_SCALE = 1.10 * 1.50  # Linear scale relative to the previously installed 1.10 rig.
 
 
 def ease(t, a, b):
@@ -164,6 +166,19 @@ def performance(pose,t,near):
         warm=hold(clock,.34,1.02,2.01,2.61)
         beat=hold(clock,.62,.89,.92,1.20)+.80*hold(clock,1.54,1.80,1.85,2.15)
         return Beat(weight=warm,pulse=beat)
+    if pose=='idle_blink':
+        # Gentle bilateral blink. Offset the second lid by one native video frame.
+        clock=t-(.04 if near else 0.)
+        return Beat(blink=.98*hold(clock,.36,.54,.62,.88))
+    if pose=='idle_calm':
+        # Each 1.4 s pass can repeat: both value and speed meet the resting pose at the seam.
+        return Beat(gaze=.21*hold(t,.06,.43,.80,1.35),pulse=.35*hold(t,.18,.62,.73,1.36))
+    if pose=='head_touch':
+        # Notice the hand, smile with both eyes, then reopen to the same idle pose.
+        clock=t-(.04 if near else 0.)
+        smile=hold(clock,.24,.66,1.58,2.18)
+        return Beat(gaze=-.12*hold(clock,.05,.19,.40,.64),
+                    blink=.88*smile,weight=smile,pulse=hold(clock,.60,.85,1.06,1.45))
     raise ValueError("Unknown face: "+pose)
 
 
@@ -183,7 +198,8 @@ def paint_eye(side,pose,beat):
     raise_eye=side==1
     heart=weight if pose=='hearts' else 0.
     star=weight if pose=='starry' else 0.
-    img=Image.blend(ice,glazed,.17+.58*inspect)
+    social=weight if pose=='head_touch' else 0.
+    img=Image.blend(ice,glazed,.17+.58*inspect+.37*social+(.20*pulse if pose=='idle_calm' else 0.))
     u=lerp(-.085,-.155,heart)+side*.36*gaze;v=-.035-.075*inspect-.085*heart
     span=.451+.045*star; height=lerp(.61,.52,heart)
     if heart:
@@ -206,9 +222,14 @@ def paint_eye(side,pose,beat):
         tint=tuple(round(lerp(a,b,heart)) for a,b in zip((234,255,251),(255,222,228)))
         d.polygon(points(WINDOW,u-side*lerp(.145,.19,heart),v-lerp(.25,.27,heart),
                          lerp(.148,.087,heart),lerp(.115,.054,heart)),fill=tint+(255,))
-    img=Image.blend(img,optics,1-ease(blink,.46,.93))
-    smile=heart if pose=='hearts' else .38*weight if pose=='wink' and side<0 else 0
-    seam=lambda a:-.11+.38*(a+.06)**2-.11*a
+    if social:
+        # Two rose facets at the temple, underneath the lid, never a full-screen flash.
+        for i,(x,y) in enumerate(((.72,.08),(.89,-.03))):
+            vertices=[(x+.105*math.cos(k*math.pi/3),y+.11*math.sin(k*math.pi/3)) for k in range(6)]
+            d.polygon(points(vertices),fill=(255,159+i*25,181+i*15,round(180*social)))
+    img=Image.blend(img,optics,1-ease(blink,.46,.93)*(1-.15*social))
+    smile=social or (heart if pose=='hearts' else .38*weight if pose=='wink' and side<0 else 0)
+    seam=lambda a:lerp(-.11+.38*(a+.06)**2-.11*a, -.20+.62*a*a, social)
     top=[];bottom=[]
     for j in range(67):
         a=-1.2+j*2.4/66
@@ -230,8 +251,11 @@ def paint_eye(side,pose,beat):
     return img
 
 
-def frame(pose, t=1.42):
-    screen=Image.new('RGB',(1024,1024),(0,0,0))
+def frame(pose, t=1.42, canvas=SCREEN):
+    # Both playback paths use one native canvas; scale the eyes about the screen centre.
+    width,height=canvas
+    scale=min(width,height)/512*EYE_SCALE
+    screen=Image.new('RGB',(2*width,2*height),(0,0,0))
     for side in (-1,1):
         near=side==1;beat=performance(pose,t,near)
         inspect=beat.inspect
@@ -247,6 +271,10 @@ def frame(pose, t=1.42):
             h+=(6 if near else 3)*beat.weight
         elif pose=='hearts':
             h-=4*beat.weight;tilt+=side*5*beat.weight
+        elif pose=='head_touch':
+            cy-=5*beat.weight;tilt+=side*4*beat.weight
+        cx=width/2+(cx-256)*scale;cy=height/2+(cy-256)*scale
+        w*=scale;h*=scale
         # Render at double output size; the moving edges can cross subpixels without wobble.
         eye=eye.resize((round(2*w*N/UNIT),round(2*h*N/UNIT)),LANCZOS)
         eye=eye.rotate(tilt,Image.Resampling.BICUBIC,expand=True)
@@ -254,7 +282,7 @@ def frame(pose, t=1.42):
         alpha=eye.getchannel('A')
         screen.paste((9,48,62),(x,y,x+eye.width,y+eye.height),alpha.filter(ImageFilter.GaussianBlur(14)))
         screen.paste(eye,(x,y),alpha)
-    return screen.resize((512,512),LANCZOS)
+    return screen.resize(canvas,LANCZOS)
 
 
 def study_sheet(output, font=None):
@@ -269,8 +297,9 @@ def study_sheet(output, font=None):
     for j,(key,name) in enumerate([('curious','好奇探头'),('wink','眨眨眼'),('starry','星星眼'),('hearts','爱心泡泡')]):
         x=24+(j%2)*464;y=62+(j//2)*252
         sheet.paste((0,0,0),(x,y,x+448,y+209))
-        pic=frame(key).crop((22,127,490,371)).resize((370,193),LANCZOS)
-        sheet.paste(pic,(x+39,y+7))
+        # Trim only the empty top/bottom bands in this printed layout.
+        pic=frame(key).crop((0,55,800,425)).resize((448,207),LANCZOS)
+        sheet.paste(pic,(x,y+1))
         d.text((x+7,y+214),f'0{j+1}',font=face(14),fill='#69c1c9')
         d.text((x+42,y+207),name,font=face(22),fill='#dceff0')
     output.parent.mkdir(parents=True,exist_ok=True);sheet.save(output,optimize=True)
@@ -278,9 +307,10 @@ def study_sheet(output, font=None):
 
 def animated_preview(frames, output):
     # Match the MP4 timing while keeping the inline preview compact. Each palette is shared.
-    frames=[im.resize((336,336),LANCZOS) for im in frames[::2]]
-    sample=Image.new('RGB',(336*4,336))
-    for j,k in enumerate((0,len(frames)//3,len(frames)//2,round(len(frames)*.85))):sample.paste(frames[k],(336*j,0))
+    w,h=560,336  # Same display height, now the full 5:3 viewport.
+    frames=[im.resize((w,h),LANCZOS) for im in frames[::2]]
+    sample=Image.new('RGB',(w*4,h))
+    for j,k in enumerate((0,len(frames)//3,len(frames)//2,round(len(frames)*.85))):sample.paste(frames[k],(w*j,0))
     palette=sample.quantize(colors=192)
     gif=[im.quantize(palette=palette,dither=Image.Dither.NONE) for im in frames]
     # GIF timing is in 10 ms ticks. Alternating 80/90 ms avoids drifting from the 3 s film.

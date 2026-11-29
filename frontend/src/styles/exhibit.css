@@ -518,7 +518,7 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
 .face-grid[role=group]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:8px;min-height:0;overflow:auto;overscroll-behavior:contain;margin:0;padding:3px;box-shadow:none}
 .face-grid .face-key{border-radius:12px;min-height:56px}
 .face-key .key-face{--key-pad:5px 8px;display:flex;gap:8px;justify-content:flex-start;background:linear-gradient(125deg,#173049,#11374b);font-size:clamp(.85rem,1.02vw,1.06rem)}
-.face-key img{width:clamp(35px,3.2vw,56px);aspect-ratio:1;border-radius:9px}
+.face-key img{height:clamp(35px,3.2vw,56px);width:auto;aspect-ratio:5/3;object-fit:contain;flex:none;border-radius:9px}
 .face-key:disabled .key-face{background:var(--off-face)}
 .face-key:disabled img{filter:grayscale(1);opacity:.50}
 .pilot-bank .transport{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:8px;padding:10px 0 4px}
@@ -526,10 +526,10 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
 .pilot-bank #readiness{font-size:clamp(.88rem,1.03vw,1.04rem)}
 .camera-reticle{width:clamp(74px,9vw,140px);fill:none;stroke:#7abbd4;stroke-width:1.4}
 body[data-camera-kind=real] .standby-specimen{display:none}
-.face-preview{position:absolute;right:clamp(10px,2vw,28px);bottom:clamp(10px,2vw,28px);width:clamp(116px,19vw,230px);overflow:hidden;border:1px solid #49708a;border-radius:13px;background:#081221;box-shadow:0 8px 30px #02060c88}
+.face-preview{position:absolute;right:clamp(10px,2vw,28px);bottom:clamp(10px,2vw,28px);width:min(calc(100% - 20px),clamp(193px,31.67vw,383px));overflow:hidden;border:1px solid #49708a;border-radius:13px;background:#081221;box-shadow:0 8px 30px #02060c88}
 .face-preview figcaption{display:flex;align-items:center;justify-content:space-between;padding:0 0 0 10px;font-size:.85rem;font-weight:660;color:#d2effa}
 .face-preview button{width:44px;height:44px;padding:0;border:none;background:none;margin:0;color:#a4c5d9;font-size:1.4rem}
-.face-preview video{display:block;width:100%;aspect-ratio:1}
+.face-preview video{display:block;width:100%;aspect-ratio:5/3;object-fit:contain}
 @media(max-width:700px) and (orientation:portrait){
   /* Reserve space for the keys and stop button before allocating camera height. */
   body>main.play-layout{grid-template:"view" min(32%,350px,max(3.5rem,calc(100% - 24rem))) "controls" minmax(0,1fr) / minmax(0,1fr)}
@@ -537,7 +537,7 @@ body[data-camera-kind=real] .standby-specimen{display:none}
   .pad-instrument{max-width:246px}
 }
 @media(max-width:700px){
-  .face-preview{width:115px;right:8px;bottom:8px}
+  .face-preview{width:min(calc(100% - 16px),192px);right:8px;bottom:8px}
   .face-preview figcaption{font-size:.72rem;padding-left:5px}.face-preview button{width:44px}
 }
 @media(max-height:610px) and (orientation:landscape){

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [[ "$1" == apply || "$1" == restore ]]; then
+  source /opt/ros/humble/setup.bash
+  native=/agibot/software/face_ui/bin/proxy; common=/agibot/software/common
+  export PYTHONPATH="$native/local/lib/python3.10/dist-packages:$common/local/lib/python3.10/dist-packages:${PYTHONPATH:-}"
+  export LD_LIBRARY_PATH="$native/lib:$common/lib:${LD_LIBRARY_PATH:-}"
+fi
+exec /usr/bin/python3 -B "$root/scripts/pc3_face_skin.py" "$@"
