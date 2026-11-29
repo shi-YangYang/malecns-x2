@@ -1,4 +1,4 @@
-import { consumeAgentStream } from './agent-stream.js';
+import { AgentContextResetError, consumeAgentStream } from './agent-stream.js';
 
 export function createExhibitClient() {
   let token;
@@ -39,15 +39,22 @@ export function createExhibitClient() {
   function events(since, control) {
     return new EventSource('/api/events?since=' + since + (control ? '&view=control' : ''));
   }
-  async function chat(payload, receive, signal) {
-    const response = await fetch('/api/agent/chat', {
+  function guideRequest(route, payload, accept, signal) {
+    return fetch('/api/agent/' + route, {
       method: 'POST', signal, cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson', 'X-Exhibit-Token': token },
+      headers: { 'Content-Type': 'application/json', Accept: accept, 'X-Exhibit-Token': token },
       body: JSON.stringify(payload),
     });
-    return consumeAgentStream(response, receive);
   }
-  return { snapshot, events, post, chat };
+  const readStream = route => async (payload, receive, signal) =>
+    consumeAgentStream(await guideRequest(route, payload, 'application/x-ndjson', signal), receive);
+  async function history(payload, signal) {
+    const r = await guideRequest('history', payload, 'application/json', signal);
+    if (r.status === 409) throw new AgentContextResetError();
+    if (!r.ok) throw new Error('chat_history');
+    return r.json();
+  }
+  return { snapshot, events, post, chat:readStream('chat'), follow:readStream('follow'), history };
 }
 
 export function cameraFrame(real, session, signal) {

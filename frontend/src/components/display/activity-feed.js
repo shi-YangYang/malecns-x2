@@ -48,25 +48,31 @@ export function createActivityFeed(chat, labelFor) {
     reducedTyping = matchMedia('(prefers-reduced-motion: reduce)');
   const welcome = document.getElementById('chatWelcome');
   const template = document.getElementById('chatTurnTemplate');
-  let typingTimer = 0;
+  let typingTimer = 0, clearedRound = null;
+  let narrating = false, notifyTyping;
+  function updateTyping(active = [...turns.values()].some(t => t.pending.length > 0)) {
+    if (narrating === active) return;
+    narrating = active; notifyTyping?.(active);
+  }
   function atChatEnd() {
     return chat.scrollHeight - chat.clientHeight - chat.scrollTop < 24;
   }
-  function beginTurn(id, cue, live = false, prompt = null) {
-    if (!chat || !id || turns.has(id)) return;
+  function beginTurn(id, cue, live = false, prompt = null, before = null) {
+    if (!chat || !id || id === clearedRound || turns.has(id)) return;
     const follow = atChatEnd(), action = labelFor(cue);
     const question = prompt ?? (action ? '发出指令【' + action + '】' : '发出动作指令');
     const view = createTurnView(template, id, question, live, prompt !== null);
-    turns.set(id, {view, seen: new Set(), pending: []});
+    turns.set(id, {view, seen: new Set(), pending: [], awaitingReply: prompt !== null});
     welcome.hidden = true;
-    chat.append(view.group);
+    chat.insertBefore(view.group, before);
     if (prompt === null) trimHistory();
-    if (follow) chat.scrollTop = chat.scrollHeight;
+    if (follow && !before) chat.scrollTop = chat.scrollHeight;
     return view;
   }
-  // A pending question may fail; only a recorded turn can evict earlier conversation.
+  // Count settled turns only. Busy control-screen narration must not evict a live reply.
   function trimHistory() {
-    while (turns.size > 8) discardTurn(turns.keys().next().value);
+    const recorded = [...turns].filter(([, turn]) => !turn.awaitingReply && !turn.paged);
+    for (const [id] of recorded.slice(0, -8)) discardTurn(id);
   }
   function paintChat() {
     typingTimer = 0;
@@ -81,6 +87,7 @@ export function createActivityFeed(chat, labelFor) {
     }
     if (follow) chat.scrollTop = chat.scrollHeight;
     if (more) typingTimer = setTimeout(paintChat, 30);
+    updateTyping(more);
   }
   function appendNarration(id, part, fromSnapshot = false) {
     const turn = turns.get(id);
@@ -88,7 +95,6 @@ export function createActivityFeed(chat, labelFor) {
     const key = part.time + ':' + part.text;
     if (turn.seen.has(key)) return;
     turn.seen.add(key);
-    if (id.startsWith('chat-')) trimHistory();
     // Announce the whole phrase, not one update per painted character.
     turn.view.spoken.append(document.createTextNode(part.text));
     turn.pending.push(...part.text);
@@ -97,29 +103,57 @@ export function createActivityFeed(chat, labelFor) {
       turn.view.visible.appendData(turn.pending.splice(0).join(''));
       turn.view.showText(false);
       if (follow) chat.scrollTop = chat.scrollHeight;
-    } else if (!typingTimer) paintChat();
+    } else if (!typingTimer) { paintChat(); return; }
+    updateTyping();
   }
   // The provider already streams: paint incoming text without a second typing timer.
-  function writeReply(id, text, final = false) {
-    const view = turns.get(id)?.view;
-    if (!view || (!final && !text)) return;
+  function writeReply(id, text, final = false, paged = false) {
+    const turn = turns.get(id);
+    if (!turn || (!final && !text)) return;
+    const {view} = turn;
     const follow = atChatEnd();
     if (final) {
       if (view.visible.data !== text) view.visible.data = text;
       view.spoken.textContent = text;
+      // Count from completion for retention; the DOM keeps the original reading order.
+      if (turn.awaitingReply) { turn.awaitingReply = false; turn.paged = paged; turns.delete(id); turns.set(id, turn); }
       trimHistory();
     } else view.visible.appendData(text);
     if (final || text.trim()) view.showText(!final);
     if (follow) chat.scrollTop = chat.scrollHeight;
   }
+  function historical(record, before) {
+    const id = 'chat-' + record.turn;
+    const existing = turns.get(id);
+    if (existing) return existing.view;
+    const view = beginTurn(id, null, false, record.question, before);
+    view.group.setAttribute('aria-live', 'off');
+    view.setLanguage(record.reply.lang === 'en');
+    const turn = turns.get(id);
+    turn.awaitingReply = false; turn.paged = true;
+    view.visible.data = view.spoken.textContent = record.reply.text;
+    view.showText(false);
+    return view;
+  }
   function discardTurn(id) {
-    if (!turns.has(id)) return;
-    turns.get(id).view.group.remove();
+    const turn = turns.get(id);
+    if (!turn) return;
+    turn.view.group.remove();
     turns.delete(id);
+    if (turn.pending.length) updateTyping();
     if (!turns.size) welcome.hidden = false;
   }
   function clearVisitorTurns() {
     for (const id of turns.keys()) if (id.startsWith('chat-')) discardTurn(id);
   }
-  return { beginTurn, appendNarration, writeReply, discardTurn, clearVisitorTurns, destroy: () => clearTimeout(typingTimer) };
+  function clearAll(round) {
+    // A reconnect snapshot for the round we just cleared is not a new turn.
+    clearedRound = round;
+    clearTimeout(typingTimer); typingTimer = 0;
+    turns.clear(); chat.replaceChildren(); welcome.hidden = false;
+    updateTyping(false);
+  }
+  return { beginTurn, appendNarration, writeReply, historical, discardTurn, clearVisitorTurns, clearAll,
+    onNarrating(listener) { notifyTyping = listener; listener(narrating); },
+    destroy: () => clearTimeout(typingTimer) };
 }

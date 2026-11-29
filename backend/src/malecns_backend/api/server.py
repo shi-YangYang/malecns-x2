@@ -9,6 +9,8 @@ from malecns_lab.exhibit.agent import VisitorAgent
 from malecns_lab.exhibit.agent_provider import ProviderError, VisitorGone
 from malecns_lab.exhibit.live import Unavailable
 
+from ..chat_context import ContextBusy, ContextStale, ContextStore
+from ..chat_history import TurnFailure
 from ..frontend_assets import FrontendAssets
 from .routes import COMMANDS, READS
 
@@ -19,6 +21,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, port, exhibit, *, agent_env=None):
         self.app = exhibit
         self.agent = VisitorAgent(agent_env)
+        self.chat_contexts = ContextStore()
         self.assets = FrontendAssets()
         self.token = secrets.token_urlsafe(32)
         self.chat_token = secrets.token_urlsafe(32)
@@ -73,20 +76,36 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
 
+        keep_text = self.path == "/api/agent/chat" and body.get("resumable") is True
+        detached = False
+
         def emit(kind, **fields):
+            nonlocal detached
+            effect_check = kind == "status" and fields.get("state") == "working"
+            if detached:
+                if effect_check:
+                    raise VisitorGone()
+                return
             line = json.dumps({"type": kind, **fields}, ensure_ascii=False, separators=(",", ":"))
             try:
                 self.wfile.write((line + "\n").encode())
                 self.wfile.flush()
             except OSError:
-                raise VisitorGone() from None
+                if not keep_text or effect_check:
+                    raise VisitorGone() from None
+                detached = True  # A private text answer outlives its original HTTP reader.
 
         try:
-            emit("status", state="thinking")
             try:
                 _, answer = command.handle(self.server, body, emit=emit)
+            except TurnFailure as exc:
+                emit("error", code=exc.code)
             except ProviderError as exc:
                 emit("error", code=exc.code, status=exc.status)
+            except ContextStale:
+                emit("error", code="context_reset")
+            except ContextBusy:
+                emit("error", code="chat_busy")
             except (ValueError, TypeError, Unavailable):
                 emit("error", code="invalid_turn")
             else:
@@ -113,10 +132,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请求格式不符")
             if command is None:
                 return self.reply(404, {"error": "未找到"})
-            if chat and "application/x-ndjson" in self.headers.get("Accept", "").split(","):
+            if (chat or self.path == "/api/agent/follow") and "application/x-ndjson" in self.headers.get("Accept", "").split(","):
                 return self.chat_stream(command, body)
             code, data = command.handle(self.server, body)
             return self.reply(code, data)
+        except (ContextBusy, ContextStale):
+            return self.reply(409, {"error": "对话已更新或仍有回复在进行"})
         except Unavailable as exc:
             return self.reply(409, {"error": str(exc)})
         except (ValueError, TypeError):

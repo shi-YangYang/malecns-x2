@@ -1,0 +1,5 @@
+DeepSeek-V4.1-Flash-1017 text tokenizer (no model weights).
+Publisher: DeepSeek. License: MIT, reproduced in LICENSE.
+Revision: 08c8657f02291e11b6f6b63e0e16014f8e748518
+Source: https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/08c8657f02291e11b6f6b63e0e16014f8e748518/tokenizer.json
+Uncompressed tokenizer.json SHA-256: c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b

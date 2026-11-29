@@ -16,6 +16,7 @@
     "components/control/drive-pad.js",
     "components/display/activity-feed.js",
     "components/display/agent-chat.js",
+    "components/display/chat-history.js",
     "components/shared/credits-dialog.js",
     "components/shared/icons.js",
     "components/shared/message.js",

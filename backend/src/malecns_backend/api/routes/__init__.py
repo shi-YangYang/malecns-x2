@@ -29,5 +29,8 @@ COMMANDS = {
     "/api/resume": Command(control.resume),
     "/api/face": Command(media.expression),
     "/api/agent/chat": Command(guide.chat, display_token=True),
+    "/api/agent/history": Command(guide.history, display_token=True),
+    "/api/agent/follow": Command(guide.follow, display_token=True),
+    "/api/agent/reset": Command(guide.reset_context, display_token=True),
     "/api/agent/dismiss": Command(guide.dismiss),
 }

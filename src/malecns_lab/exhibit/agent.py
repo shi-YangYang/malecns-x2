@@ -95,6 +95,19 @@ def requested_action(q):
     s=re.sub(r"(?:一下|吧|呀|,? please)$","",s).strip()
     return ALIASES.get(s)
 
+def _reply_language(raw, memory):
+    if memory is None or re.search(r"[A-Za-z\u3400-\u9fff]", raw):
+        return language(raw)
+    # A number such as a cell ID has no language. Use the last actual utterance,
+    # not the language of the compacted summary or a browser-supplied role.
+    for message in reversed(memory["recent"]):
+        if re.search(r"[A-Za-z\u3400-\u9fff]", message["content"]):
+            return language(message["content"])
+    return "zh"
+
+_CHAT_RECALL = re.compile(r"(?:刚才|刚刚|上一轮|之前).{0,6}(?:说|提|聊|讲|问|回答|介绍|叫我)|"
+                          r"(?:说|提|聊|讲|问|回答|介绍).{0,6}(?:过的|过什么)")
+
 class VisitorAgent:
     def __init__(self,env_file=None):
         cfg=settings(env_file)
@@ -134,10 +147,10 @@ class VisitorAgent:
                                 "Pip couldn’t reply just now. Please try again shortly."),
                     lang=lang, question=None, error=code)
 
-    def reply(self,body,state,*,on_text=None):
+    def reply(self,body,state,*,on_text=None,memory=None):
         raw=body.get("text")
         if not isinstance(raw,str) or not raw.strip(): raise ValueError("请输入问题")
-        raw=raw.strip(); lang=language(raw)
+        raw=raw.strip(); lang=_reply_language(raw,memory)
         t=lambda cn,en:choose(lang,cn,en)
         # Ask in one language and request the other without changing topic detection.
         q=re.sub(r"(?:请?用(?:英语|英文|中文|简体中文|汉语)(?:回答|解释|回复|说)?|(?:please )?(?:answer|reply|respond|explain) in (?:english|chinese))\s*[：:,，]?\s*","",normal(raw)).strip(" ,，。.!?！？:：")
@@ -146,7 +159,9 @@ class VisitorAgent:
         def local(words,label,**extra):
             return said(t(*words),t(*label),**extra)
         topic=body.get("topic");topic=topic if isinstance(topic,str) and topic in REGIONS else None
-        history=body.get("history",[])
+        # Session-aware callers pass the server store's bounded snapshot out of
+        # band. Legacy history is never combined with or substituted for it.
+        history=body.get("history",[]) if memory is None else []
         if not isinstance(history,list) or len(history)>4: raise ValueError("无效对话")
         prior=[]
         for h in history:
@@ -168,7 +183,8 @@ class VisitorAgent:
         region=next((k for k,(cn,en,_,_) in REGIONS.items() if cn in q or en in q),None)
         measured=self.observations.reply(q,lang,body,state,region,topic)
         if measured: return measured
-        if re.search(r"刚才|刚刚|上一轮|这轮|脑活动|为什么亮|发生了什么|动了吗|完成了吗|现在什么状态|哪里亮|哪边亮|\b(?:last (?:action|round)|what (?:just )?happened|why did .*light up|did (?:it|the robot) move)\b",q):
+        recall=self.cloud and memory is not None and _CHAT_RECALL.search(q)
+        if not recall and re.search(r"刚才|刚刚|上一轮|这轮|脑活动|为什么亮|发生了什么|动了吗|完成了吗|现在什么状态|哪里亮|哪边亮|\b(?:last (?:action|round)|what (?:just )?happened|why did .*light up|did (?:it|the robot) move)\b",q):
             return said(activity(state,body.get("round"),lang,body.get("windows")),t("刚才发生了什么？","What just happened?"),
                         focus=self.observations.bookmark(body,state,topic))
         if not region and topic:
@@ -190,8 +206,9 @@ class VisitorAgent:
         if command or self.cloud:
             labels={r["key"]:action_name(r["key"],lang) for r in state["catalog"]}
             labels.update(FACE_EN if lang=="en" else FACES)
-            ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],body=body,state=state,local=command,
-                     labels=labels,online=self.cloud,on_text=on_text,echo=bool(command or on_topic(q,bool(prior or topic))),facts=activity(state,body.get("round"),lang,body.get("windows")))
+            has_context=bool(prior or topic or (memory and (memory["summary"] or memory["recent"])))
+            ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],memory=memory,body=body,state=state,local=command,
+                     labels=labels,online=self.cloud,on_text=on_text,echo=bool(command or on_topic(q,has_context)),facts=activity(state,body.get("round"),lang,body.get("windows")))
             return self.conversation(ctx) if self.cloud else self.engine.run(ctx)
         if region:
             return said(t(cn_note,en_note),t("探索"+cn,"Explore the "+en),topic=region,open=None)

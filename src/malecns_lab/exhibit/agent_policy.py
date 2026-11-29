@@ -47,6 +47,11 @@ def blocked(text):
     return any(p.search(s) for p in (_RISK,_PRIVATE,_INTERNAL,_OTHER)) or (
         bool(re.search(r"[\u3400-\u9fff]",s)) and any(p.search(re.sub(r"[\s·•]+","",s)) for p in (_RISK,_PRIVATE,_INTERNAL,_OTHER)))
 
+def remember_turn(question, answer):
+    """Do not retain a locally intercepted question, even to summarize it later."""
+    return all(isinstance(text, str) and text.strip() and not blocked(text) and not needs_staff(text)
+               for text in (question, answer))
+
 _DOMAIN=re.compile(r"果蝇|复眼|脑区|中央脑|视叶|脑图|大脑|脑模型|连接组|腹神经索|神经|突触|感光细胞|脑活动|蘑菇体|展台|展项|仿真|控制屏|机器人|灵犀|"
                    r"\b(?:pip|fruit[- ]?fl(?:y|ies)|drosophila|fly brain|a fly|the fly|flies|compound eyes?|brain|neur(?:ons?|al|oscience)|"
                    r"synap(?:se|ses|tic)|photoreceptors?|optic lobes?|connectom\w*|ventral nerve cord|mushroom bod(?:y|ies)|"

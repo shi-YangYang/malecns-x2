@@ -1,3 +1,11 @@
+// A retired session is distinct from a transport failure; callers must never retry its turn.
+export class AgentContextResetError extends Error {
+  constructor() { super('context_reset'); this.name = 'AgentContextResetError'; }
+}
+export class AgentBusyError extends Error {
+  constructor() { super('chat_busy'); this.name = 'AgentBusyError'; }
+}
+
 // Decode the private POST response incrementally; a TCP EOF is not a successful turn.
 export async function consumeAgentStream(response, receive) {
   if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson') || !response.body)
@@ -13,7 +21,11 @@ export async function consumeAgentStream(response, receive) {
       while ((end = line.indexOf('\n')) !== -1) {
         const frame = JSON.parse(line.slice(0, end));
         line = line.slice(end + 1);
-        if (frame.type === 'error') throw new Error('chat_error');
+        if (frame.type === 'error') {
+          if (frame.code === 'context_reset') throw new AgentContextResetError();
+          if (frame.code === 'chat_busy') throw new AgentBusyError();
+          throw new Error('chat_error');
+        }
         if (frame.type === 'done' && typeof frame.reply?.text === 'string') {
           terminal = true;
           return frame.reply;

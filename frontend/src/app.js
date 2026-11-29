@@ -84,11 +84,17 @@ function setKeyLock(b, unavailable, locked) {
 }
 const agentChat = bindAgentChat({
   stream: client.chat,
+  history: client.history,
+  follow: client.follow,
+  historical: feed.historical,
   begin: (id, prompt) => beginTurn(id, null, true, prompt),
   write: feed.writeReply,
+  onNarrating: feed.onNarrating,
   openNeuron: (id) => atlas?.openNeuron(id) ?? false,
   observation: () => ({ round: state?.current?.id ?? null, windows: state?.current?.frames?.length ?? 0 }),
-  clearChat: feed.clearVisitorTurns,
+  clearVisitorTurns: feed.clearVisitorTurns,
+  clearAll: feed.clearAll,
+  endSession: (session) => post('agent/reset', {session}, true),
   discard: feed.discardTurn,
 });
 const driveTransport = {

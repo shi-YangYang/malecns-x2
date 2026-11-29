@@ -59,8 +59,13 @@ class GuideGraph:
         if s["hops"]>=3: return self._reject(c)
         intent = _intent(s)
         if c["online"]:
-            public = {"language": c["lang"], "question": c["raw"], "recent_questions": c["prior"],
+            public = {"language": c["lang"], "question": c["raw"],
                       "region": c["topic"], "observation": c["facts"]}
+            if c["memory"] is None:
+                public["recent_questions"] = c["prior"]  # Legacy clients, filtered questions only.
+            else:
+                # Serialize inside the visitor payload, never as a system, tool or assistant turn.
+                public["conversation"] = c["memory"]
             offered = [t for t in s["tools"] if intent and t["function"]["name"] == intent[0]]
             result = self.guide._completion(public, tools=offered, trail=s["trail"], on_text=c.get("on_text"))
             if isinstance(result, str):

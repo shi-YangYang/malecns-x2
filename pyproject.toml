@@ -7,7 +7,7 @@ name = "malecns-x2"
 version = "0.1.0"
 description = "Full MaleCNS reference graph and neural model for the Agibot X2 workspace"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24", "scipy>=1.10", "pandas>=2.0", "pyarrow>=14", "langgraph==1.2.24"]
+dependencies = ["numpy>=1.24", "scipy>=1.10", "pandas>=2.0", "pyarrow>=14", "langgraph==1.2.24", "tokenizers==0.23.3"]
 
 [project.optional-dependencies]
 model = ["torch>=2.4"]
@@ -21,6 +21,7 @@ packages = [
 ]
 
 [tool.setuptools.package-data]
+"malecns_backend" = ["tokenizer_data/*.json.gz", "tokenizer_data/LICENSE", "tokenizer_data/SOURCE.txt"]
 "malecns_lab.exhibit" = ["catalog.json", "atlas_data/*.json", "prompts/*.txt"]
 "malecns_frontend_assets" = [
     "manifest.json", "pages/*.html", "src/*.js", "src/api/*.js", "src/shared/*.js",
