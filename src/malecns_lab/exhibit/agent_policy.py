@@ -16,8 +16,8 @@ def choose(lang, cn, en):
     return en if lang=="en" else cn
 
 def redirect(lang):
-    return choose(lang,"我是脑图向导点点。我们聊聊果蝇吧：你想看看它怎么发现移动的影子吗？",
-                  "I’m Pip, your brain-map guide. Shall we look at how a fruit fly spots a moving shadow?")
+    return choose(lang,"我们聊点果蝇的事吧。你知道我的复眼是怎么发现移动的影子的吗？",
+                  "How about a little fruit-fly mystery instead? How do my eyes tell that a shadow is moving?")
 
 def needs_staff(q):
     s=normal(q)

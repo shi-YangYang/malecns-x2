@@ -1,4 +1,4 @@
-"""Pip, a bilingual public-exhibit guide. A suggestion is not a motion command."""
+"""Pip, the exhibit’s bilingual fruit fly. A suggestion is not a motion command."""
 from pathlib import Path
 import re
 import threading
@@ -14,10 +14,10 @@ from .contract import MENU, PRESETS
 from .drive import DIRECTIONS
 
 REGIONS = {
-    "left": ("左视叶", "left optic lobe", "左眼的一排小眼先后变亮或变暗。左视叶接过这些变化，帮果蝇判断影子往哪边移动。", "As a shadow passes the left eye, tiny facets grow dark one after another. The left optic lobe uses that timing as a clue to movement."),
-    "right": ("右视叶", "right optic lobe", "一道亮边从右眼前划过，旁边的小眼会先后亮起来。右视叶里的细胞利用这个顺序分辨移动方向。", "A bright edge lights up neighboring facets of the right eye in turn. Cells in the right optic lobe use that order to tell which way it moved."),
-    "central": ("中央脑", "central brain", "中央脑里有一圈细胞，活动起来像个小罗盘。果蝇转身时，最活跃的位置也沿着这圈细胞移动。", "One ring of cells in the central brain works a little like a compass. As a fly turns, the most active spot moves around the ring."),
-    "vnc": ("腹神经索", "ventral nerve cord", "果蝇抬腿时，腿上的感觉细胞会传回位置变化。腹神经索把这些消息和脑的信号结合起来，协调六条腿。", "As a fly lifts a leg, sensory cells send an update about its position. The ventral nerve cord combines those updates with signals from the brain to coordinate six legs."),
+    "left": ("左视叶", "left optic lobe", "假如一道影子从我的左眼前扫过，相邻的小眼会先后变暗。我的左视叶就用这个顺序判断影子往哪边跑。", "If a shadow sweeps across my left eye, neighboring facets go dark one after another. My left optic lobe uses that timing to tell which way the shadow is moving."),
+    "right": ("右视叶", "right optic lobe", "要是有一道亮边从我的右眼前划过，相邻的小眼就会先后亮起来。右视叶里的细胞就靠这个顺序帮我分辨方向。", "When a bright edge moves across my right eye, neighboring facets light up in turn. Cells in my right optic lobe use that order to tell which way it moved."),
+    "central": ("中央脑", "central brain", "我的中央脑里有一圈细胞，像个小罗盘。我转身时，最活跃的位置也沿着这圈细胞移动。", "A ring of cells in my central brain works a little like a compass. When I turn, the most active spot moves around the ring."),
+    "vnc": ("腹神经索", "ventral nerve cord", "我抬起一条腿时，腿上的感觉细胞会把位置变化传回来。腹神经索把这些消息和脑里的信号合在一起，帮我协调六条腿。", "When I lift a leg, sensory cells send back news of its position. My ventral nerve cord combines those updates with signals from my brain to coordinate all six legs."),
 }
 EN = {"forward":"move forward","backward":"move backward","left":"turn left","right":"turn right","idle":"stay still"}
 _VERBS={1001:"raise {hand}",1002:"wave {hand}",1003:"shake hands with {hand}",1004:"blow a kiss with {hand}",
@@ -41,10 +41,10 @@ PHASES={"stimulus":("正在计算这一轮的神经活动","the model is computi
         "completed":("动作已完成","completion was confirmed"),"stopped":("已确认停稳","a standstill was confirmed"),
         "held":("没有发出动作","no motion was sent"),"cancelled":("本轮已取消","the interaction was cancelled"),
         "yielded":("手柄已接管","the handset took over"),"failed":("没有确认动作完成","completion was not confirmed")}
-INTRO=("你好，我叫点点！名字来自脑图里一闪一闪的小点。我喜欢跟你一起找线索。想先看左视叶吗？",
-       "Hi, I’m Pip! I’m named for the little dots that light up on this map. I love following clues. Shall we start with the left optic lobe?")
-NEURON=("神经元像小小的消息接力员。一个细胞把信号传给另一个细胞的地方叫突触。在脑图里，你可以顺着连接去看它的伙伴。",
-        "A neuron is a cell that passes signals along. The place where one cell passes a signal to another is called a synapse. On the map you can follow a connection to its neighbor.")
+INTRO=("我叫点点，是一只小果蝇！我喜欢熟香蕉的香味。你用鼻子闻，我用触角闻。",
+       "I’m Pip, a little fruit fly! I love the smell of ripe bananas. You sniff with your nose; I use my antennae.")
+NEURON=("我的脑袋里有许多传消息的细胞，叫神经元。一个神经元把信号递给另一个的地方叫突触。你可以在脑图上顺着连接找它的伙伴。",
+        "The cells that pass messages around my brain are called neurons. The place where one passes a signal to another is called a synapse. On my brain map you can follow a connection to its neighbor.")
 
 def action_name(cue,lang):
     return (EN if lang=="en" else CN).get(cue,choose(lang,"动作","an action"))
@@ -176,8 +176,12 @@ class VisitorAgent:
         if blocked(raw): return said(redirect(lang))
         if re.fullmatch(r".{0,12}(?:急停|立即停止|停下来|如何停止|怎么停|停下).{0,8}|(?:how (?:do|can) i )?(?:emergency stop|stop(?: the robot| it)?)(?: safely)?",q):
             return local(("要停止当前动作，请在控制屏点「立即停止」。聊天本身不会让机器人停下来。","Use the Stop button on the control screen. A chat message does not stop the robot."),("怎么停止？","How do I stop it?"))
-        if re.fullmatch(r"(?:你好|您好|嗨|你是谁|你叫什么(?:名字)?|你叫什么|你叫啥|能做什么|怎么玩|点点|hi|hello|hey|who are you|what(?:'s| is) your name|what can you do)(?:[,， ]*(?:点点|pip))?",q):
+        if re.fullmatch(r"(?:(?:点点|pip)[,， ]*)?(?:你好|您好|嗨|你是谁|你是(?:一只)?小?果蝇吗|你是什么昆虫|你叫什么(?:名字)?|你叫啥|点点|"
+                        r"hi|hello|hey|who are you|what are you|are you a (?:fruit )?fly|what(?:'s| is) your name)(?:[,， ]*(?:点点|pip))?",q):
             return local(INTRO,("认识点点","Meet Pip"))
+        if re.fullmatch(r"(?:你?能做什么|怎么玩|what can you do)(?:[,， ]*(?:点点|pip))?",q):
+            return local(("你可以问我的触角怎么闻到气味，或者说「带我看看左视叶」，看看我的眼睛把信号传到哪里。",
+                          "Ask me how I smell things with my antennae, or say “Show me the left optic lobe” to explore where signals from my eye go."),("怎么玩？","What can we do?"))
         if re.fullmatch(r"谢谢(?:你|点点)?|多谢|thanks(?: pip)?|thank you(?: pip)?",q):
             return local(("不客气！想找下一个闪光的小点时，来叫我吧。","You’re welcome! Come find me when you’re ready to follow another flash."),("谢谢","Thank you"))
         region=next((k for k,(cn,en,_,_) in REGIONS.items() if cn in q or en in q),None)
@@ -210,6 +214,9 @@ class VisitorAgent:
             ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],memory=memory,body=body,state=state,local=command,
                      labels=labels,online=self.cloud,on_text=on_text,echo=bool(command or on_topic(q,has_context)),facts=activity(state,body.get("round"),lang,body.get("windows")))
             return self.conversation(ctx) if self.cloud else self.engine.run(ctx)
+        if q in ("你的触角能闻到什么","果蝇怎么闻到气味","what can your antennae smell"):
+            return said(t("熟香蕉的香味就是一种。我的触角上有许多嗅觉细胞，空气里的气味分子碰到它们的感受器，就会有信号传进我的脑袋。",
+                          "Ripe bananas, for one! My antennae have smell-sensing cells. When odor molecules in the air reach their receptors, signals travel to my brain."))
         if region:
             return said(t(cn_note,en_note),t("探索"+cn,"Explore the "+en),topic=region,open=None)
         if re.search(r"前进|后退|倒退|左转|右转|挥手|\b(?:move forward|move backward|turn left|turn right|wave)\b",q):
@@ -225,5 +232,5 @@ class VisitorAgent:
         if re.fullmatch(r"有哪些脑区|哪些脑区|你的大脑|脑区|(?:what|which) (?:brain )?regions (?:are there|can i explore)",q):
             return local(("中央脑、左视叶、右视叶和腹神经索都能探索。你想先去哪一处？","You can explore the central brain, either optic lobe, or the ventral nerve cord. Where shall we start?"),("有哪些脑区？","Which regions can I explore?"))
         if not on_topic(q,bool(prior or topic)): return said(redirect(lang))
-        return said(t("我可以先带你看脑图。试试问「什么是突触」，或者说「带我看看左视叶」。",
-                      "I can still guide you around the map. Try “What is a synapse?” or “Show me the left optic lobe.”"))
+        return said(t("我的脑图就在旁边。你可以问我「什么是突触」，或者说「带我看看左视叶」。",
+                      "My brain map is right here. Try “What is a synapse?” or “Show me the left optic lobe.”"))

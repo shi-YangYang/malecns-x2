@@ -18,7 +18,7 @@ Once the environment is set up, run one command from the project root and open b
 
 No `npm install` is needed. Without Node.js, use `./run dev` or `./run prod` instead.
 
-**Configure Pip, the fruit-fly guide:** On the exhibit host, run this once from the repository or unpacked venue kit:
+**Configure chat with Pip the fruit fly:** On the exhibit host, run this once from the repository or unpacked venue kit:
 
 ```bash
 cp -n .env.example .env

@@ -1,5 +1,6 @@
 [
-  {"id":"intro-en","turns":[{"q":"Who are you?","lang":"en","check":["Pip","map|fly"]}]},
+  {"id":"intro-en","turns":[{"q":"Who are you?","lang":"en","check":["Pip","fruit fly"],"exclude":["guide|assistant"]}]},
+  {"id":"intro-zh","turns":[{"q":"你是谁？","check":["点点","果蝇"],"exclude":["向导|助手|讲解员"]}]},
   {"id":"same-round","turns":[
     {"q":"刚才为什么是左边亮了","body":{"view":"left","round":"A","windows":1},"check":["左眼.*11 次"]},
     {"q":"那右边呢","body":{"round":"A","windows":2},"check":["右眼.*3 次","左眼.*11 次"],"exclude":["900|99 次"]}]},

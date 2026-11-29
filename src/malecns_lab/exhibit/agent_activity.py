@@ -200,8 +200,8 @@ class ActivityChat:
         def answer(text, label, **extra):
             return dict(text=text, lang=lang, question=label, **extra)
         if _SCREEN.search(q) and not named:
-            return answer(t("脑图能转动，屏幕左边不一定是果蝇的左边。你指的是标着「左视叶」还是「右视叶」的那一块？",
-                            "The map rotates, so screen left isn’t always the fly’s left. Do you mean the region labeled left or right optic lobe?"),
+            return answer(t("脑图能转动，屏幕左边不一定是我的左边。你指的是标着「左视叶」还是「右视叶」的那一块？",
+                            "The map rotates, so screen left isn’t always my left. Do you mean the region labeled left or right optic lobe?"),
                           t("我看到的是哪一边？", "Which side am I seeing?"),
                           focus=key if saved else self.bookmark(body, state, view or topic))
         # An explicit new/current round starts a new snapshot; an ordinary follow-up keeps the old one,
@@ -259,5 +259,5 @@ class ActivityChat:
                 text = t(f"这份记录没有把{cn}分成左右两半。", f"The {en} is not counted in left and right halves. ") + text
             elif scope in ("central", "vnc") and sides and not named:
                 cn, en = _NAMES[scope]
-                text = t(f"你刚看的是{cn}，记录没有把它分成左右两半。要是你指的是果蝇的眼睛：", f"You explored the {en}; it isn’t counted in left and right halves. For the fly’s eyes: ") + text
+                text = t(f"你刚看的是{cn}，记录没有把它分成左右两半。要是你指的是我的眼睛：", f"You explored the {en}; it isn’t counted in left and right halves. For my eyes: ") + text
         return answer(text, label, focus=focus, subject=target if target != "both" else None)

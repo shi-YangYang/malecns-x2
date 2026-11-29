@@ -16,7 +16,7 @@ function createTurnView(template, id, question, live, visitor) {
   const actions = group.querySelector('.chat-actions');
   ink.append(visible);
   avatar.setAttribute('aria-label', visitor ? '点点' : '果蝇');
-  author.textContent = visitor ? '果蝇向导' : '动作旁白';
+  author.textContent = visitor ? '果蝇 · 点点' : '动作旁白';
   waitLabel.textContent = visitor ? '思考中' : '等待回应';
 
   return {
@@ -24,7 +24,7 @@ function createTurnView(template, id, question, live, visitor) {
     setLanguage(english) {
       group.lang = english ? 'en' : 'zh-CN';
       user.querySelector('.chat-by').textContent = english ? 'You' : '你';
-      author.textContent = english ? 'Fly guide' : '果蝇向导';
+      author.textContent = english ? 'Fruit fly · Pip' : '果蝇 · 点点';
       avatar.setAttribute('aria-label', english ? 'Pip' : '点点');
     },
     waiting(label) {
