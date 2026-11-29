@@ -12,8 +12,18 @@ dependencies = ["numpy>=1.24", "scipy>=1.10", "pandas>=2.0", "pyarrow>=14", "lan
 [project.optional-dependencies]
 model = ["torch>=2.4"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+package-dir = { "" = "src", "malecns_backend" = "backend/src/malecns_backend", "malecns_frontend_assets" = "frontend" }
+packages = [
+    "malecns_lab", "malecns_lab.brain", "malecns_lab.exhibit",
+    "malecns_backend", "malecns_backend.api", "malecns_backend.api.routes",
+    "malecns_frontend_assets",
+]
 
 [tool.setuptools.package-data]
-"malecns_lab.exhibit" = ["catalog.json", "prompts/*.txt", "web/*.html", "web/*.js", "web/*.css", "web/*.json", "web/faces/*.mp4", "web/faces/*.png"]
+"malecns_lab.exhibit" = ["catalog.json", "atlas_data/*.json", "prompts/*.txt"]
+"malecns_frontend_assets" = [
+    "manifest.json", "pages/*.html", "src/*.js", "src/api/*.js", "src/shared/*.js",
+    "src/components/*/*.js", "src/styles/*.css", "public/vendor/*.css",
+    "public/faces/*.mp4", "public/faces/*.png",
+]

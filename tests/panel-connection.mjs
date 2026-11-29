@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {panelConnection} from '../src/malecns_lab/exhibit/web/cockpit.js';
+import {panelConnection} from '../frontend/src/components/control/cockpit.js';
 
 test('one visible panel, one request; bounded backoff, pause when hidden, no action replay',async()=>{
   let now=0,visible=true,job=null,finish;

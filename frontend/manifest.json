@@ -1,0 +1,35 @@
+{
+  "modules": [
+    "api/exhibit-client.js",
+    "app.js",
+    "components/atlas/atlas-explorer.js",
+    "components/atlas/atlas-guide.js",
+    "components/atlas/atlas.js",
+    "components/atlas/brain-gl.js",
+    "components/atlas/fly-model.js",
+    "components/atlas/lens-map.js",
+    "components/atlas/neurite-view.js",
+    "components/control/action-menu.js",
+    "components/control/agent-confirm.js",
+    "components/control/cockpit.js",
+    "components/control/drive-pad.js",
+    "components/display/activity-feed.js",
+    "components/display/agent-chat.js",
+    "components/shared/credits-dialog.js",
+    "components/shared/icons.js",
+    "shared/dom.js"
+  ],
+  "aliases": {
+    "agent-chat.js": "components/display/agent-chat.js",
+    "agent-confirm.js": "components/control/agent-confirm.js",
+    "atlas-explorer.js": "components/atlas/atlas-explorer.js",
+    "atlas-guide.js": "components/atlas/atlas-guide.js",
+    "atlas.js": "components/atlas/atlas.js",
+    "brain-gl.js": "components/atlas/brain-gl.js",
+    "cockpit.js": "components/control/cockpit.js",
+    "drive-pad.js": "components/control/drive-pad.js",
+    "fly-model.js": "components/atlas/fly-model.js",
+    "lens-map.js": "components/atlas/lens-map.js",
+    "neurite-view.js": "components/atlas/neurite-view.js"
+  }
+}

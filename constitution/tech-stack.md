@@ -1,19 +1,18 @@
 # 技术栈与目录
 
-项目是 Python src-layout 工程，不是 ROS 工作区本身。根目录 [pyproject.toml](../pyproject.toml) 定义 Python ≥3.10、setuptools 和 NumPy、SciPy、pandas、PyArrow；可训练核心另选 PyTorch。原厂 ROS 2 工程保留自己的包和构建入口。
+展台是一个本机服务，向两个浏览器页面提供 HTTP 和 SSE。网页使用原生 [ES 模块](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules) 和随包的 Pico CSS，不需要 Node 构建、CDN 或第二个前端服务器。Python 后端和共用库使用 [src 布局](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/)，由根 [pyproject.toml](../pyproject.toml) 一起打包，前端资源也随 wheel 和展厅镜像交付。
 
-| 位置 | 作用 |
+| 位置 | 改什么来这里 |
 |---|---|
-| [src/malecns_lab/brain](../src/malecns_lab/brain/) | 自研维护的参考图、LIF 和可训练核心。Python 导入名仍为 `malecns_lab`。 |
-| [init.sh](../init.sh) 与 [scripts](../scripts/) | 根目录提供初始化命令；下载、校验与构建实现在脚本层。 |
-| [assets/malecns-v1](../assets/malecns-v1/) | 随仓库分发的版本清单与身份证据，不是 31.32 GB 原始数据。 |
-| `data/`、`.venv/` | 本地下载和派生数据、运行环境；均不纳入版本控制。 |
-| [tests](../tests/) | Python unittest，覆盖连接组下载中断、恢复、缓存和损坏处理。 |
-| [X2 AimDK](../vendor/aimdk-aarch64-a424add7-artifacts/) | 智元原厂发布快照，不在此目录混入二开代码。 |
-| [SDK 能力清单](../docs/X2-SDK能力清单.md) | 接口与示例、选装条件、仿真可验证项及真机边界。 |
-| [licenses](../licenses/) | 适用于模型代码、开发规范的许可证；不替代 SDK 的独立声明。 |
-| [constitution](./)、[specs](../specs/) | 项目边界、阶段规划和规格模板。 |
+| [frontend/pages/](../frontend/pages/) | 控制屏和大脑展示屏的 HTML。 |
+| [frontend/src/components/](../frontend/src/components/) | `control/` 是方向键、动作选择、确认弹窗和相机；`display/` 是对话与实时消息；`atlas/` 是脑图渲染和探索；`shared/` 是两屏共用组件。 |
+| [frontend/src/](../frontend/src/) | `app.js` 协调页面状态和事件；`api/exhibit-client.js` 负责请求、视图令牌和订阅；`styles/` 放页面样式。新增浏览器模块须登记到 [manifest.json](../frontend/manifest.json)。 |
+| [frontend/public/](../frontend/public/) | 头屏表情视频、预览图，以及第三方 Pico 样式。 |
+| [backend/src/malecns_backend/](../backend/src/malecns_backend/) | `application.py` 装配运行模式和展台会话；`api/server.py` 统一校验请求；[api/routes/](../backend/src/malecns_backend/api/routes/) 按控制、媒体、向导和状态/事件流分派。 |
+| [src/malecns_lab/brain/](../src/malecns_lab/brain/) | 模型、稀疏参考图与生成身份。保留原始源码和 `malecns_lab` 导入名。 |
+| [src/malecns_lab/exhibit/](../src/malecns_lab/exhibit/) | 神经读出、会话与 Agent 逻辑、方向租约和执行协议。仿真与 PC2 可以不运行网页服务；`atlas_data/` 是浏览器和向导共用的同一份图谱。 |
+| [scripts/](../scripts/)、[deploy/](../deploy/) | 命令行、资源生成、仿真和部署入口；[run](../run) 是日常启动捷径。 |
+| [assets/](../assets/)、[vendor/](../vendor/)、[licenses/](../licenses/) | 版本锁定的来源清单、原厂 SDK 快照和各自的许可。原始数据、派生参考图及运行记录仍在未入库的 `data/`、`runs/`。 |
+| [tests/](../tests/)、[specs/](../specs/) | 接口、领域行为与部署回归；已确定的产品和架构契约。 |
 
-从仓库根目录执行 `./init.sh` 初始化连接组，已有环境可用 `.venv/bin/python -m unittest discover -s tests -p test_init_connectome.py` 定向检查下载逻辑，不需要重新取全量数据。CPU/MPS 模型实现不是 CUDA 后端；ROS、GPU 和真机都不是初始化条件。Linux x86-64 是随包 MuJoCo 仿真二进制的目标，不等于模型只支持 Linux。
-
-仓库没有自有 Web 应用，也未定义 CI/CD、独立部署或整机联调流程。不要为填充目录引入前端脚手架、数据库或云服务。
+从仓库根目录用 `npm run dev`（或 `./run dev`）启动开发双屏，生产用 `npm run prod`（或 `./run prod`）。首次构建完整连接组仍用 [./init.sh](../init.sh)。官方 MuJoCo 运行包针对 Ubuntu x86-64；不为移动页面或目录而重新下载模型或运行真机。

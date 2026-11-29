@@ -50,6 +50,12 @@ At opening time, use the original handset to stand the X2 upright, then open the
 
 [Hardware, wiring and opening procedure](docs/展厅部署.md) · [Offline kit and one-command deployment](docs/展厅部署.md#一键部署) · [SDK capabilities and simulation coverage](docs/X2-SDK能力清单.md) (guides in Chinese)
 
+## Project layout
+
+[Frontend](frontend/) contains the two pages, UI components and browser API client. [Backend](backend/src/malecns_backend/) serves the HTTP API and event stream. The [shared Python library](src/malecns_lab/) contains the connectome, action readout and execution adapters. See the [directory guide](constitution/tech-stack.md) for file locations.
+
+If you already have an editable development environment from before the split, run `.venv/bin/python -m pip install --no-deps -e .` once to refresh its local package paths. No connectome download is needed.
+
 ## Initialize the connectome
 
 Use Linux or macOS with Python 3.10+ (including venv and pip), curl, and about **38 GB of free disk space**. On Ubuntu 22.04, install missing tools with `sudo apt install python3-venv curl`. From the repository root, run:
@@ -88,5 +94,5 @@ Training is optional. Install PyTorch dependencies with `.venv/bin/python -m pip
 ## Sources and licenses
 
 - The neural core comes from MaleCNS Lab commit `aac53d8`; two graph-builder files use the original `69f0711` versions to preserve source hashes. Code derived from [SpikeCalls/FlyDrones](https://github.com/SpikeCalls/FlyDrones) retains its [MIT license](licenses/MaleCNS-Lab-MIT.txt). The LIF equations are based on [Shiu et al.](https://www.nature.com/articles/s41586-024-07763-9).
-- [MaleCNS v1.0](https://male-cns.janelia.org/) is provided by HHMI Janelia FlyEM, the University of Cambridge, MRC Laboratory of Molecular Biology, Google Research and collaborators under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This repository includes the [pinned download manifest](assets/malecns-v1/upstream-manifest.json) alongside neuron identity evidence and a [sampled display atlas](src/malecns_lab/exhibit/web/atlas.json) derived from v1.0 coordinates and reference connections. The graph selects neurons by superclass and assigns edge signs by presynaptic neurotransmitter.
+- [MaleCNS v1.0](https://male-cns.janelia.org/) is provided by HHMI Janelia FlyEM, the University of Cambridge, MRC Laboratory of Molecular Biology, Google Research and collaborators under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This repository includes the [pinned download manifest](assets/malecns-v1/upstream-manifest.json) alongside neuron identity evidence and a [sampled display atlas](src/malecns_lab/exhibit/atlas_data/atlas.json) derived from v1.0 coordinates and reference connections. The graph selects neurons by superclass and assigns edge signs by presynaptic neurotransmitter.
 - These licenses do not cover the [AgiBot X2 AimDK](vendor/aimdk-aarch64-a424add7-artifacts/README.en.md). Its copyright notices and third-party licenses are preserved.

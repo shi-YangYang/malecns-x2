@@ -50,6 +50,12 @@ Chrome 或 Chromium 装在 **Ubuntu 宿主机**上。部署脚本只启动服务
 
 [设备、接线与开场](docs/展厅部署.md) · [离线打包和一键部署](docs/展厅部署.md#一键部署) · [SDK 能力与仿真对照](docs/X2-SDK能力清单.md)
 
+## 项目目录
+
+[frontend/](frontend/) 放双屏页面、交互组件和浏览器 API 客户端；[backend/](backend/src/malecns_backend/) 放 HTTP 接口和事件流服务；[src/malecns_lab/](src/malecns_lab/) 是共用的脑模型、动作读出和执行库。详细位置见[技术栈与目录](constitution/tech-stack.md)。
+
+从旧版升级且已有开发虚拟环境时，运行一次 `.venv/bin/python -m pip install --no-deps -e .` 更新本地包路径，不必重新下载连接组。
+
 ## 初始化连接组
 
 在 Linux 或 macOS 上准备 Python 3.10+（含 venv 和 pip）、curl 和约 **38 GB 可用空间**。Ubuntu 22.04 缺少工具时可运行 `sudo apt install python3-venv curl`。从仓库根目录执行：
@@ -88,5 +94,5 @@ PY
 ## 来源与许可
 
 - 模型核心移自 MaleCNS Lab 提交 `aac53d8`，其中两份图构建源码取自生成原参考图的历史提交 `69f0711`，保留原始文件哈希。上游代码来自 [SpikeCalls/FlyDrones](https://github.com/SpikeCalls/FlyDrones)，保留[原 MIT 许可证](licenses/MaleCNS-Lab-MIT.txt)。LIF 方程参考 [Shiu 等人的模型](https://www.nature.com/articles/s41586-024-07763-9)。
-- [MaleCNS v1.0](https://male-cns.janelia.org/) 由 HHMI Janelia FlyEM、University of Cambridge、MRC Laboratory of Molecular Biology、Google Research 等团队提供，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。仓库附有固定版本的[下载清单](assets/malecns-v1/upstream-manifest.json)、身份核对资料，以及从 v1.0 空间坐标和参考连接派生的[展示用采样脑图](src/malecns_lab/exhibit/web/atlas.json)。参考图是派生数据：节点按 superclass 身份选取，连接符号按突触前细胞递质赋值。
+- [MaleCNS v1.0](https://male-cns.janelia.org/) 由 HHMI Janelia FlyEM、University of Cambridge、MRC Laboratory of Molecular Biology、Google Research 等团队提供，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。仓库附有固定版本的[下载清单](assets/malecns-v1/upstream-manifest.json)、身份核对资料，以及从 v1.0 空间坐标和参考连接派生的[展示用采样脑图](src/malecns_lab/exhibit/atlas_data/atlas.json)。参考图是派生数据：节点按 superclass 身份选取，连接符号按突触前细胞递质赋值。
 - 上述 MIT 与数据许可不覆盖[智元 X2 AimDK](vendor/aimdk-aarch64-a424add7-artifacts/README.md)。SDK 内的版权及第三方许可证保持原样。

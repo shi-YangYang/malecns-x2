@@ -111,10 +111,10 @@ def main():
     parser.add_argument("--output", type=Path, help="existing morphology package to extend")
     parser.add_argument("--download", action="store_true", help="fetch missing, versioned ROI meshes and selected SWCs")
     args=parser.parse_args()
-    root=args.root.resolve(); web=root/"src/malecns_lab/exhibit/web"; dst=args.output or web/"morphologies.json"
+    root=args.root.resolve(); atlas_dir=root/"src/malecns_lab/exhibit/atlas_data"; dst=args.output or atlas_dir/"morphologies.json"
     data=root/"data/malecns_v1"; cache=data/"exhibit-cns-shells";cache.mkdir(exist_ok=True)
     swc=cache/"swc";swc.mkdir(exist_ok=True)
-    atlasbytes=(web/"atlas.json").read_bytes(); atlas=json.loads(atlasbytes); pack=json.loads(dst.read_bytes())
+    atlasbytes=(atlas_dir/"atlas.json").read_bytes(); atlas=json.loads(atlasbytes); pack=json.loads(dst.read_bytes())
     graph=load_reference(root/"data/malecns_v2/full_reference.npz")
     require(graph.meta["provenance"]["graph_sha256"]==pack["graph_sha256"]==atlas["graph_sha256"] and
             pack["source"]["atlas_sha256"]==digest(atlasbytes), "mismatched atlas/reference")

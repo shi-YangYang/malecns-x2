@@ -9,7 +9,7 @@ if __package__:
 else:
     import headscreen_eyes as eyes
 
-DEST = Path(__file__).resolve().parents[1]/"src/malecns_lab/exhibit/web/faces"
+DEST = Path(__file__).resolve().parents[1]/"frontend/public/faces"
 IDS = ("wink", "curious", "starry", "hearts")
 FPS, COUNT = 24, 72
 

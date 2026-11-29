@@ -10,7 +10,7 @@ const SPIKE = [220, 255, 105], CURRENT = [255, 180, 94];
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const rgba = (c, a) => 'rgba('+c.join(',')+','+clamp(a,0,1)+')';
 const tau = Math.PI * 2;
-const nativeURL = new URL("./atlas.json", import.meta.url);
+const nativeURL = new URL("/static/atlas.json", import.meta.url);
 
 function hull(points) {
   if (points.length < 3) return [];

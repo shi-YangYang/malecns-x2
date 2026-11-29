@@ -21,7 +21,7 @@ import pyarrow.ipc as ipc
 from malecns_lab.brain.reference import load_reference
 
 ROOT = Path(__file__).resolve().parents[1]
-WEB = ROOT / "src/malecns_lab/exhibit/web"
+ATLAS_DIR = ROOT / "src/malecns_lab/exhibit/atlas_data"
 ANN = "body-annotations-male-cns-v1.0-minconf-0.5.feather"
 SYN = "syn-points-male-cns-v1.0-minconf-0.5.feather"
 GROUPS = ["central", "optic", "projection", "R16_L", "R16_R", "L1L2_L", "L1L2_R"]
@@ -175,7 +175,7 @@ def main():
     p.add_argument("--reference", type=Path, default=ROOT/"data/malecns_v2/full_reference.npz")
     p.add_argument("--data-dir", type=Path, default=ROOT/"data/malecns_v1")
     p.add_argument("--manifest", type=Path, default=ROOT/"assets/malecns-v1/upstream-manifest.json")
-    p.add_argument("--output", type=Path, default=WEB/"atlas.json")
+    p.add_argument("--output", type=Path, default=ATLAS_DIR/"atlas.json")
     args = p.parse_args()
     atlas = build(args.reference, args.data_dir, args.manifest)
     args.output.parent.mkdir(exist_ok=True, parents=True)

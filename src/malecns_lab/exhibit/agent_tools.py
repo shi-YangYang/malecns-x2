@@ -18,9 +18,9 @@ DENIAL = re.compile(r"不要|不许|别让|不想|如果|假如|而不是|而非
 
 @lru_cache(maxsize=1)
 def neuron_index():
-    web = Path(__file__).with_name("web")
-    head = json.loads((web/"atlas.json").read_bytes())
-    pack = json.loads((web/"morphologies.json").read_bytes())
+    atlas_dir = Path(__file__).with_name("atlas_data")
+    head = json.loads((atlas_dir/"atlas.json").read_bytes())
+    pack = json.loads((atlas_dir/"morphologies.json").read_bytes())
     cord = pack["overview"]
     if not head["graph_sha256"] == pack["graph_sha256"] == cord["graph_sha256"]:
         raise ValueError("Atlas mismatch")

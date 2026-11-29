@@ -1,0 +1,33 @@
+"""The HTTP contract: exact paths and the token audience for each write."""
+from dataclasses import dataclass
+from typing import Callable
+
+from . import control, guide, media, state
+
+
+@dataclass(frozen=True)
+class Command:
+    handle: Callable
+    display_token: bool = False
+
+
+READS = {
+    "/api/state": state.snapshot,
+    "/api/events": state.events,
+    "/api/frame.png": media.simulation_frame,
+    "/api/camera.jpg": media.robot_camera,
+}
+
+COMMANDS = {
+    "/api/connect": Command(control.connect),
+    "/api/start": Command(control.connect),  # Existing clients.
+    "/api/cue": Command(control.cue),
+    "/api/press": Command(control.press),
+    "/api/renew": Command(control.renew),
+    "/api/release": Command(control.release),
+    "/api/stop": Command(control.stop),
+    "/api/resume": Command(control.resume),
+    "/api/face": Command(media.expression),
+    "/api/agent/chat": Command(guide.chat, display_token=True),
+    "/api/agent/dismiss": Command(guide.dismiss),
+}

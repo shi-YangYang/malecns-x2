@@ -26,7 +26,7 @@ import pyarrow.compute as pc
 import pyarrow.feather as feather
 
 ROOT = Path(__file__).resolve().parents[1]
-WEB = ROOT / "src/malecns_lab/exhibit/web"
+ATLAS_DIR = ROOT / "src/malecns_lab/exhibit/atlas_data"
 PREFIX = "https://storage.googleapis.com/flyem-male-cns/v1.0/segmentation/skeletons-malecns/skeletons-swc/"
 ANNOTATIONS = "body-annotations-male-cns-v1.0-minconf-0.5.feather"
 SCHEMA = "malecns-x2.morphologies.v1"
@@ -213,10 +213,10 @@ def compact(data, ann, featured):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--atlas", type=Path, default=WEB / "atlas.json")
+    ap.add_argument("--atlas", type=Path, default=ATLAS_DIR / "atlas.json")
     ap.add_argument("--annotations", type=Path, default=ROOT / "data/malecns_v1" / ANNOTATIONS)
     ap.add_argument("--cache-dir", type=Path, default=ROOT / "data/malecns_v1/exhibit-swc-v1.0")
-    ap.add_argument("--out", type=Path, default=WEB / "morphologies.json")
+    ap.add_argument("--out", type=Path, default=ATLAS_DIR / "morphologies.json")
     ap.add_argument("--lock", type=Path, help="prior morphologies.json; otherwise reuse --out if it exists")
     ap.add_argument("--download", action="store_true", help="fetch only missing SWCs for selectable atlas bodies")
     a = ap.parse_args()

@@ -15,9 +15,9 @@ from .agent_policy import choose
 @lru_cache(maxsize=1)
 def _atlas():
     # Use the same specimen and body IDs as atlas.js, never a guess from the cue or a screen coordinate.
-    web = Path(__file__).with_name("web")
-    head = json.loads((web / "atlas.json").read_bytes())
-    cord = json.loads((web / "morphologies.json").read_bytes())["overview"]
+    atlas_dir = Path(__file__).with_name("atlas_data")
+    head = json.loads((atlas_dir / "atlas.json").read_bytes())
+    cord = json.loads((atlas_dir / "morphologies.json").read_bytes())["overview"]
     if head["graph_sha256"] != cord["graph_sha256"]:
         raise ValueError("Graph mismatch")
     def cells(group):

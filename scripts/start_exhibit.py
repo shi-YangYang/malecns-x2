@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 """Run the two screens locally. Production uses wired X2 or an explicitly paired PC2."""
 import argparse
-from datetime import datetime
 from pathlib import Path
-import signal
 import sys
-import threading
-import uuid
 
 ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/"src"))
-from malecns_lab.exhibit.http import Server
-from malecns_lab.exhibit.live import LiveExhibit
+sys.path[:0] = [str(ROOT / "backend/src"), str(ROOT / "src")]
+from malecns_backend.application import serve
+
 
 def arguments(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
@@ -38,22 +34,8 @@ def arguments(argv=None):
 
 
 def main():
-    a=arguments()
-    out=(a.output or a.state_dir/("interactive-"+datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6])).resolve()
-    # Bind before starting threads/MC, so a second invocation cannot acquire robot resources.
-    server=Server(a.port,None,agent_env=ROOT/".env")
-    try:
-        launcher=ROOT/("scripts/live_sim/start.sh" if a.mode=="dev" else
-                       "scripts/pc2_client.py" if a.pc2_client else "scripts/real_x2.py")
-        app=LiveExhibit(a.reference.resolve(),a.sim_prefix.resolve(),launcher,out,a.idle_seconds,
-                        mode=a.mode,ros_python=a.ros_python,environment=a.environment,
-                        auto_start=a.environment!="production",pc2_client=a.pc2_client)
-        server.app=app
-        for s in (signal.SIGTERM,signal.SIGINT):
-            signal.signal(s,lambda *_: threading.Thread(target=server.shutdown,daemon=True).start())
-        print(f"{a.environment} · {'MuJoCo' if a.mode=='dev' else 'X2 实机'}\nhttp://127.0.0.1:{server.server_port}/control\nhttp://127.0.0.1:{server.server_port}/display\n{out}",flush=True)
-        try: server.serve_forever(poll_interval=.2)
-        finally: app.close()
-    finally: server.server_close()
+    serve(arguments(), ROOT)
 
-if __name__=="__main__": main()
+
+if __name__ == "__main__":
+    main()

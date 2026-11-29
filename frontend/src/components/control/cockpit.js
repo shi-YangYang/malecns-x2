@@ -1,3 +1,5 @@
+import {cameraFrame} from '../../api/exhibit-client.js';
+
 // Connect-only scheduler. Render/SSE events, multiple visibility changes and a slow
 // request all share one timer. A server retry deadline is authoritative across tabs.
 export function panelConnection(ensure, eligible, {now=()=>performance.now(), later=setTimeout, cancel=clearTimeout}={}){
@@ -93,8 +95,7 @@ export function setupCockpit(post){
     const real=state.mode==='real',started=performance.now();
     const timer=setTimeout(()=>control.abort(),real?920:1600);let temp;
     try{
-      const path=real?'/api/camera.jpg?session='+encodeURIComponent(session):'/api/frame.png';
-      const r=await fetch(path,{cache:'no-store',signal:control.signal});
+      const r=await cameraFrame(real,session,control.signal);
       if(!r.ok)throw Error();
       const ttl=real?Number(r.headers.get('X-Frame-Ttl-Ms')):1900;
       if(!Number.isFinite(ttl)||ttl<=0)throw Error();

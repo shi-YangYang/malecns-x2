@@ -1,0 +1,85 @@
+"""Loopback-only HTTP transport for the exhibit's version-compatible API."""
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import secrets
+from urllib.parse import parse_qs, urlsplit
+
+from malecns_lab.exhibit.agent import VisitorAgent
+from malecns_lab.exhibit.live import Unavailable
+
+from ..frontend_assets import FrontendAssets
+from .routes import COMMANDS, READS
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port, exhibit, *, agent_env=None):
+        self.app = exhibit
+        self.agent = VisitorAgent(agent_env)
+        self.assets = FrontendAssets()
+        self.token = secrets.token_urlsafe(32)
+        self.chat_token = secrets.token_urlsafe(32)
+        super().__init__(("127.0.0.1", port), Handler)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def allowed_host(self):
+        port = self.server.server_port
+        return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def reply(self, code, body=b"", mime="application/json", headers=None):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", mime if mime.startswith(("image/", "video/")) else mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_GET(self):
+        if not self.allowed_host():
+            return self.reply(403, {"error": "无效主机"})
+        url = urlsplit(self.path)
+        read = READS.get(url.path)
+        if read is not None:
+            return read(self, parse_qs(url.query))
+        return self.server.assets.serve(self, url.path)
+
+    def do_POST(self):
+        command = COMMANDS.get(self.path)
+        key = self.server.chat_token if command and command.display_token else self.server.token
+        if (not self.allowed_host() or self.headers.get("Origin") != "http://" + self.headers.get("Host", "")
+                or not hmac.compare_digest(self.headers.get("X-Exhibit-Token", ""), key)):
+            self.close_connection = True
+            return self.reply(403, {"error": "请求不来自本机控制屏"})
+        try:
+            length = int(self.headers.get("Content-Length", "-1"))
+            if self.headers.get_content_type() != "application/json" or not 0 < length <= 4096:
+                raise ValueError("请求格式不符")
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("请求格式不符")
+            if command is None:
+                return self.reply(404, {"error": "未找到"})
+            code, data = command.handle(self.server, body)
+            return self.reply(code, data)
+        except Unavailable as exc:
+            return self.reply(409, {"error": str(exc)})
+        except (ValueError, TypeError):
+            return self.reply(400, {"error": "无效的控制请求"})

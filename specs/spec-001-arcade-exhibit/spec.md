@@ -163,3 +163,10 @@ done
 ```
 
 每份回执的 `official_run` 指向该场次的里程计、动作反馈和仿真窗口截图。可用 [录像脚本](../../scripts/render_action_replay.py) 将底盘与挥手的原始画面拼成 MP4（需要 OpenCV、Pillow、中文字体；参数见 `--help`）。录像不是用位姿数据另画的动画。
+
+
+## 前后端的边界
+
+双屏共用 `frontend/src/api/` 的请求客户端和既有 HTTP/SSE 协议，界面组件不调用 SDK。后端按控制、媒体、向导与状态分派，每次写请求仍在同一入口校验来源、令牌和请求体；真正的动作生命周期由共用执行库负责。目录见[技术栈与目录](../../constitution/tech-stack.md)。
+
+兼容入口包括 `/control`、`/display`、`/api/*` 与原有 `/static/*` 资源地址。`malecns_lab.exhibit.http.Server` 保留为旧 Python 调用方的导入入口。服务启动命令、机载协议和图谱身份不随目录变化。

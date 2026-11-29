@@ -110,8 +110,10 @@ class Confirmation(unittest.TestCase):
             self.assertIsNone(self.app.active)
             self.assertEqual(list((self.app.simroot/"requests").iterdir()),[])
             self.assertEqual(call("/api/cue",control,id=self.rid,cue="forward",suggestion=ticket)[0],400)
+            # Confirmation is bound to the same live session as a physical keypress.
+            self.assertEqual(call("/api/press",control,**body)[0],409)
             with patch.object(LiveExhibit,"_interact"):
-                self.assertEqual(call("/api/press",control,**body)[0],202)
+                self.assertEqual(call("/api/press",control,session=self.app.snapshot()["session"],**body)[0],202)
                 self.app.worker.join(1)
             self.assertEqual(self.app.grip.seq,0)
             self.assertTrue(self.app.release_drive(self.rid,self.grip))

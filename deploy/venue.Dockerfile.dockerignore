@@ -2,6 +2,18 @@
 !src/
 !src/malecns_lab/
 !src/malecns_lab/**
+!backend/
+!backend/src/
+!backend/src/malecns_backend/
+!backend/src/malecns_backend/**
+!frontend/
+!frontend/manifest.json
+!frontend/pages/
+!frontend/pages/*.html
+!frontend/src/
+!frontend/src/**
+!frontend/public/
+!frontend/public/**
 !scripts/
 !scripts/start_exhibit.py
 !scripts/pc2_client.py
@@ -12,3 +24,4 @@
 **/*.pem
 **/*.key
 **/.env*
+**/node_modules/**
