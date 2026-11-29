@@ -344,11 +344,6 @@ html:has(#brainLens[open]){overflow:hidden}
 .chat-ink:empty::after{content:"…";color:var(--muted)}
 .chat-ink.is-streaming::after{content:"";display:inline-block;width:.28em;height:.8em;margin-left:.13em;background:var(--ion);vertical-align:-.04em}
 .chat-verbatim{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-.readout{display:grid;gap:5px;padding:clamp(11px,1.4vw,24px) var(--rail-pad);border-top:1px solid var(--line);background:var(--deck-rail)}
-.brain-foot,.voice-foot{display:grid;grid-template-columns:1.25em max-content minmax(0,1fr);align-items:center;gap:8px;min-width:0;color:var(--muted);font-size:clamp(.85rem,1vw,1.15rem)}
-.brain-foot strong,.voice-foot strong{text-align:right;color:var(--ink);font-size:clamp(.99rem,1.22vw,1.45rem);line-height:1.5}
-.signal-glyph,.robot-small{display:grid;place-items:center;color:var(--ice)}.robot-small{color:var(--ion)}
-body:is([data-phase="failed"],[data-phase="stopping"],[data-phase="stopped"]) #feedback{color:var(--danger)}
 #credits article{max-width:490px;border:1px solid #536569;border-radius:12px;background:linear-gradient(145deg,#243139,var(--panel) 72%);color:var(--ink);box-shadow:inset 0 1px #d6f9ef33,0 16px 48px #02060dbb}
 body[data-view="display"] #credits article{background:var(--display-panel);border-color:var(--line)}
 #credits article header{display:flex;align-items:center;justify-content:space-between;background:transparent;border-color:var(--line)}
@@ -359,7 +354,7 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
   .play-layout{--gutter:clamp(12px,1.35vw,22px)}.session-slot{min-height:44px}.transport{gap:6px;padding-top:6px}
   .selection-rail{margin-top:12px;padding:6px 0}.gesture-grid{--puck:clamp(48px,10vh,62px);grid-auto-rows:calc(var(--puck) + 36px);gap:5px;margin-top:9px;padding:6px 4px}
   .preset-choice>.key-face{gap:5px}
-  .scene-caption{--inset:12px}.readout{padding-block:8px}.fly-window{width:90px}
+  .scene-caption{--inset:12px}.fly-window{width:90px}
 }
 @media(max-width:800px){
   .bank-heading{font-size:1.1rem}
@@ -369,9 +364,7 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
   .voice-card{--rail-pad:14px;grid-template-rows:auto minmax(0,1fr) auto;border-inline-start:0;border-top:1px solid var(--line)}
   .voice-head{padding:7px var(--rail-pad);gap:7px;min-height:42px}.voice-head h2{font-size:1.08rem}.voice-avatar{width:26px;height:26px}.voice-avatar .icon{width:19px;height:19px}
   #chat{gap:15px;padding:10px var(--rail-pad)}#chat .chat-empty{font-size:1rem}.press-mark{width:36px}
-  .chat-turn{gap:6px}.chat-by{font-size:.84rem}#chat .chat-message{font-size:.99rem}.readout{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:5px var(--rail-pad)}
-  .brain-foot,.voice-foot{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px;font-size:.74rem}
-  .brain-foot strong,.voice-foot strong{font-size:.83rem}.signal-glyph,.robot-small{align-self:center}
+  .chat-turn{gap:6px}.chat-by{font-size:.84rem}#chat .chat-message{font-size:.99rem}
   .scene-caption{--inset:11px;gap:4px 6px}.rotate-hint{font-size:.8rem}.legend{gap:8px;font-size:.72rem}
   .fly-window{width:clamp(72px,13vw,100px);left:11px;top:11px}.fly-window figcaption{font-size:.69rem;margin-top:3px}
 }
@@ -382,7 +375,6 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
 }
 @media(max-width:349px){
   .base-choice{font-size:.69rem}.pad{--gutter:8px}
-  .readout{gap:6px}.readout strong{font-size:.76rem}
 }
 @media(forced-colors:active){
   :is(.finder-kinds,.preset-options)::before{border:2px solid Highlight;background:transparent;box-shadow:none}
@@ -496,15 +488,62 @@ body[data-camera-kind=real] .standby-specimen{display:none}
 }
 @media(prefers-reduced-motion:reduce){.bank-switch::before{transition:none}}
 
-/* The conversation stays scrollable; typing never covers the brain's live readouts. */
-.voice-card{grid-template-rows:auto minmax(0,1fr) auto auto}
-.agent-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:0;padding:8px var(--rail-pad) max(10px,env(safe-area-inset-bottom));background:var(--deck-rail)}
-.agent-form input,.agent-form button,.agent-suggestion button,.agent-look{margin:0;min-height:44px;border-radius:9px;font:inherit}
-.agent-form input{height:46px;padding:0 .75rem;background:#101e30;border:1px solid #42617d;color:var(--ink)}
-.agent-form button,.agent-suggestion button,.agent-look{padding:6px 14px;background:linear-gradient(120deg,#204d86,#14647a);color:#ecfbff;border:1px solid #50a3c4;line-height:1.25}
-.agent-form button:disabled{background:#293747;color:#adbac8;border-color:#485969}
-.agent-form button:active:not(:disabled),.agent-suggestion button:active,.agent-look:active{transform:translateY(1px)}
-#cloudNote{grid-column:1/-1;font-size:.8rem;color:var(--muted)}
+/* One writing surface: the arrow lives inside the rim but never covers text. */
+.agent-form {
+  display:grid; min-width:0; gap:.4rem; margin:0;
+  padding:.35rem clamp(6px,.65vw,10px) max(.85rem,env(safe-area-inset-bottom));
+}
+.agent-composer {
+  display:grid; grid-template-columns:minmax(0,1fr) 44px; align-items:end;
+  gap:.45rem; min-width:0; padding:.65rem .55rem .55rem .95rem;
+  border:1px solid #46637f; border-radius:20px;
+  background:linear-gradient(145deg,#15283e,#101e30);
+  box-shadow:inset 0 1px #b6e9ff13,0 3px 12px #040b181f;
+}
+.agent-composer:focus-within {
+  border-color:#78caed; box-shadow:0 0 0 2px #64ccff24;
+}
+.agent-composer textarea {
+  display:block; align-self:start; box-sizing:border-box; width:100%; min-width:0;
+  height:auto; min-height:3.5rem; max-height:clamp(3.5rem,14dvh,8rem);
+  margin:0; padding:.12rem 0; resize:none; overflow-y:auto; scrollbar-width:thin;
+  font:inherit; line-height:1.5; color:var(--ink); caret-color:var(--ion);
+  background:transparent; border:0; border-radius:0; box-shadow:none;
+}
+.agent-composer textarea:focus { outline:none; box-shadow:none; }
+.agent-composer textarea::placeholder { color:#a5b9cc; opacity:1; }
+.agent-composer textarea:disabled { opacity:.8; }
+.agent-composer .composer-send {
+  display:grid; place-items:center; width:44px; height:44px; margin:0; padding:0;
+  border-radius:50%; border:1px solid #9ae6ff; color:#072035;
+  background:linear-gradient(140deg,#a4f3ff,#5dbeff);
+  box-shadow:inset 0 1px #d4fbff80,0 2px 7px #050e2266; touch-action:manipulation;
+}
+.composer-send .icon { width:22px; height:22px; stroke-width:2.4; }
+.agent-composer .composer-send:hover:enabled { background:#b2efff; }
+.agent-composer .composer-send:active:enabled { transform:translateY(1px); }
+.agent-composer .composer-send:focus-visible { outline:2px solid #c2f5ff; outline-offset:3px; }
+.agent-composer .composer-send:disabled {
+  color:#a2b3c2; background:#28394b; border-color:#3c5064; box-shadow:none; opacity:1;
+}
+.agent-form[aria-busy="true"] .composer-send .icon { display:none; }
+.agent-form[aria-busy="true"] .composer-send::after {
+  content:""; width:1.1rem; height:1.1rem; border:2px solid #536b82;
+  border-top-color:#c1edff; border-radius:50%;
+}
+@media(prefers-reduced-motion:no-preference) {
+  .agent-form[aria-busy="true"] .composer-send::after { animation:composer-wait .85s linear infinite; }
+  @keyframes composer-wait { to { transform:rotate(1turn); } }
+}
+@media(max-width:800px) {
+  .agent-composer textarea { max-height:clamp(3.5rem,9dvh,5rem); }
+}
+@media(forced-colors:active) {
+  .agent-composer:focus-within { outline:2px solid Highlight; }
+}
+#cloudNote{font-size:.8rem;color:var(--muted)}
+.agent-suggestion button,.agent-look{margin:0;min-height:44px;border-radius:9px;font:inherit;padding:6px 14px;background:linear-gradient(120deg,#204d86,#14647a);color:#ecfbff;border:1px solid #50a3c4;line-height:1.25}
+.agent-suggestion button:active,.agent-look:active{transform:translateY(1px)}
 .chat-pending{color:var(--muted)}.agent-look{display:block;margin-top:6px;font-size:.92rem}
 .agent-suggestion{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 8px;border-inline-start:3px solid var(--ion);background:#142a40}
 #suggestionNote{flex:1 1 11em;color:var(--ink);font-size:.93rem}

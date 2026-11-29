@@ -21,8 +21,10 @@ export function bindAgentChat({post,begin,answer,observation,openNeuron,clearCha
     if(k==='projection'||Object.hasOwn(regions,k)){touch();viewRevision++;view=k;topic=Object.hasOwn(regions,k)?k:null;}
   }).observe(lens,{attributes:true,attributeFilter:['open','data-region']});
   function sync(on=online){
-    online=on;input.disabled=!on;send.disabled=!on||busy||!input.value.trim();
-    form.setAttribute('aria-busy',String(busy));send.textContent=busy?'回复中':'发送';
+    online=on;input.disabled=!on;send.disabled=!on||busy||composing||!input.value.trim();
+    form.setAttribute('aria-busy',String(busy));
+    const caption=busy?'回复中':'发送';
+    if(send.title!==caption){send.title=caption;send.setAttribute('aria-label',caption);}
   }
   function openRegion(key){
     if(!Object.hasOwn(regions,key)||document.querySelector('dialog[open]'))return false;
@@ -31,17 +33,29 @@ export function bindAgentChat({post,begin,answer,observation,openNeuron,clearCha
     // Use the same accessible activation as keyboard navigation, not a synthetic drag.
     pin.click();return $('brainLens')?.open;
   }
-  input.addEventListener('input',()=>sync());
-  input.addEventListener('compositionstart',()=>{composing=true;});
-  input.addEventListener('compositionend',()=>{composing=false;});
-  input.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.isComposing||composing||e.keyCode===229))e.preventDefault();});
+  function fitDraft(){
+    input.style.removeProperty('height');
+    if(input.value)input.style.height=input.scrollHeight+'px'; // CSS caps long drafts; the textarea then scrolls.
+  }
+  input.addEventListener('input',()=>{fitDraft();sync();});
+  window.addEventListener('resize',fitDraft);
+  input.parentElement.addEventListener('click',e=>{
+    if(e.target===e.currentTarget && !input.disabled)input.focus();
+  });
+  input.addEventListener('compositionstart',()=>{composing=true;sync();});
+  input.addEventListener('compositionend',()=>{composing=false;sync();});
+  input.addEventListener('keydown',e=>{
+    if(e.key!=='Enter'||e.shiftKey||e.isComposing||composing||e.keyCode===229)return;
+    e.preventDefault();
+    if(!e.repeat&&!send.disabled)form.requestSubmit(send);
+  });
   form.addEventListener('submit',async e=>{
     e.preventDefault();const text=input.value.trim();
     if(!online||busy||composing||!text)return;
     // Never echo unreviewed input into the public transcript (or its ARIA live region).
     const enGuess=/[a-z]/i.test(text)&&!/[\u3400-\u9fff]/.test(text);
     touch();const id='chat-'+crypto.randomUUID(),row=begin(id,enGuess?'A question for Pip':'向点点提问'),atView=viewRevision;
-    busy=true;input.value='';sync();
+    busy=true;input.value='';fitDraft();sync();
     const replyBox=row?.querySelector('[data-role="assistant"] .chat-message');
     const pending=document.createElement('span');pending.className='chat-pending';pending.textContent=enGuess?'Thinking…':'正在想…';replyBox?.append(pending);
     try{

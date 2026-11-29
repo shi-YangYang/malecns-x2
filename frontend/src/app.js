@@ -22,20 +22,6 @@ const feed = createActivityFeed(
   (cue) => label[cue] ?? state?.catalog?.find((a) => a.key === cue)?.label,
 );
 const { beginTurn, appendNarration } = feed;
-const phaseText = {
-  stimulus: '正在接收',
-  decoded: '收到信号',
-  sent: '准备动作',
-  measured: '动起来了',
-  stopping: '正在停止',
-  neutral: '方向已回中',
-  completed: '动作完成',
-  stopped: '已停稳',
-  cancelled: '已取消',
-  yielded: '手柄已接管',
-  held: '这次没动',
-  failed: '未确认完成',
-};
 let state,
   connected = false,
   submission = null,
@@ -216,21 +202,6 @@ function render() {
     (document.activeElement === focused || document.activeElement === document.body)
   )
     $('readiness').parentElement.focus({ preventScroll: true });
-  text('decoded', cur?.decoded ? label[cur.decoded] || '—' : cur?.phase === 'held' ? '没听清' : '—');
-  text(
-    'feedback',
-    !connected
-      ? '正在连接'
-      : state.brain === 'error' || state.target_status === 'error'
-        ? '暂时离线'
-        : !cur
-          ? state.halted
-            ? '互动已暂停'
-            : '等待互动'
-          : cur.cue === 'idle' && cur.phase === 'sent'
-            ? '正在站稳'
-            : phaseText[cur.phase] || '等待回应',
-  );
   document.body.dataset.requestId = cur?.id ?? '';
   document.body.dataset.phase = cur?.phase ?? 'idle';
   if ($('atlas'))

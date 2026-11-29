@@ -46,14 +46,14 @@
         <span>我是点点。一起找找脑图里的小闪光？</span>
       </p>
     </div>
-    <div class="readout">
-      <div class="brain-foot"><span class="signal-glyph"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-pulse"></use></svg></span><span>脑的回应</span><strong id="decoded">—</strong></div>
-      <div class="voice-foot"><span class="robot-small"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-robot"></use></svg></span><span>机器人</span><strong id="feedback">等待互动</strong></div>
-    </div>
     <form id="agentForm" class="agent-form" aria-label="和点点聊天">
       <div id="cloudNote" hidden>科普问题可能由云端回答，请勿输入个人信息。 · Please don’t enter personal details.</div>
-      <input id="agentPrompt" aria-label="问问点点 · Ask Pip" type="text" maxlength="180" autocomplete="off" enterkeyhint="send" placeholder="问问点点 · Ask Pip…" disabled>
-      <button id="agentSend" type="submit" disabled>发送</button>
+      <div class="agent-composer">
+        <textarea id="agentPrompt" aria-label="问问点点 · Ask Pip" rows="2" maxlength="180" autocomplete="off" enterkeyhint="send" placeholder="问问点点 · Ask Pip…" disabled></textarea>
+        <button id="agentSend" class="composer-send" type="submit" aria-label="发送" title="发送" disabled>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-forward"></use></svg>
+        </button>
+      </div>
     </form>
   </section>
 </main>
