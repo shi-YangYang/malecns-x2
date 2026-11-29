@@ -27,6 +27,10 @@ chmod 600 .env
 
 在 `.env` 中填写 `X2_AGENT_CHAT_URL`（完整的 HTTPS Chat Completions 地址）、`X2_AGENT_MODEL` 和服务商需要的 `X2_AGENT_API_KEY`。开发、有线服务和无线 Docker 部署共用这份文件；只提交[空模板](.env.example)。点点使用 LangGraph；云模型需要支持 Chat Completions 的 function calling（自动选工具）。留空仍可用明确指令离线探索，例如「打开 DNd01」或「播放星星眼」。已有开发环境更新后运行 `.venv/bin/python -m pip install -e .` 安装新依赖。[点点的人设](src/malecns_lab/exhibit/prompts/guide.zh-CN.txt)只维护一份中文原文。
 
+点点的云端问答使用低思考强度（`reasoning_effort=low`），正文实时显示，没有应用自设的输出 token 上限。服务商需支持流式 Chat Completions、low 和工具调用；访客不会看到模型内部推理。
+
+在源码仓库运行 `npm run eval:agent -- --rounds 2` 重放离线用例；加 `--live --out runs/pip-eval.json` 会调用同一份配置的真实模型，逐题保存公开答复、评分及首段耗时。两种评测都用固定的脑活动样本，不连接机器人。
+
 真机动作会在控制屏弹出动作名称和 **60 秒倒计时**。肢体动作点「执行」，方向键按住执行、松开收步；取消、到期或手柄接管都不会补执行。头屏表情不带动机身，不需要运动确认。
 
 ### 开发：官方 MuJoCo

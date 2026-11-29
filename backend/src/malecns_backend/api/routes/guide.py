@@ -4,13 +4,15 @@ from malecns_lab.exhibit.agent_policy import choose
 from malecns_lab.exhibit.live import Unavailable
 
 
-def chat(server, body):
+def chat(server, body, *, emit=None):
     app = server.app
     state = app.snapshot()
-    answer = server.agent.reply(body, state)
+    answer = server.agent.reply(body, state, on_text=(lambda text: emit("delta", text=text)) if emit else None)
     if "suggest" not in answer and "face" not in answer:
         return 200, answer
 
+    if emit:
+        emit("status", state="working")  # Last disconnect check before applying a completed, validated intent.
     lang = answer["lang"]
     cue, face = answer.pop("suggest", None), answer.pop("face", None)
     try:

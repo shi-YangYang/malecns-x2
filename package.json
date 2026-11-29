@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "./run dev",
     "prod": "./run prod",
-    "prod:wired": "./run prod:wired"
+    "prod:wired": "./run prod:wired",
+    "eval:agent": ".venv/bin/python scripts/eval_agent.py"
   }
 }

@@ -554,7 +554,7 @@ body[data-camera-kind=real] .standby-specimen{display:none}
 #cloudNote{font-size:.8rem;color:var(--muted)}
 .agent-suggestion button,.agent-look{margin:0;min-height:44px;border-radius:9px;font:inherit;padding:6px 14px;background:linear-gradient(120deg,#204d86,#14647a);color:#ecfbff;border:1px solid #50a3c4;line-height:1.25}
 .agent-suggestion button:active,.agent-look:active{transform:translateY(1px)}
-.chat-pending{color:var(--muted)}.agent-look{display:block;margin-top:6px;font-size:.92rem}
+.chat-pending{color:var(--muted)}.chat-pending.reply-state{margin-inline-start:.65em;color:var(--ion);font-size:.8em;font-weight:500}.agent-look{display:block;margin-top:6px;font-size:.92rem}
 .agent-suggestion{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 8px;border-inline-start:3px solid var(--ion);background:#142a40}
 #suggestionNote{flex:1 1 11em;color:var(--ink);font-size:.93rem}
 #skipSuggestion{color:#bfd3e7;background:transparent;border-color:#57718b}

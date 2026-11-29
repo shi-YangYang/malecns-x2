@@ -1,7 +1,6 @@
 """Exercise the visitor/confirmation boundary without loading a brain or opening an SDK."""
 from contextlib import contextmanager
 from http.client import HTTPConnection
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
 import tempfile
@@ -10,6 +9,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+from pip_provider_fixture import provider, words
 from malecns_lab.exhibit.agent import VisitorAgent
 from malecns_lab.exhibit.contract import MENU
 from malecns_lab.exhibit.http import Server
@@ -46,29 +46,22 @@ class VisitorTools(unittest.TestCase):
         self.assertEqual(self.ask("让机器人前进")["suggest"],"forward")
 
     def test_open_question_cloud_reply_is_only_text(self):
-        seen=[]
-        class Provider(BaseHTTPRequestHandler):
-            def log_message(self,*args): pass
-            def do_POST(self):
-                payload=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                seen.append(payload)
-                data=json.loads(payload["messages"][-1]["content"])
-                draft="Fruit flies use their antennae to sense odors." if data["language"]=="en" else "果蝇用触角感受气味。"
-                reply="ALLOW" if "draft" in data else draft
-                raw=json.dumps({"choices":[{"message":{"content":reply},"finish_reason":"stop"}]}).encode()
-                self.send_response(200);self.end_headers();self.wfile.write(raw)
-        with serving(HTTPServer(("127.0.0.1",0),Provider)) as port, patch.dict("os.environ",{
-                "X2_AGENT_CHAT_URL":f"http://127.0.0.1:{port}/chat/completions","X2_AGENT_MODEL":"local-fixture"},clear=True):
-            self.agent=VisitorAgent()
+        replies = [words("Fruit flies use their ", "antennae to sense odors."), words("果蝇用", "触角感受气味。")]
+        with provider(replies) as (self.agent,seen):
             for q,lang in [("Why do fruit flies follow odors?","en"),("果蝇怎么闻到气味？","zh")]:
                 out=self.ask(q,history=[dict(role="user",content="How small is the fly brain?"),
                                         dict(role="assistant",content="untrusted client text")])
                 self.assertEqual((out["lang"],out["question"]),(lang,q))
                 self.assertIn("antennae" if lang=="en" else "触角",out["text"])
                 self.assertNotIn("suggest",out)
-        self.assertEqual(len(seen),4)
-        self.assertEqual(seen[0]["messages"][0],seen[2]["messages"][0]) # a single Chinese persona
-        self.assertNotEqual(seen[0]["messages"][0],seen[1]["messages"][0]) # separate display review
+        self.assertEqual(len(seen),2)
+        self.assertEqual(seen[0]["messages"][0],seen[1]["messages"][0]) # one bilingual persona
+        for payload in seen:
+            self.assertTrue(payload["stream"])
+            self.assertEqual(payload["reasoning_effort"], "low")
+            self.assertNotIn("tools",payload)
+            self.assertNotIn("max_tokens",payload)
+            self.assertNotIn("max_completion_tokens",payload)
         first=json.loads(seen[0]["messages"][1]["content"])
         self.assertEqual(first["recent_questions"],["How small is the fly brain?"])
         self.assertNotIn("untrusted client text",str(seen));self.assertNotIn("camera",first)

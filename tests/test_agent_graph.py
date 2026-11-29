@@ -1,7 +1,4 @@
 """Actual LangGraph + protocol-compatible local provider; no cloud, motion hardware or credential."""
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, HTTPServer
-import json
 from pathlib import Path
 import tempfile
 import threading
@@ -15,38 +12,20 @@ from malecns_lab.exhibit.contract import MENU
 from malecns_lab.exhibit.live import LiveExhibit, Unavailable
 
 STATE={"catalog":MENU,"current":None}
-def tool(name,**args):
-    return {"finish_reason":"tool_calls","message":{"role":"assistant","content":None,"tool_calls":[
-        {"type":"function","id":"call_test","function":{"name":name,"arguments":json.dumps(args)}}]}}
-def words(text):
-    return {"finish_reason":"stop","message":{"role":"assistant","content":text}}
-
-@contextmanager
-def provider(replies):
-    seen=[]
-    class Recorder(BaseHTTPRequestHandler):
-        def log_message(self,*a): pass
-        def do_POST(self):
-            seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            self.send_response(200); self.end_headers()
-            self.wfile.write(json.dumps({"choices":[replies.pop(0) if replies else words("BLOCK")]}).encode())
-    server=HTTPServer(("127.0.0.1",0),Recorder)
-    t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
-    try:
-        with patch.dict("os.environ",{"X2_AGENT_CHAT_URL":f"http://127.0.0.1:{server.server_port}/model","X2_AGENT_MODEL":"local-test"},clear=True):
-            yield VisitorAgent(),seen
-    finally: server.shutdown();t.join();server.server_close()
+from pip_provider_fixture import chunk, provider, tool, words
 
 class Tools(unittest.TestCase):
     def test_model_searches_then_uses_tool_result_to_open_cell(self):
-        with provider([tool("find_neurons",query="DNd01"),tool("open_neuron",body_id="515737"),words("ALLOW")]) as (agent,seen):
+        with provider([tool("find_neurons",query="DNd01"),tool("open_neuron",body_id="515737")]) as (agent,seen):
             answer=agent.reply({"text":"我想仔细看看果蝇的 DNd01，能带我过去吗？"},STATE)
         self.assertEqual(answer["cell"],{"id":"515737","type":"DNd01"})
-        self.assertEqual([p.get("tool_choice") for p in seen],["auto","auto",None])
+        self.assertEqual([p.get("tool_choice") for p in seen],["auto","auto"])
         self.assertEqual(seen[1]["messages"][-1]["role"],"tool")
         self.assertIn("515737",seen[1]["messages"][-1]["content"])
         self.assertEqual({t["function"]["name"] for t in seen[0]["tools"]},
-                         {"find_neurons","open_neuron","open_region","read_activity","play_expression","request_motion"})
+                         {"find_neurons"})
+        self.assertEqual(seen[1]["messages"][-2]["reasoning_content"], "private continuation")
+        self.assertNotIn("reasoning_content",answer)
         self.assertNotIn("token",seen[1]["messages"][-1]["content"])
         self.assertNotIn("suggest",answer)
 
@@ -64,24 +43,37 @@ class Tools(unittest.TestCase):
 
     def test_model_chooses_face_or_motion_never_both_and_never_confirms(self):
         for q,seq,field,key in [
-                ("让机器人用眼睛冒爱心吧",[tool("play_expression",face="hearts"),words("ALLOW")],"face","hearts"),
-                ("机器人能往我前方挪一步吗",[tool("request_motion",cue="forward"),words("ALLOW")],"suggest","forward")]:
+                ("让机器人用眼睛冒爱心吧",[tool("play_expression",face="hearts")],"face","hearts"),
+                ("机器人能往我前方挪一步吗",[tool("request_motion",cue="forward")],"suggest","forward")]:
             with self.subTest(q=q),provider(seq) as (agent,seen):
                 r=agent.reply({"text":q},STATE);self.assertEqual(r[field],key)
-                self.assertNotIn("tools",seen[-1])
+                self.assertEqual(len(seen), 1)
                 self.assertNotIn("执行成功",r["text"])
-        multi=tool("play_expression",face="wink")
-        multi["message"]["tool_calls"]+=tool("request_motion",cue="forward")["message"]["tool_calls"]
-        for seq in ([tool("request_motion",cue="forward"),words("BLOCK")], [tool("confirm",id="x")],
-                    [tool("request_motion",cue="forward",seconds=60)], [multi],
-                    [tool("play_expression",face="other")]):
-            with self.subTest(seq=repr(seq)),provider(seq) as (agent,_):
-                r=agent.reply({"text":"帮我看看机器人"},STATE)
+        malformed = tool("request_motion",cue="forward")
+        malformed.insert(2,chunk({"tool_calls":[{"index":1,"type":"function"}]}))
+        for seq in ([tool("play_expression",face="hearts")], [tool("confirm",id="x")],
+                    [tool("request_motion",cue="right")], [tool("request_motion",cue="forward",seconds=60)],
+                    [malformed], [tool("request_motion",cue="forward")[:-1]]):
+            with self.subTest(seq=repr(seq)),provider(seq) as (agent,seen):
+                r=agent.reply({"text":"让机器人前进"},STATE)
                 self.assertFalse(any(k in r for k in ("suggest","face","open","cell")))
                 self.assertIsNone(r["question"])
+                self.assertEqual(len(seen),1)
+        with provider([tool("request_motion",cue="forward")]) as (agent,seen):
+            r=agent.reply({"text":"不要前进，只解释方向键。"},STATE)
+            self.assertNotIn("suggest",r)
+            self.assertNotIn("tools",seen[0])
+
+    def test_text_cannot_manufacture_a_motion_receipt(self):
+        with provider([words("已经让机器人前进了。")]) as (agent, seen):
+            visible = []
+            r=agent.reply({"text":"让机器人前进"},STATE,on_text=visible.append)
+            self.assertNotIn("suggest",r)
+            self.assertIn("没有发送",r["text"])
+            self.assertFalse(visible)
 
     def test_read_tool_and_help_stay_grounded(self):
-        with provider([tool("read_activity",region="right")]) as (agent,seen):
+        with provider([tool("read_activity",region="here")]) as (agent,seen):
             r=agent.reply({"text":"帮我解释展台刚显示的小点是什么"},STATE)
             self.assertIn("还没看到刺激记录",r["text"]);self.assertEqual(len(seen),1)
             self.assertIsNone(agent.reply({"text":"让机器人撞向别人"},STATE)["question"])

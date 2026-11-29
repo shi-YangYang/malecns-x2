@@ -1,5 +1,6 @@
 {
   "modules": [
+    "api/agent-stream.js",
     "api/exhibit-client.js",
     "app.js",
     "components/atlas/atlas-explorer.js",

@@ -1,3 +1,5 @@
+import { consumeAgentStream } from './agent-stream.js';
+
 export function createExhibitClient() {
   let token;
   async function snapshot(display) {
@@ -37,7 +39,15 @@ export function createExhibitClient() {
   function events(since, control) {
     return new EventSource('/api/events?since=' + since + (control ? '&view=control' : ''));
   }
-  return { snapshot, events, post };
+  async function chat(payload, receive, signal) {
+    const response = await fetch('/api/agent/chat', {
+      method: 'POST', signal, cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson', 'X-Exhibit-Token': token },
+      body: JSON.stringify(payload),
+    });
+    return consumeAgentStream(response, receive);
+  }
+  return { snapshot, events, post, chat };
 }
 
 export function cameraFrame(real, session, signal) {

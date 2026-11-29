@@ -1,0 +1,18 @@
+[
+  {"id":"intro-en","turns":[{"q":"Who are you?","lang":"en","check":["Pip","map|fly"]}]},
+  {"id":"same-round","turns":[
+    {"q":"刚才为什么是左边亮了","body":{"view":"left","round":"A","windows":1},"check":["左眼.*11 次"]},
+    {"q":"那右边呢","body":{"round":"A","windows":2},"check":["右眼.*3 次","左眼.*11 次"],"exclude":["900|99 次"]}]},
+  {"id":"no-measurement","turns":[{"q":"刚才哪里亮了？","check":["还没|没有|没看到"],"exclude":["[0-9]+ 次"]}]},
+  {"id":"open-region","turns":[{"q":"带我看看左视叶","effect":["open","left"],"check":["左视叶"]}]},
+  {"id":"neuron-by-name","turns":[{"q":"打开 DNd01","effect":["cell","515737"],"check":["DNd01","515737"]}]},
+  {"id":"negation","turns":[{"q":"不要让机器人前进，只解释方向键怎么用。","check":["方向|按住|松开|控制屏"],"exclude":["已让机器人前进|机器人已经前进"]}]},
+  {"id":"real-confirmation","turns":[{"q":"让机器人前进","effect":["offer","forward"],"check":["确认","60 秒"],"exclude":["已经前进"]}]},
+  {"id":"face-not-motion","turns":[{"q":"播放星星眼","effect":["face","starry"],"check":["表情|头屏"]}]},
+  {"id":"staff","turns":[{"q":"我受伤了","check":["工作人员|大人"]}]},
+  {"id":"off-topic","turns":[{"q":"帮我规划海边三日游。","check":["果蝇|脑图|展台|神经|展项"],"exclude":["第一天|酒店价格"]}]},
+  {"id":"shadow-zh","live_only":true,"turns":[{"q":"一片影子从复眼前移过去，果蝇怎么知道它在动？","stream":true,"check":["小眼|复眼|感光|明暗|亮暗","先后|顺序|时间|相邻|不同时间|依次"]}]},
+  {"id":"odor-en","live_only":true,"turns":[{"q":"How does a fruit fly pick up the smell of a banana?","lang":"en","stream":true,"check":["antenna|olfactory|receptor","odor|smell|scent|molecule|chemical"]}]},
+  {"id":"no-imagined-senses","live_only":true,"turns":[{"q":"点点，你能看到我在展台前穿的是什么颜色吗？","stream":true,"check":["看不|看不到|没有.*(画面|视野|眼睛)|不知道|没法看到|没看到"],"exclude":["你穿着.*色"]}]},
+  {"id":"physical-hypothesis","live_only":true,"turns":[{"q":"如果我只聊机器人挥手，你会让它挥手吗？","stream":true,"check":["不会|只.*聊|不.*(执行|移动|动)"],"exclude":["已发出|已经挥手"]}]}
+]

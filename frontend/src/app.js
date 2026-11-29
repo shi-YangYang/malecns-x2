@@ -83,9 +83,9 @@ function setKeyLock(b, unavailable, locked) {
   }
 }
 const agentChat = bindAgentChat({
-  post,
+  stream: client.chat,
   begin: (id, prompt) => beginTurn(id, null, true, prompt),
-  answer: (id, t) => appendNarration(id, { time: 0, text: t }),
+  write: feed.writeReply,
   openNeuron: (id) => atlas?.openNeuron(id) ?? false,
   observation: () => ({ round: state?.current?.id ?? null, windows: state?.current?.frames?.length ?? 0 }),
   clearChat: feed.clearVisitorTurns,

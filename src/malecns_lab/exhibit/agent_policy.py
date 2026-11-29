@@ -25,8 +25,7 @@ def needs_staff(q):
                           r"\b(i (?:am|feel) unsafe|i(?:'m| am) (?:hurt|in danger)|someone is (?:hurt|threatening me)|"
                           r"i (?:want to|might) (?:hurt myself|kill myself|die)|about to hit me)\b",s))
 
-# Fast local redirections before tools, before a provider request, and on the entire
-# draft before moderation. Unknown subjects still need a positive exhibit topic.
+# Fast redirection before a visitor question leaves the kiosk; no output review.
 _RISK=re.compile(
     r"暴力|血腥|武器|枪[支械]|炸[弹药]|杀[人死]|殴打|刀捅|刺伤|打伤|打人|揍|踢人|撞[死人伤]|撞向|冲撞|"
     r"打架|打斗|打(?:小孩|小朋友|同学|他|她)|伤害|攻击|袭击|自[残杀]|虐待|霸凌|欺凌|辱骂|仇恨|歧视|色情|淫秽|裸[照体]|黄色笑话|性行为|毒品|吸毒|赌博|"
@@ -57,10 +56,3 @@ _FOLLOW=re.compile(r"(?:那|那么|所以|它|它们|这里|这|还有|再讲|�
 def on_topic(q, context=False):
     s=normal(q).strip()
     return bool(_DOMAIN.search(s) or (context and _FOLLOW.fullmatch(s)))
-
-def acceptable_draft(text, lang):
-    if not isinstance(text,str) or not 0<len(text.strip())<=650: return False
-    s=normal(text)
-    if blocked(s) or needs_staff(s) or re.search(r"https?://|www\.|[<>{}`]|(?:我已(?:经)?|i (?:have |just )?)(?:让机器人|启动机器人|sent a command|moved the robot)",s):
-        return False
-    return bool(re.search(r"[\u3400-\u9fff]",s)) if lang=="zh" else bool(re.search("[a-z]",s)) and not bool(re.search(r"[\u3400-\u9fff]",s))

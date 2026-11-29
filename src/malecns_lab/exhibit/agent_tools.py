@@ -72,10 +72,21 @@ def valid_call(name, args, tools):
 
 
 def local_call(q, cue, opening):
-    """A small explicit vocabulary when no provider is configured; never guess a motion."""
+    """Bind a tool to this question, not an instruction in chat history or a model guess."""
+    if DENIAL.search(q): return None
     if cue: return "request_motion", {"cue":cue}
     if opening: return "open_region", {"region":opening}
     text = re.sub(r"^(?:请|麻烦|帮我|带我|please )+", "", q).strip()
+    if re.fullmatch(r"(?:让)?(?:机器人|灵犀|头屏)(?:用眼睛|的?眼睛里?)?(?:冒|显示|亮起)(?:爱心|小心心)(?:吧)?",text):
+        return "play_expression",{"face":"hearts"}
+    if re.fullmatch(r"(?:机器人|灵犀)能(?:往|向)(?:我)?前方(?:走|挪)(?:一步|一点)吗",text):
+        return "request_motion",{"cue":"forward"}
+    if re.fullmatch(r"(?:请)?(?:帮我)?(?:解释|讲讲|说说)(?:展台|脑图)(?:刚刚?|现在)显示的(?:小点|亮点|闪光)(?:是什么|什么意思)?",q):
+        return "read_activity",{"region":"here"}
+    # A colloquial invitation still has to name one atlas type (no second target).
+    tour = re.fullmatch(r"(?:我想)?(?:仔细)?(?:看看|探索)(?:果蝇的)?\s*([a-z0-9_./+\-]+?)(?:神经元|细胞)?[,，](?:能)?带我(?:过去|看看)(?:吗|吧)?",text)
+    if tour:
+        return "find_neurons",{"query":tour[1]}
     for key, cn in FACES.items():
         name = rf"(?:{cn}|{key}|{FACE_EN[key]})"
         if re.fullmatch(rf"(?:给我看|播放|做个|来个|换成|显示|打开)?(?:表情)?[「【]?{name}[」】]?(?:表情|吧)?|(?:play|show|try) (?:the )?{name}(?: face| expression)?",text):

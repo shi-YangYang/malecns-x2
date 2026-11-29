@@ -85,6 +85,19 @@ export function createActivityFeed(chat, labelFor) {
       if (follow) chat.scrollTop = chat.scrollHeight;
     } else if (!typingTimer) paintChat();
   }
+  // Cloud text is already streamed: paint what arrived, without a second typing queue.
+  function writeReply(id, text, final = false) {
+    const turn = turns.get(id);
+    if (!turn) return;
+    const follow = atChatEnd();
+    if (final) {
+      if (turn.visible.data !== text) turn.visible.data = text;
+      turn.spoken.textContent = text; // One screen reader announcement, not one per token.
+      trimHistory();
+    } else turn.visible.appendData(text);
+    turn.ink.classList.toggle('is-streaming', !final);
+    if (follow) chat.scrollTop = chat.scrollHeight;
+  }
   function discardTurn(id) {
     if (!turns.has(id)) return;
     turns.get(id).group.remove();
@@ -94,5 +107,5 @@ export function createActivityFeed(chat, labelFor) {
   function clearVisitorTurns() {
     for (const id of turns.keys()) if (id.startsWith('chat-')) discardTurn(id);
   }
-  return { beginTurn, appendNarration, discardTurn, clearVisitorTurns, destroy: () => clearTimeout(typingTimer) };
+  return { beginTurn, appendNarration, writeReply, discardTurn, clearVisitorTurns, destroy: () => clearTimeout(typingTimer) };
 }

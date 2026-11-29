@@ -1,15 +1,15 @@
 """Pip, a bilingual public-exhibit guide. A suggestion is not a motion command."""
-import json
 from pathlib import Path
 import re
 import threading
-from urllib import parse, request
+from urllib import parse
 
 from .agent_activity import ActivityChat
 from .agent_graph import GuideGraph
 from .agent_tools import FACES, FACE_EN, local_call
 from .agent_config import settings
-from .agent_policy import acceptable_draft, blocked, choose, language, needs_staff, normal, on_topic, redirect
+from .agent_provider import ProviderError, complete
+from .agent_policy import blocked, choose, language, needs_staff, normal, on_topic, redirect
 from .contract import MENU, PRESETS
 from .drive import DIRECTIONS
 
@@ -95,9 +95,6 @@ def requested_action(q):
     s=re.sub(r"(?:一下|吧|呀|,? please)$","",s).strip()
     return ALIASES.get(s)
 
-class _NoRedirect(request.HTTPRedirectHandler):
-    def redirect_request(self,*args): return None
-
 class VisitorAgent:
     def __init__(self,env_file=None):
         cfg=settings(env_file)
@@ -107,8 +104,7 @@ class VisitorAgent:
             u=parse.urlsplit(self.url)
             p=Path(__file__).with_name("prompts")
             self.guide=(p/"guide.zh-CN.txt").read_text(encoding="utf-8").strip()
-            self.review=(p/"review.zh-CN.txt").read_text(encoding="utf-8").strip()
-            self.cloud=bool(self.guide and self.review and self.model and u.hostname and not u.username and not u.password
+            self.cloud=bool(self.guide and self.model and u.hostname and not u.username and not u.password
                             and not u.fragment and (u.scheme=="https" or
                             (u.scheme=="http" and u.hostname in ("localhost","127.0.0.1","::1"))))
         except (ValueError,OSError): pass
@@ -116,46 +112,31 @@ class VisitorAgent:
         self.observations=ActivityChat()
         self.engine=GuideGraph(self)
 
-    def _completion(self,system,data,budget,*,tools=None,trail=()):
-        messages=[{"role":"system","content":system},{"role":"user","content":json.dumps(data,ensure_ascii=False)}]
-        payload={"model":self.model,"messages":messages+list(trail),"max_tokens":budget}
-        if tools is not None: payload.update(tools=tools,tool_choice="auto")
-        payload=json.dumps(payload).encode()
-        headers={"Content-Type":"application/json"}
-        if self.key: headers["Authorization"]="Bearer "+self.key
-        with request.build_opener(_NoRedirect()).open(request.Request(self.url,payload,headers),timeout=6) as res:
-            raw=res.read(32769)
-        if len(raw)>32768: raise ValueError("oversized response")
-        choice=json.loads(raw)["choices"][0]
-        if not isinstance(choice,dict): raise ValueError("incomplete response")
-        msg=choice["message"]
-        if not isinstance(msg,dict) or msg.get("function_call"): raise ValueError("unsupported message")
-        if msg.get("tool_calls"):
-            calls=msg["tool_calls"]
-            if (tools is None or choice.get("finish_reason")!="tool_calls" or not isinstance(calls,list) or
-                    len(calls)!=1 or not isinstance(calls[0],dict)): raise ValueError("expected one registered tool")
-            call=calls[0]; f=call.get("function")
-            if (call.get("type")!="function" or not isinstance(f,dict) or not isinstance(call.get("id"),str)
-                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",call["id"]) or not isinstance(f.get("arguments"),str)
-                    or len(f["arguments"])>512): raise ValueError("invalid tool call")
-            return {"id":call["id"],"name":f.get("name"),"args":json.loads(f["arguments"])}
-        if choice.get("finish_reason") not in (None,"stop") or not isinstance(msg.get("content"),str):
-            raise ValueError("incomplete answer")
-        return msg["content"].strip()
+    def _completion(self, context, **options):
+        return complete(self.url, self.model, self.key, self.guide, context, **options)
 
-    def conversation(self,ctx):
-        lang=ctx["lang"]
+    def conversation(self, ctx):
         if self.slot.acquire(blocking=False):
-            try: return self.engine.run(ctx)
-            except (OSError,ValueError,TypeError,KeyError,IndexError): pass
-            finally: self.slot.release()
-        # No replay through the offline action vocabulary after timeout or uncertain provider output.
-        return dict(text=choose(lang,"这次没接上点点。稍后再问我吧，这次不会执行操作。",
-                                "Pip didn’t get a reply this time. Please ask again; no operation was sent."),lang=lang,question=None)
+            try:
+                return self.engine.run(ctx)
+            except ProviderError as exc:
+                if ctx.get("on_text") is not None:
+                    raise
+                code = exc.code
+            finally:
+                self.slot.release()
+        else:
+            code = "busy"
+            if ctx.get("on_text") is not None:
+                raise ProviderError(code)
+        lang = ctx["lang"]
+        return dict(text=choose(lang, "点点暂时没能回复，请稍后再问。",
+                                "Pip couldn’t reply just now. Please try again shortly."),
+                    lang=lang, question=None, error=code)
 
-    def reply(self,body,state):
+    def reply(self,body,state,*,on_text=None):
         raw=body.get("text")
-        if not isinstance(raw,str) or not 0<len(raw.strip())<=180: raise ValueError("问题须为 1 至 180 字")
+        if not isinstance(raw,str) or not raw.strip(): raise ValueError("请输入问题")
         raw=raw.strip(); lang=language(raw)
         t=lambda cn,en:choose(lang,cn,en)
         # Ask in one language and request the other without changing topic detection.
@@ -170,7 +151,7 @@ class VisitorAgent:
         prior=[]
         for h in history:
             if (not isinstance(h,dict) or set(h)!={"role","content"} or h["role"] not in ("user","assistant")
-                    or not isinstance(h["content"],str) or len(h["content"])>180): raise ValueError("无效对话")
+                    or not isinstance(h["content"],str)): raise ValueError("无效对话")
             # Browser-supplied assistant messages never become instructions or provider messages.
             if h["role"]=="user" and not blocked(h["content"]) and not needs_staff(h["content"]) and on_topic(h["content"]):
                 prior.append(h["content"])
@@ -206,13 +187,11 @@ class VisitorAgent:
         if cue and not any(r["key"]==cue for r in state["catalog"]):
             return local(("这个动作没有向展厅访客开放。可以选前进、倒退、左转或右转。","That move isn’t available in venue mode. Try forward, backward, or a turn."),("展台有哪些动作？","Which moves are available?"))
         command=local_call(q,cue,region if opening else None)
-        scope=bool(command or region or on_topic(q,bool(prior or topic)) or
-                   re.search(r"头屏|表情|眨(?:眨)?眼|星星眼|爱心泡泡|好奇探头|挥(?:挥)?手|打个招呼|鞠躬|鼓掌|往前(?:挪|走)|转个身|\b(?:wink|starry eyes|bow|clap|wave)\b",q))
-        if command or self.cloud and scope:
+        if command or self.cloud:
             labels={r["key"]:action_name(r["key"],lang) for r in state["catalog"]}
             labels.update(FACE_EN if lang=="en" else FACES)
             ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],body=body,state=state,local=command,
-                     labels=labels,online=self.cloud,facts=activity(state,body.get("round"),lang,body.get("windows")))
+                     labels=labels,online=self.cloud,on_text=on_text,echo=bool(command or on_topic(q,bool(prior or topic))),facts=activity(state,body.get("round"),lang,body.get("windows")))
             return self.conversation(ctx) if self.cloud else self.engine.run(ctx)
         if region:
             return said(t(cn_note,en_note),t("探索"+cn,"Explore the "+en),topic=region,open=None)

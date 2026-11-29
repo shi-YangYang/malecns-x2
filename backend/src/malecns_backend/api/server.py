@@ -6,6 +6,7 @@ import secrets
 from urllib.parse import parse_qs, urlsplit
 
 from malecns_lab.exhibit.agent import VisitorAgent
+from malecns_lab.exhibit.agent_provider import ProviderError, VisitorGone
 from malecns_lab.exhibit.live import Unavailable
 
 from ..frontend_assets import FrontendAssets
@@ -61,6 +62,38 @@ class Handler(BaseHTTPRequestHandler):
             return read(self, parse_qs(url.query))
         return self.server.assets.serve(self, url.path)
 
+    def chat_stream(self, command, body):
+        # One fetch per visitor question; never broadcast via the shared motion SSE.
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Connection", "close")
+        self.send_header("Cache-Control", "no-store, no-transform")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def emit(kind, **fields):
+            line = json.dumps({"type": kind, **fields}, ensure_ascii=False, separators=(",", ":"))
+            try:
+                self.wfile.write((line + "\n").encode())
+                self.wfile.flush()
+            except OSError:
+                raise VisitorGone() from None
+
+        try:
+            emit("status", state="thinking")
+            try:
+                _, answer = command.handle(self.server, body, emit=emit)
+            except ProviderError as exc:
+                emit("error", code=exc.code, status=exc.status)
+            except (ValueError, TypeError, Unavailable):
+                emit("error", code="invalid_turn")
+            else:
+                emit("done", reply=answer)
+        except VisitorGone:
+            pass
+
     def do_POST(self):
         command = COMMANDS.get(self.path)
         key = self.server.chat_token if command and command.display_token else self.server.token
@@ -70,13 +103,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "请求不来自本机控制屏"})
         try:
             length = int(self.headers.get("Content-Length", "-1"))
-            if self.headers.get_content_type() != "application/json" or not 0 < length <= 4096:
+            chat = self.path == "/api/agent/chat"
+            # Transport envelope, not a per-question character or model output budget.
+            if self.headers.get_content_type() != "application/json" or not 0 < length <= (256 * 1024 if chat else 4096):
+                self.close_connection = True
                 raise ValueError("请求格式不符")
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("请求格式不符")
             if command is None:
                 return self.reply(404, {"error": "未找到"})
+            if chat and "application/x-ndjson" in self.headers.get("Accept", "").split(","):
+                return self.chat_stream(command, body)
             code, data = command.handle(self.server, body)
             return self.reply(code, data)
         except Unavailable as exc:
