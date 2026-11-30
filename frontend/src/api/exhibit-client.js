@@ -19,7 +19,7 @@ async function faceFailure(response) {
 export function createExhibitClient() {
   let token;
   async function snapshot(display) {
-    const response = await fetch(display ? '/api/state?view=display' : '/api/state');
+    const response = await fetch(display ? '/api/state?view=display' : '/api/state', {signal: AbortSignal.timeout(6500)});
     if (!response.ok) throw new Error('控制服务未连接');
     const { token: viewToken, ...state } = await response.json();
     token = viewToken;
@@ -31,7 +31,8 @@ export function createExhibitClient() {
       response = await fetch('/api/' + route, {
         method: 'POST',
         keepalive,
-        ...(route === 'connect' ? { signal: AbortSignal.timeout(6500) } : {}),
+        // Bound a lost HTTP response, not a robot lease. Never retry a command here.
+        signal: AbortSignal.timeout(route === 'connect' ? 6500 : route === 'renew' ? 750 : 4500),
         headers: { 'Content-Type': 'application/json', 'X-Exhibit-Token': token },
         body: JSON.stringify(payload),
       });
@@ -56,7 +57,7 @@ export function createExhibitClient() {
     }
   }
   function events(since, control) {
-    return new EventSource('/api/events?since=' + since + (control ? '&view=control' : ''));
+    return new EventSource('/api/events?sync=1&since=' + since + (control ? '&view=control' : ''));
   }
   function guideRequest(route, payload, accept, signal) {
     return fetch('/api/agent/' + route, {
@@ -68,7 +69,9 @@ export function createExhibitClient() {
   const readStream = route => async (payload, receive, signal) =>
     consumeAgentStream(await guideRequest(route, payload, 'application/x-ndjson', signal), receive);
   async function history(payload, signal) {
-    const r = await guideRequest('history', payload, 'application/json', signal);
+    const deadline = AbortSignal.timeout(8000);
+    const r = await guideRequest('history', payload, 'application/json',
+      signal ? AbortSignal.any([signal, deadline]) : deadline);
     if (r.status === 409) throw new AgentContextResetError();
     if (!r.ok) throw new Error('chat_history');
     return r.json();

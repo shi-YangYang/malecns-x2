@@ -19,13 +19,22 @@ class History:
         self.base = 0
         self.data = bytearray()
         self.offsets = array("Q", [0])
+        self.turns = {}  # Retained opaque IDs -> sequence, never a second transcript.
 
     def append(self, turn, question, reply):
         seq = self.base + len(self.offsets)
         item = {"seq": seq, "turn": turn, "question": question, "reply": display_reply(reply)}
         self.data.extend(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
         self.offsets.append(len(self.data))
+        self.turns[turn] = seq
         return seq
+
+    def completed(self, turn):
+        seq = self.turns.get(turn)
+        if seq is None: return None
+        pos = seq - self.base - 1
+        row = json.loads(self.data[self.offsets[pos]:self.offsets[pos+1]])
+        return {**row["reply"], "history_seq":seq}
 
     def retain(self, count):
         drop = len(self.offsets) - 1 - count
@@ -34,6 +43,7 @@ class History:
             del self.data[:cut]
             self.offsets = array("Q", (offset - cut for offset in self.offsets[drop:]))
             self.base += drop
+            self.turns = {turn:seq for turn,seq in self.turns.items() if seq > self.base}
 
     def page(self, before=None, after=None):
         n = len(self.offsets) - 1

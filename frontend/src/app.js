@@ -1,5 +1,6 @@
 import { $, show, text } from './shared/dom.js';
 import { createExhibitClient } from './api/exhibit-client.js';
+import { watchExhibitEvents } from './api/exhibit-events.js';
 import { setupCockpit, panelConnection } from './components/control/cockpit.js';
 import { bindDrivePad } from './components/control/drive-pad.js';
 import { bindConfirmation } from './components/control/agent-confirm.js';
@@ -132,9 +133,13 @@ function render() {
     ready = state.target_status === 'ready' && state.brain === 'ready',
     pending = busy();
   const active = connected && !state.halted && interruptible.has(cur?.phase);
+  if (submission && submission.session !== state.session) submission = null;
   const unavailable = !connected || !ready || state.halted,
     locked = !!submission || pending;
-  if (unavailable || (padOwner && padOwner.session !== state.session)) padOwner = null;
+  if (padOwner && (unavailable || padOwner.session !== state.session)) {
+    padOwner = null;
+    drivePad?.end(); // Do not let a held finger renew into a different control session.
+  }
   const steering = myDirection();
   const nextCue = steering && cur && padOwner.down && padOwner.previous?.id === cur.id ? padOwner.cue : null;
   for (const b of document.querySelectorAll('[data-cue]')) {
@@ -172,15 +177,6 @@ function directionNotice(d) {
   return d?.phase === 'failed' ? '这次没能确认动作完成，请稍后再试。' : '';
 }
 function apply(ev) {
-  if (ev.kind === 'snapshot') {
-    if (ev.data.instance !== state.instance) {
-      location.reload();
-      return;
-    }
-    adoptSnapshot(ev.data);
-    render();
-    return;
-  }
   if (ev.instance !== state.instance) {
     location.reload();
     return;
@@ -245,7 +241,7 @@ function apply(ev) {
 const canPress = (b) =>
   !!b && !b.disabled && !b.hidden && !b.hasAttribute('aria-disabled') && !submission && !busy() && connected;
 async function beginRound(route, payload) {
-  const req = { id: payload.id, cue: payload.cue, from: state.seq, accepted: false };
+  const req = { id: payload.id, cue: payload.cue, session: state.session, from: state.seq, accepted: false };
   submission = req;
   render();
   try {
@@ -332,20 +328,23 @@ async function main() {
   show('cloudNote', !!s.cloud_chat);
   adoptSnapshot(s);
   render();
-  source = client.events(state.seq, !!$('baseActions'));
-  source.onopen = () => {
-    connected = true;
-    linkReported = false;
-    message.dismiss('link');
-    render();
-  };
-  source.onerror = () => {
-    connected = false;
-    reportLinkLoss();
-    drivePad?.end();
-    render();
-  };
-  source.onmessage = (e) => apply(JSON.parse(e.data));
+  source = watchExhibitEvents(() => client.events(state.seq, !!$('baseActions')), {
+    snapshot(s) {
+      if (s.instance !== state.instance) { location.reload(); return; } // New server, new HTTP token.
+      connected = true;
+      linkReported = false;
+      message.dismiss('link');
+      adoptSnapshot(s);
+      render();
+    },
+    event: apply,
+    disconnected() {
+      connected = false;
+      reportLinkLoss();
+      drivePad?.end();
+      render();
+    },
+  });
   if ($('atlas')) {
     try {
       const { createAtlas } = await import('./components/atlas/atlas.js');

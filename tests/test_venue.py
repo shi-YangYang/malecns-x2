@@ -160,6 +160,38 @@ class VenueHandoff(unittest.TestCase):
         self.assertTrue(a.state["halted"]);self.assertIsNone(a.active)
         self.assertFalse((a.simroot/"next.json").exists())
 
+    def test_brief_new_outage_does_not_inherit_a_previous_30s_penalty(self):
+        a=self.app
+        with patch("time.monotonic",return_value=100), a.cv:
+            a.connect_after=130; a.connect_attempts=4
+            a._sim_status("ready")
+            a._sim_status("error","offline")
+            self.assertEqual(a.ensure_target()["retry_after_ms"],5000)
+
+    def test_final_receipt_published_while_checking_worker_exit(self):
+        self.press()
+        a=self.app;case=a.case
+        # The worker writes its final receipt and exits between is_file() and poll().
+        def exiting():
+            atomic(case/"done.json",dict(request_id=self.rid,session=a.state["session"],target="real",
+                   phase="completed",message="done",stopped=True))
+            return 0
+        self.spawn.return_value.poll.side_effect=exiting
+        a._await_feedback(self.rid,case,a.simroot,"forward")
+        self.assertEqual(a.state["current"]["phase"],"completed")
+        self.assertFalse(a.state["halted"])
+
+    def test_shutdown_waits_on_the_original_worker_if_monitor_reaps_it(self):
+        a=self.app;proc=a.proc;root=a.simroot
+        def reap(**_):
+            proc.returncode=0
+            a.proc=None
+            return 0
+        proc.wait.side_effect=reap
+        with patch.object(a.monitor,"join"), patch.object(a.boot,"join"), patch.object(a,"_note_reaped") as reaped:
+            a.close()
+        reaped.assert_called_once_with(root,0)
+
     def test_takeover_receipt_fences_even_a_fresh_pre_takeover_ready_snapshot(self):
         self.press();a=self.app
         atomic(a.case/"done.json",dict(request_id=self.rid,session=a.state["session"],target="real",phase="yielded",

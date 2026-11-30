@@ -169,7 +169,7 @@ class ContextStore:
                 raise ContextStale("对话已重置")
             if state.active is not None:
                 raise ContextBusy("正在回复")
-            if turn is not None and state.live and state.live.turn == turn:
+            if turn is not None and (turn in state.history.turns or state.live and state.live.turn == turn):
                 raise ContextBusy("请恢复已有回复")
             state.touched = self._clock()
             state.active = nonce = object()
@@ -225,7 +225,10 @@ class ContextStore:
                 if s.retired:
                     raise ContextStale("上下文已清空")
                 live = s.live
-                if live and live.turn != turn:
+                if not live or live.turn != turn:
+                    # The turn may have finished and another started since history().
+                    done = s.history.completed(turn)
+                    if done is not None: return done
                     live = None
             if live:
                 return live.follow(emit, offset)

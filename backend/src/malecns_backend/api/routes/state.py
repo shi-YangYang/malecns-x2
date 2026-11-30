@@ -14,6 +14,7 @@ def events(handler, query):
     except ValueError:
         return handler.reply(400, {"error": "无效事件编号"})
 
+    synced = query.get("sync") == ["1"]
     app = handler.server.app
     handler.send_response(200)
     handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -26,6 +27,11 @@ def events(handler, query):
         app.dev_screen(True)
     try:
         handler.wfile.write(b"retry: 800\n\n")
+        if synced:
+            state = app.snapshot()
+            cursor = state["seq"]
+            payload = json.dumps({"kind":"snapshot", "seq":cursor, "data":state}, ensure_ascii=False)
+            handler.wfile.write(f"id: {cursor}\ndata: {payload}\n\n".encode())
         handler.wfile.flush()
         while not app.closing.is_set():
             rows = app.events_after(cursor)
@@ -34,7 +40,7 @@ def events(handler, query):
                 payload = json.dumps(row, ensure_ascii=False)
                 handler.wfile.write(f"id: {cursor}\ndata: {payload}\n\n".encode())
             if not rows:
-                handler.wfile.write(b": heartbeat\n\n")
+                handler.wfile.write(b'data: {"kind":"heartbeat"}\n\n' if synced else b": heartbeat\n\n")
             handler.wfile.flush()
     except (BrokenPipeError, ConnectionResetError, OSError):
         pass

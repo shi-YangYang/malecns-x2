@@ -185,10 +185,11 @@ class LiveExhibit:
 
     def events_after(self,cursor):
         with self.cv:
-            if cursor>self.seq or (self.history and cursor<self.history[0]["seq"]-1):
-                return [dict(kind="snapshot",seq=self.seq,data=self.snapshot())]
             if cursor==self.seq and not self.closing.is_set():
                 self.cv.wait(8)
+            # The bounded journal can roll over while a notified reader waits for this lock.
+            if cursor>self.seq or (self.history and cursor<self.history[0]["seq"]-1):
+                return [dict(kind="snapshot",seq=self.seq,data=self.snapshot())]
             return [e for e in self.history if e["seq"]>cursor]
 
     def _load_brain(self):
@@ -218,6 +219,7 @@ class LiveExhibit:
         self._forget_suggestion()
         if status=="ready":
             self.connect_attempts=0
+            self.connect_after=0.
         if status=="error":
             self.connect_after=max(self.connect_after,time.monotonic()+self._retry_seconds())
         self.state.update(sim=status,sim_error=reason)
@@ -292,6 +294,7 @@ class LiveExhibit:
     def _monitor(self):
         while not self.closing.wait(.25):
             with self.cv:
+                if self.closing.is_set(): return
                 self._expire_drive()
                 self._tick_sim_demo()
                 item = self.state.get("suggestion")
@@ -628,8 +631,11 @@ class LiveExhibit:
     def _await_feedback(self,rid,case,root,decoded):
         deadline=time.monotonic()+47
         last=None
+        # The monitor may reap this worker concurrently, but cannot replace a live round.
+        proc=self.proc
         while not (case/"done.json").is_file():
-            gone=self.proc is None or self.proc.poll() is not None
+            gone=proc is None or proc.poll() is not None
+            if gone and (case/"done.json").is_file(): break  # Published between the path check and exit.
             if gone and self.pc2_client and self.press_pc2 and (root/"failure.json").exists():
                 # Never reconnect control here. This separate authenticated lane
                 # can only look up the old, sealed session's terminal receipt.
@@ -874,12 +880,13 @@ class LiveExhibit:
             self.closing.set(); self.stop_flag.set()
             if self.case: (self.case/self.stop_marker).touch()
             if self.simroot: (self.simroot/"shutdown").touch()
+            worker, proc, root = self.worker, self.proc, self.simroot
             self.cv.notify_all()
-        if self.worker: self.worker.join(timeout=35)
-        if self.proc:
-            try: self.proc.wait(timeout=20)
-            except subprocess.TimeoutExpired: self.proc.terminate(); self.proc.wait(timeout=8)
-            self._note_reaped(self.simroot, self.proc.returncode)
+        if worker: worker.join(timeout=35)
+        if proc:
+            try: proc.wait(timeout=20)
+            except subprocess.TimeoutExpired: proc.terminate(); proc.wait(timeout=8)
+            self._note_reaped(root, proc.returncode)
         self.monitor.join(timeout=2); self.boot.join(timeout=20)
         if self.media: self.media.close()
         if self.stream: self.stream.close()

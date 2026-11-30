@@ -79,6 +79,27 @@ class Reload(TestCase):
             self.assertNotIn("open",seen[-1]["reply"]); self.assertEqual(s.agent.reply.call_count,1)
             s.app.claim_agent_turn.assert_not_called()
 
+    def test_late_follower_reads_completed_turn_after_next_turn_starts(self):
+        store=ContextStore(count_tokens=len)
+        first=store.begin(SID,turn=TURN,question="first")
+        store.finish(first,"first","answer",reply={"text":"answer","open":"left","lang":"en"})
+        second=store.begin(SID,turn="2"*32,question="another")
+        self.assertEqual(store.follow(SID,TURN,lambda *a,**kw: self.fail("no new events")),
+                         {"text":"answer","lang":"en","history_seq":1})
+        self.assertTrue(store.is_current(second))
+        store.reset(SID)
+        with self.assertRaises(ContextStale): store.follow(SID,TURN,lambda *_: None)
+
+    def test_delayed_duplicate_of_a_retained_turn_does_not_invoke_agent_again(self):
+        with kiosk() as (s,post):
+            s.agent.reply.return_value={"text":"果蝇用触角感受气味。","lang":"zh"}
+            a={"session":SID,"turn":TURN,"text":"果蝇怎么闻？","resumable":True}
+            for req in (a, {**a,"turn":"3"*32}, a):
+                frames=post("chat",req,stream=True)[1]
+            self.assertEqual(s.agent.reply.call_count,2)
+            self.assertEqual(frames[-1],{"type":"error","code":"chat_busy"})
+            self.assertEqual(len(post("history",{"session":SID})[1]["items"]),2)
+
     def test_snapshot_does_not_retain_private_text_or_partial_failure(self):
         with kiosk() as (s,post):
             from malecns_lab.exhibit.agent_provider import ProviderError

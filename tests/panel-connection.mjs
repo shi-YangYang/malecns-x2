@@ -18,3 +18,13 @@ test('one visible panel, one request; bounded backoff, pause when hidden, no act
   now+=60000;visible=true;conn.sync();assert.equal(job.ms,0);
   conn.destroy();assert.equal(job,null);
 });
+
+test('late connect reply cannot restore the penalty of a recovered outage',async()=>{
+  let eligible=true,job,finish;
+  const clock={now:()=>100,later:(fn,ms)=>(job={fn,ms}),cancel:()=>{job=null;}};
+  const c=panelConnection(()=>new Promise(r=>{finish=r;}),()=>eligible,clock);
+  c.sync();const first=job.fn();job=null;
+  eligible=false;c.sync(true);eligible=true;c.sync();
+  finish({retry_after_ms:30000});await first;
+  assert.equal(job.ms,0);c.destroy();
+});

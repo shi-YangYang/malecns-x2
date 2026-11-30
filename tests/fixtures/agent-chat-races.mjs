@@ -7,7 +7,7 @@ import {message} from '/static/components/shared/message.js';
 
 const template = document.body.cloneNode(true), results = [];
 const check = (condition, why) => { if (!condition) throw new Error(why); };
-function screen() {
+function screen(options = {}) {
   message.destroy();
   document.body.replaceChildren(...template.cloneNode(true).childNodes);
   const $ = id => document.getElementById(id);
@@ -18,6 +18,7 @@ function screen() {
     begin: (id, text) => feed.beginTurn(id, null, true, text), write: feed.writeReply, onNarrating: feed.onNarrating,
     observation: () => ({round:'exhibit-round', windows:2}), openNeuron: id => opens.push(id),
     clearAll:feed.clearAll, clearVisitorTurns:feed.clearVisitorTurns, discard:feed.discardTurn,
+    historical: feed.historical, ...options,
     endSession: async session => { retired.push(session); },
   });
   client.sync(true);
@@ -34,8 +35,8 @@ function screen() {
         calls[i].frame).catch(calls[i].fail);
     }};
 }
-async function scenario(name, run) {
-  try { await run(screen()); results.push({name}); }
+async function scenario(name, run, options) {
+  try { await run(screen(options)); results.push({name}); }
   catch (e) { results.push({name, error:e.message}); }
 }
 
@@ -115,6 +116,24 @@ await scenario('expired context preserves unsent input', async f => {
   f.form.requestSubmit();
   check(f.calls[2].req.session !== f.calls[1].req.session && f.calls[2].req.round === null, 'new request inherited expired context');
 });
+
+const pageReads = [];
+await scenario('disconnect cancels pending history pagination and ignores its late page', async f => {
+  f.ask('第一问'); await f.finish(0, {history_seq:17});
+  f.client.sync(false); f.client.sync(true);
+  const row = {seq:17, turn:f.calls[0].req.turn, question:'第一问', reply:{text:'答复',lang:'zh'}};
+  pageReads[0].done({items:[row],older:true,newer:false,present:true,expires_ms:180000});
+  await Promise.resolve(); await Promise.resolve();
+  f.chat.scrollTop = 0;
+  const older = () => f.chat.dispatchEvent(new WheelEvent('wheel',{deltaY:-50}));
+  older();
+  check(pageReads[1]?.req.before===17,'older page was not requested');
+  f.client.sync(false);
+  check(pageReads[1].signal.aborted,'offline reader still owns a pending page');
+  pageReads[1].done({items:[{...row,seq:16,turn:'b'.repeat(32),question:'stale page'}],older:true,newer:true});
+  await Promise.resolve(); older(); await Promise.resolve();
+  check(pageReads.length===2 && !f.chat.innerText.includes('stale page'),'stale page inserted or fetched again offline');
+}, {history:(req,signal)=>new Promise(done=>pageReads.push({req,signal,done}))});
 
 await scenario('late navigation and follow-up region', async f => {
   f.ask('看看左视叶'); f.lens.dataset.region = 'right'; f.lens.show();

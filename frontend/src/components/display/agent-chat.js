@@ -82,6 +82,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
     state: () => ({online, busy: busy()}), ask, beforeEdit: touch, onEdit: armIdle,
   });
   const pages = history && historyWindow({
+    available: () => online && !needsRead && !recovering,
     box:$('chat'), load:(cursor, signal) => history({session, ...cursor}, signal), touch,
     discard, insert:(row, before) => {
       const reply = historical(row, before);
@@ -174,9 +175,9 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
   }
   function sync(on = online) {
     if (leaving) return;
-    const returning = on && !online;
+    const returning = on && !online, lost = !on && online;
     online = on;
-    if (!on && (current || recovering || retryTimer)) { stopRead(); detach(true); }
+    if (lost) { stopRead(); detach(true); }
     if (!on) needsRead = !!history && sessionUsed;
     if (returning) {
       void purgeRetired();
