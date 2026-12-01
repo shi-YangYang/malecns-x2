@@ -11,7 +11,7 @@ import wave
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from malecns_lab.exhibit.speech import CUES, VOICE, cue_path, read_config, wav_info
+from malecns_lab.exhibit.speech import CUES, backend_voice, cue_path, read_config, wav_info
 from malecns_lab.exhibit.speech_engine import offline_env, open_engine, render
 
 DEFAULT = ROOT / "data/voice/local.json"
@@ -21,7 +21,7 @@ CLIPS = ROOT / "data/voice/clips"
 def load(cfg):
     start = time.monotonic()
     engine = open_engine(cfg)
-    return engine, {"voice": VOICE, "engine": engine.name, "threads": (engine.torch.get_num_threads() if cfg["backend"] == "native" else cfg["threads"]),
+    return engine, {"voice": backend_voice(cfg["backend"]), "engine": engine.name, "threads": (engine.torch.get_num_threads() if cfg["backend"] == "native" else cfg["threads"]),
                     "thread_policy": "runtime-default" if cfg["threads"] is None else "configured",
                     "load_s": round(time.monotonic() - start, 3)}
 
@@ -44,10 +44,10 @@ def worker(cfg, directory):
             announce({"ok": False, "error": type(exc).__name__})
 
 
-def prepare(engine, directory):
+def prepare(engine, directory, voice):
     results = []
     for key, text in CUES.items():
-        dest = cue_path(directory, key)
+        dest = cue_path(directory, key, voice)
         if dest.is_file():
             try:
                 results.append({"cue": key, "wav": str(dest), "audio_s": wav_info(dest), "cached": True})
@@ -70,23 +70,32 @@ def main():
     b.add_argument("--prepare-cues", type=Path, help="同一常驻模型顺便生成固定台词")
     f = sub.add_parser("prepare", help="预先生成四个表情、摸头和唤醒台词")
     f.add_argument("--output", type=Path, default=CLIPS)
+    e = sub.add_parser("extract", help="从原版 C3/N10 导出固定音色及精简合成底座")
+    e.add_argument("--output", type=Path, required=True, help="新的精简包目录，不覆盖原包")
     w = sub.add_parser("worker", help=argparse.SUPPRESS)
     w.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
     cfg = read_config(args.config)
     env = offline_env(cfg["threads"])
-    if cfg["backend"] == "native" and os.path.abspath(sys.executable) != str(cfg["python"]):
+    if cfg["backend"] in ("kokoro", "native") and os.path.abspath(sys.executable) != str(cfg["python"]):
         exe = str(cfg["python"])
         os.execve(exe, [exe, "-B", str(Path(__file__).resolve()), *sys.argv[1:]], {**os.environ, **env})
     os.environ.update(env)
     out = args.output.resolve()
+    if args.command == "extract":
+        if cfg["backend"] != "native" or (cfg["pack"] / "compact.json").is_file():
+            raise ValueError("提取需要原始 native C3/N10 音色包")
+        from malecns_lab.exhibit.speech_compact import extract
+        with redirect_stdout(sys.stderr):
+            record = extract(cfg, out)
+        return announce(record)
     out.mkdir(parents=True, exist_ok=True)
     with redirect_stdout(sys.stderr):
         if args.command == "worker":
             return worker(cfg, out)
         engine, record = load(cfg)
         if args.command == "prepare":
-            record["cues"] = prepare(engine, out)
+            record["cues"] = prepare(engine, out, record["voice"])
         else:
             record["utterances"] = []
             for idx, t in enumerate(args.text or ["你好，我是点点。", "我的触角闻到了香蕉的甜味，你也闻到了吗？"]):
@@ -96,7 +105,7 @@ def main():
                 record["utterances"].append(row)
                 print(json.dumps(row, ensure_ascii=False), file=sys.stderr, flush=True)
             if args.prepare_cues:
-                record["cues"] = prepare(engine, args.prepare_cues.resolve())
+                record["cues"] = prepare(engine, args.prepare_cues.resolve(), record["voice"])
         (out / "result.json").write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
         announce(record)
 

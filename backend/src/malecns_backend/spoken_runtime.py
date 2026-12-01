@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 
-from malecns_lab.exhibit.speech import CUES, cue_path
+from malecns_lab.exhibit.speech import CUES, configured_voice, cue_path
 from malecns_lab.exhibit.agent import VisitorAgent
 from malecns_lab.exhibit.voice.lane import Speaker, host_stream
 from .local_voice import LocalNarrator, PipeSynth
@@ -40,7 +40,8 @@ class SpokenRuntime:
         cfg=load_dialogue(config)
         self.model=None
         clips=cfg['tts_config'].parent/'clips'
-        if any(not cue_path(clips,k).is_file() for k in CUES):
+        voice = configured_voice(cfg['tts_config'])
+        if any(not cue_path(clips,k,voice).is_file() for k in CUES):
             raise ValueError('缺少预制唤醒、表情或摸头台词，请先运行 voice -- prepare')
         previous_agent=server.agent
         real=server.app.mode=='real'
@@ -57,7 +58,7 @@ class SpokenRuntime:
         elif not server.agent.cloud:
             raise ValueError('语音自由问答需要本地模型或已配置的点点问答提供方')
         self.narrator=server.voice=LocalNarrator(clips,
-                                                PipeSynth(root,cfg['tts_config']),play)
+                                                PipeSynth(root,cfg['tts_config']),play,voice=voice)
         self.dialog=Dialogue(server,Recognizer(root,cfg))
         try:
             self.input=PairedAudio(server.app,speaker,self.dialog) if real else LocalMicrophone(root,cfg,self.dialog)

@@ -113,7 +113,15 @@ class RapidGentle:
 
 def open_engine(cfg):
     os.environ.update(offline_env(cfg["threads"]))
-    return NativeGentle(cfg) if cfg["backend"] == "native" else RapidGentle(cfg)
+    if cfg["backend"] == "kokoro":
+        from .speech_kokoro import KokoroBoy
+        return KokoroBoy(cfg)
+    if cfg["backend"] == "rapid":
+        return RapidGentle(cfg)
+    if (cfg["pack"] / "compact.json").is_file():
+        from .speech_compact import CompactGentle
+        return CompactGentle(cfg)
+    return NativeGentle(cfg)
 
 
 def render(engine, text, dest):

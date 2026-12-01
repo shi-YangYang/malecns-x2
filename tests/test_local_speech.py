@@ -17,7 +17,7 @@ from malecns_backend.chat_context import ContextStore
 from malecns_backend.local_voice import LocalNarrator, PipeSynth, development_narrator
 from malecns_lab.exhibit.agent import VisitorAgent
 from malecns_lab.exhibit.media import FACES
-from malecns_lab.exhibit.speech import CUES, cue_path, read_config, sentences, wav_info
+from malecns_lab.exhibit.speech import CUES, VOICE, configured_voice, cue_path, read_config, sentences, wav_info
 from malecns_lab.exhibit.speech_engine import RapidGentle, render
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +41,7 @@ class SpeechContracts(unittest.TestCase):
         self.assertEqual(set(CUES), set(FACES) | {"head_touch", "wake"})
         with tempfile.TemporaryDirectory() as d:
             old = cue_path(d, "wink")
+            self.assertNotEqual(old, cue_path(d, "wink", VOICE))
             with patch.dict(CUES, wink="换一句"):
                 self.assertNotEqual(old, cue_path(d, "wink"))
         pieces = list(sentences("你好！<|endofprompt|>我是点点。" + "飞" * 210))
@@ -169,8 +170,8 @@ class Cancellation(unittest.TestCase):
             self.assertFalse((d/"current.wav").exists())
 
 
-@unittest.skipUnless(os.environ.get("X2_TEST_VOICE_CONFIG"), "opt-in: needs preinstalled local C3 assets")
-class ActualNativePipeline(unittest.TestCase):
+@unittest.skipUnless(os.environ.get("X2_TEST_VOICE_CONFIG"), "opt-in: needs a local voice pack")
+class ActualVoicePipeline(unittest.TestCase):
     def test_offline_visitor_to_speaker_input_and_cached_face(self):
         cfg=Path(os.environ["X2_TEST_VOICE_CONFIG"])
         clipdir=ROOT/"data/voice/clips"
@@ -178,13 +179,14 @@ class ActualNativePipeline(unittest.TestCase):
         def sink(path):
             received.put((path.name, wav_info(path)))
             return DonePlayer()  # Speaker boundary only; never play in an automated test.
-        voice=LocalNarrator(clipdir, PipeSynth(ROOT,cfg), sink)
+        selected=configured_voice(cfg)
+        voice=LocalNarrator(clipdir, PipeSynth(ROOT,cfg), sink, voice=selected)
         try:
             with patch.dict(os.environ, {"X2_AGENT_CHAT_URL":"","X2_AGENT_API_KEY":"","X2_AGENT_MODEL":""}):
                 s=server(voice,VisitorAgent())
                 self.assertFalse(s.agent.cloud)
                 media.expression(s,{"face":"starry","preview_only":True})
-                self.assertEqual(received.get(timeout=1)[0],cue_path(clipdir,"starry").name)
+                self.assertEqual(received.get(timeout=1)[0],cue_path(clipdir,"starry",selected).name)
                 reply=guide.chat(s,{"text":"你是谁","session":SID})[1]
                 self.assertIn("点点",reply["text"])
                 count=len(list(sentences(reply["text"])))

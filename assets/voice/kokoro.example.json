@@ -1,0 +1,5 @@
+{
+  "backend": "kokoro",
+  "python": "kokoro-venv/bin/python",
+  "pack": "pip-toon-b-v1"
+}

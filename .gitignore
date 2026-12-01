@@ -25,7 +25,18 @@ __pycache__/
 .mypy_cache/
 
 # init.sh 下载的连接组、生成的参考图和本地训练输出
-/data/
+/data/*
+!/data/voice/
+/data/voice/*
+!/data/voice/clips/
+/data/voice/clips/*
+# 只有六类公开的预制台词入库；不包含聊天、录音或模型。
+!/data/voice/clips/wake-*.wav
+!/data/voice/clips/head_touch-*.wav
+!/data/voice/clips/curious-*.wav
+!/data/voice/clips/wink-*.wav
+!/data/voice/clips/starry-*.wav
+!/data/voice/clips/hearts-*.wav
 /runs/
 /checkpoints/
 

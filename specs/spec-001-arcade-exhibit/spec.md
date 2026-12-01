@@ -177,11 +177,14 @@ done
 
 ## 点点的语音对话
 
+点点用清亮、好奇的小男孩声音说话。唤醒、摸头、四个表情和自由问答共用试听 B「动画里的小男孩」的音色：问句略慢，感叹句更轻快，短句间留一点停顿。
+
 对点点说「你好点点」，听到「我在」后就可以自由提问，也可以在唤醒词后直接说问题。点点读完后可以直接追问，不必再叫名字。安静约 32 秒或无线断开后，下一次需要重新唤醒，上个访客的语音对话不会接着播。为避免听见自己的声音，点点合成及播放时不收下一句；这不是双工抢话。唤醒、摸头和四个表情用预制音频，**聊天回答按当轮内容生成**。
 
 ### 在开发机准备与试听
 
-1. 复制[音色模板](../../assets/voice/native.example.json)为 `data/voice/local.json`，填现有 CosyVoice、Python 环境和温柔版 C3/N10 音色包。运行 `npm run voice -- prepare` 生成六段固定台词；`npm run voice -- bench --output runs/voice-bench` 可测原版或[量化引擎](../../assets/voice/rapid.example.json)的整句就绪时间。
+1. 六段固定台词随仓库提供。朗读新回复时，在项目根目录运行 `npm run voice:setup`（建议 Python 3.12）。它下载并校验[点点 B 版模型附件](https://github.com/shi-YangYang/malecns-x2/releases/tag/voice-pip-toon-b-v1)，在本机安装 CPU 运行环境，保留已有的语音配置。用 `npm run voice -- bench --text '你好，我是点点。' --output runs/voice-bench` 可试听。已下载 ZIP 时用 `npm run voice:setup -- --archive /path/to/pip-toon-b-v1.zip`；只解包、不安装 Python 依赖则再加 `--model-only`。旧版温柔音色仍可使用[原版配置](../../assets/voice/native.example.json)。
+
 2. 复制[对话模板](../../assets/voice/dialogue.example.json)为 `data/voice/dialogue.json`，填已有的 faster-whisper Python 环境、含 tokenizer 的本地 CTranslate2 中文或多语 Whisper 模型、音色配置路径。要断网自由问答，再填本机 Node、node-llama-cpp 已编译绑定入口和指令模型 GGUF；没有自动下载。相对路径从对应 JSON 所在目录计算。
 3. 用 **PCM16 WAV** 验收整段对话，不用开麦克风或连接机器人：
    ```sh
@@ -197,7 +200,7 @@ done
 - 在 PC2 **接收器**的配对 `site.json` 中显式设 `"voice_enabled": true`；主机提供 `VENUE_VOICE_BUNDLE=/本机语音包目录 npm run prod`。不设置时不启用机器人语音。语音包以只读方式出现在容器的 `/opt/voice`：根部放 `dialogue.json`、音色配置、`clips/`，以及与展台 Linux x86-64 用户空间匹配的运行时和模型。路径写容器内路径，不能复制 Mac 虚拟环境当 Linux 运行时。
 - 采音走 AimDK 原始麦克风（不用先喊「灵犀灵犀」）；头部触摸单独订阅。播音使用原厂音频焦点，只有获得焦点才下发 PCM，失焦或断线不重播。聊天建议的身体动作仍须控制页确认。
 - **避免两个助手同时回答**：随 SDK 的[原厂语音二开说明](../../vendor/aimdk-aarch64-a424add7-artifacts/docs/cn/_build/html/zh-cn/dev/faq/temp_works.html)记载，`only_voice` 可关闭原厂大模型，模式在机上生效需按原厂流程重启交互模块。项目不自动切换此项，也不改原厂唤醒词文件。实机需确认本固件的原厂摸头播报是否也停止、扬声器播放和麦克风回声，以及小主机端到端延迟。
-- Mac M5 的 4 线程原版 FP32 在模型就绪后，用 8.70 秒合成了 2.72 秒的「你好，我是点点」。这是整句完成时间，不是小主机成绩；Q4 和 i5-13420H 仍须用相同输入测速。
+- 展台小主机上的合成延迟和 X2 扬声器的实际听感，需在现场测试。
 
 ## 前后端的边界
 

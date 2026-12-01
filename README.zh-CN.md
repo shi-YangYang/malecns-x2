@@ -34,4 +34,13 @@
 
 不配云端也能输入「打开 DNd01」这样的指令。想让点点回答自由提问，先运行 `cp -n .env.example .env`，再按[配置模板](.env.example)填写完整的 Chat Completions 地址、模型名和所需的 API Key，然后启动服务。点点提议的真机肢体动作需要在控制屏确认，60 秒内未确认就会取消。
 
-想用声音聊？按[语音配置指南](specs/spec-001-arcade-exhibit/spec.md#点点的语音对话)准备好模型，就能在电脑上说「你好点点」，听它用选定的温柔音色回答。这套语音对话已在本机离线跑通，X2 的麦克风和扬声器还待现场联调。
+**点点语音（可选）**：唤醒、摸头和表情的六段台词随仓库提供。要让点点用 B 版「动画小男孩」的声音朗读新回复，在项目根目录运行：
+
+```sh
+npm run voice:setup
+X2_VOICE_PREVIEW=1 npm run dev
+```
+
+首次安装会从 [GitHub Release](https://github.com/shi-YangYang/malecns-x2/releases/tag/voice-pip-toon-b-v1) 下载模型，校验后放到本机；普通 clone 和启展都不会下载。上面的命令只启用播音，不打开麦克风。
+
+想用声音聊？按[语音配置指南](specs/spec-001-arcade-exhibit/spec.md#点点的语音对话)准备好模型，就能在电脑上说「你好点点」，听它用清亮的小男孩声音回答。这套语音对话已在本机离线跑通，X2 的麦克风和扬声器还待现场联调。

@@ -8,6 +8,8 @@ import sys
 import wave
 
 VOICE = "feiyu-gentle-C3-N10"
+KOKORO_PROFILE = "pip_toon_b_v1"
+DEFAULT_VOICE = f"kokoro-v1.1-zh-int8-{KOKORO_PROFILE}"
 REFERENCE_SHA = "d6f6365b66bc14f26def0f281beb2bd1db6392b76150b990603d04e34e364356"
 CHECKPOINT_SHA = "69f43bd545131c30e98947fb360ea8b4dc9916d8e83dded7757c7ea4f5a24970"
 REFERENCE_TEXT = "我刚刚把桌子收拾了一下，也给自己倒了一杯温水。现在可以坐下来，安安静静地听你说话了。"
@@ -65,10 +67,24 @@ def wav_info(path):
     return round(count / rate, 4)
 
 
-def cue_path(directory, key):
+def backend_voice(backend):
+    if backend == "kokoro":
+        return DEFAULT_VOICE
+    if backend in ("native", "rapid"):
+        return VOICE
+    raise ValueError("backend 必须为 kokoro、native 或 rapid")
+
+
+def configured_voice(path):
+    # Cached cues can be played without a numerical runtime or installed weights.
+    with Path(path).open(encoding="utf-8") as f:
+        return backend_voice(json.load(f).get("backend", "native"))
+
+
+def cue_path(directory, key, voice=DEFAULT_VOICE):
     # Ties cached speech to both the selected voice and the current caption.
     caption = CUES[key]
-    tag = hashlib.sha256((VOICE + "\n" + caption).encode()).hexdigest()[:12]
+    tag = hashlib.sha256((voice + "\n" + caption).encode()).hexdigest()[:12]
     return Path(directory) / f"{key}-{tag}.wav"
 
 
@@ -77,13 +93,12 @@ def read_config(path):
     with path.open(encoding="utf-8") as f:
         cfg = json.load(f)
     backend = cfg.get("backend", "native")
-    if backend not in ("native", "rapid"):
-        raise ValueError("backend 必须为 native 或 rapid")
+    backend_voice(backend)
     threads = cfg.get("threads")
     if threads is not None and (type(threads) is not int or threads < 1):
         raise ValueError("threads 若显式指定，必须为正整数")
-    keys = ("python", "pack", "source") if backend == "native" else (
-        "binary", "model", "reference", "speech_tokenizer", "campplus")
+    keys = {"kokoro": ("python", "pack"), "native": ("python", "pack", "source"),
+            "rapid": ("binary", "model", "reference", "speech_tokenizer", "campplus")}[backend]
     def local(key):
         value = cfg.get(key)
         if not isinstance(value, str) or not value or "://" in value:

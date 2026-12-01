@@ -34,4 +34,13 @@ On the computer running the service, open one page on each screen. No `npm insta
 
 Commands such as “Open DNd01” work without a cloud model. For open-ended questions, run `cp -n .env.example .env`, fill in the full Chat Completions endpoint, model name and required API key using the [configuration template](.env.example), then start the service. If Pip suggests moving the physical robot, confirm on the control screen within 60 seconds or the request expires.
 
-To try voice chat on your computer, follow the [voice setup guide (Chinese)](specs/spec-001-arcade-exhibit/spec.md#点点的语音对话). Say **“你好点点”** (“Hello, Pip”) to hear Pip reply in the selected gentle voice. Voice chat has been tested offline on the development machine; the X2 microphone and speaker still need an on-site test.
+**Optional speech:** The six wake, touch and expression clips ship with the repository. To read new replies in Pip’s cartoon-boy voice, run:
+
+```sh
+npm run voice:setup
+X2_VOICE_PREVIEW=1 npm run dev
+```
+
+Setup installs the verified model from the [GitHub Release](https://github.com/shi-YangYang/malecns-x2/releases/tag/voice-pip-toon-b-v1). Cloning and starting the exhibit do not download it. This preview plays audio without opening the microphone.
+
+To try voice chat on your computer, follow the [voice setup guide (Chinese)](specs/spec-001-arcade-exhibit/spec.md#点点的语音对话). Say **“你好点点”** (“Hello, Pip”) to hear Pip reply in a bright little boy’s voice. Voice chat has been tested offline on the development machine; the X2 microphone and speaker still need an on-site test.

@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 
-from malecns_lab.exhibit.speech import CUES, cue_path, sentences
+from malecns_lab.exhibit.speech import CUES, DEFAULT_VOICE, configured_voice, cue_path, sentences
 from malecns_lab.exhibit.speech_engine import offline_env
 
 LOG = logging.getLogger(__name__)
@@ -85,7 +85,8 @@ class PipeSynth:
 
 class LocalNarrator:
     """One current interaction; a reset or newer input invalidates even in-flight synthesis."""
-    def __init__(self, clips, synth, player):
+    def __init__(self, clips, synth, player, *, voice=DEFAULT_VOICE):
+        self.voice = voice
         self.clips, self.synth, self.player = Path(clips), synth, player
         self.cv = threading.Condition()
         self.generation = 0
@@ -127,7 +128,7 @@ class LocalNarrator:
     def cue(self, ticket, key):
         if key not in CUES:
             return
-        path = cue_path(self.clips, key)
+        path = cue_path(self.clips, key, self.voice)
         if path.is_file():
             with self.cv:
                 p = self._play(ticket, path)
@@ -243,4 +244,5 @@ def development_narrator(root, mode):
     synth = PipeSynth(root, config) if setting == "1" else None
     return LocalNarrator(root / "data/voice/clips", synth,
                          lambda p: subprocess.Popen([player, str(p)], stdout=subprocess.DEVNULL,
-                                                    stderr=subprocess.DEVNULL))
+                                                    stderr=subprocess.DEVNULL),
+                         voice=configured_voice(config) if config.is_file() else DEFAULT_VOICE)

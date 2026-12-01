@@ -5,6 +5,7 @@
     "dev": "./run dev",
     "prod": "./run prod",
     "prod:wired": "./run prod:wired",
+    "voice:setup": "python3 scripts/voice/setup_voice.py",
     "voice": "python3 scripts/exhibit_voice.py",
     "voice:replay": ".venv/bin/python -B scripts/spoken_replay.py",
     "eval:agent": ".venv/bin/python scripts/eval_agent.py"
