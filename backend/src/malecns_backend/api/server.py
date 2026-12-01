@@ -3,6 +3,7 @@ import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import secrets
+import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
 from malecns_lab.exhibit.agent import VisitorAgent
@@ -18,10 +19,10 @@ from .routes import COMMANDS, READS
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port, exhibit, *, agent_env=None):
+    def __init__(self, port, exhibit, *, agent_env=None, chat_db=None):
         self.app = exhibit
         self.agent = VisitorAgent(agent_env)
-        self.chat_contexts = ContextStore()
+        self.chat_contexts = ContextStore(db_path=chat_db)
         self.assets = FrontendAssets()
         self.token = secrets.token_urlsafe(32)
         self.chat_token = secrets.token_urlsafe(32)
@@ -98,6 +99,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             try:
                 _, answer = command.handle(self.server, body, emit=emit)
+            except sqlite3.Error:
+                emit("error", code="chat_error")
             except TurnFailure as exc:
                 emit("error", code=exc.code)
             except ProviderError as exc:
@@ -136,6 +139,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.chat_stream(command, body)
             code, data = command.handle(self.server, body)
             return self.reply(code, data)
+        except sqlite3.Error:
+            return self.reply(503, {"error": "聊天记录暂时不可用，请稍后重试"})
         except (ContextBusy, ContextStale):
             return self.reply(409, {"error": "对话已更新或仍有回复在进行"})
         except Unavailable as exc:

@@ -112,7 +112,7 @@ await scenario('expired context preserves unsent input', async f => {
   f.ask('之前的问题'); await f.finish(0); f.ask('追问'); f.edit('下一位的问题');
   await f.error(1, 'context_reset');
   check(f.input.value === '下一位的问题' && !f.chat.childElementCount && !f.reset.disabled && !f.send.disabled &&
-    f.retired.includes(f.calls[1].req.session) && f.calls.length === 2, 'expired context lost draft or replayed');
+    !f.retired.length && f.calls.length === 2, 'recovery deleted history, lost the draft or replayed');
   f.form.requestSubmit();
   check(f.calls[2].req.session !== f.calls[1].req.session && f.calls[2].req.round === null, 'new request inherited expired context');
 });
@@ -156,17 +156,28 @@ await scenario('action history cannot evict a streaming reply', async f => {
   check(f.chat.innerText.includes('完整回答') && f.chat.childElementCount === 8, 'completed answer disappeared or exceeded history cap');
 });
 
-await scenario('idle expiry before the next keystroke', async f => {
-  const clock = Date.now; let now = clock();
+await scenario('reading past three minutes preserves the conversation and draft', async f => {
+  const clock = Date.now, schedule = window.setTimeout;
+  let now = clock(), idleCallback;
   try {
-    Date.now = () => now; f.ask('旧会话'); await f.finish(0);
-    f.input.focus(); now += 181000;
-    f.input.dispatchEvent(new InputEvent('beforeinput', {inputType:'insertText', data:'新', bubbles:true}));
-    f.edit(f.input.value + '新');
-    check(f.input.value === '新' && !f.chat.childElementCount && f.retired.length === 1, 'idle expiry erased the first new keystroke');
-    f.form.requestSubmit(); now += 181000; await f.finish(1, {text:'慢回复'});
-    check(f.chat.innerText.includes('慢回复') && !f.reset.disabled, 'slow completion reset the live conversation');
-  } finally { Date.now = clock; }
+    Date.now = () => now;
+    window.setTimeout = (fn, ms, ...args) => {
+      if (ms === 180000) idleCallback = fn;
+      return schedule(fn, ms, ...args);
+    };
+    f.ask('左边为什么亮了'); await f.finish(0, {topic:'left'});
+    f.edit('那右边'); now += 181000; idleCallback?.();
+    f.input.dispatchEvent(new InputEvent('beforeinput', {inputType:'insertText', data:'呢', bubbles:true}));
+    f.edit(f.input.value + '呢');
+    check(f.input.value === '那右边呢' && f.chat.childElementCount === 1 && !f.retired.length,
+      'reading or the next keystroke cleared the conversation');
+    f.form.requestSubmit();
+    check(f.calls[1].req.session === f.calls[0].req.session && f.calls[1].req.topic === 'left',
+      'follow-up lost the original context');
+    await f.finish(1);
+    f.reset.click();
+    check(!f.chat.childElementCount && f.retired.length === 1, 'explicit reset did not clear both turns');
+  } finally { Date.now = clock; window.setTimeout = schedule; }
 });
 
 const result = document.createElement('script');

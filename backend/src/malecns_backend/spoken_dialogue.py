@@ -118,7 +118,7 @@ class Dialogue:
             self.on_event('heard',text=question)
         # Same server-side prompt, memory, tool guards and real-motion confirmation as typing.
         # ContextStore tombstones the SID on disconnect, even if this thread has not called begin yet.
-        _,answer=guide.chat(self.server,body)
+        _,answer=guide.chat(self.server,body,transient=True)
         with self.cv:
             if self.closed or epoch!=self.epoch or self.sid!=sid:return
             self.topic=answer.get('topic',self.topic)

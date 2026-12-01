@@ -94,6 +94,8 @@ def browser():
 def check():
     app=Exhibit(); agent=GatedAnswer()
     server=Server(0,app,agent_env="/nonexistent/fixture.env"); server.agent=agent
+    clock = [0.]
+    server.chat_contexts._clock = lambda: clock[0]
     t=Thread(target=server.serve_forever,kwargs={"poll_interval":.02},daemon=True); t.start()
     try:
         with browser() as (call, js, reload):
@@ -120,9 +122,11 @@ def check():
             assert js("!brainLens.open && chat.childElementCount===1 && agentPrompt.value==='下一个问题'")
             assert len(agent.calls)==1
             print("PASS reload during streaming: one answer, no duplicated prefix, one producer, no tool replay")
+            clock[0] += 3600  # Leave the same display idle, then reload its history.
             reload()
             until(lambda:js("chat.querySelectorAll('[data-history-seq]').length===1 && !agentReset.disabled"),"settled history not restored")
             assert js("!brainLens.open && chat.innerText.includes('给我介绍左视叶')")
+            print("PASS one hour idle then reload: original conversation restored")
             sid=agent.calls[0]["session"]
             for i in range(2,98):
                 server.chat_contexts.finish(server.chat_contexts.begin(sid), f"脑图问题 {i}", "这是这一轮访客能看到的答复。"*4)

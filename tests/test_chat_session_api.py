@@ -10,10 +10,10 @@ from malecns_backend.api.server import Server
 
 
 @contextmanager
-def kiosk():
+def kiosk(*, chat_db=None):
     state = {"seq": 1, "session": "robot-session"}
     server = Server(0, Mock(mode="real", snapshot=Mock(return_value=state)),
-                    agent_env="/nonexistent/malecns.env")
+                    agent_env="/nonexistent/malecns.env", chat_db=chat_db)
     server.agent = Mock()
     worker = Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
     worker.start()

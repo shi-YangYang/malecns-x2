@@ -13,6 +13,10 @@ def display_reply(reply):
     return {key: reply[key] for key in _PUBLIC if key in reply}
 
 
+class ContextStale(RuntimeError):
+    """The conversation has been reset or its owner is no longer current."""
+
+
 class History:
     """UTF-8 records plus direct offsets. Paging near either end decodes only that page."""
     def __init__(self):
@@ -28,6 +32,9 @@ class History:
         self.offsets.append(len(self.data))
         self.turns[turn] = seq
         return seq
+
+    def contains(self, turn):
+        return turn in self.turns
 
     def completed(self, turn):
         seq = self.turns.get(turn)

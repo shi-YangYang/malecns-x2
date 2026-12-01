@@ -13,7 +13,7 @@ export function tabContext() {
 
 // Only three pages of settled chat have DOM nodes. Loading in either direction evicts from the opposite end.
 const MAX_ROWS = 48, EDGE = 100;
-export function historyWindow({box, load, insert, discard, touch, onError, available = () => true}) {
+export function historyWindow({box, load, insert, discard, onError, available = () => true}) {
   const rows = new Map();
   let older = false, newer = false, request = null, lastTop = 0, fingerY = 0;
   const keys = () => [...rows.keys()].sort((a,b) => a-b);
@@ -70,7 +70,6 @@ export function historyWindow({box, load, insert, discard, touch, onError, avail
   }
   async function more(up) {
     if (!available() || request || !(up ? older && box.scrollTop <= EDGE : newer && nearEnd())) return;
-    touch();
     const order = keys();
     if (!order.length) return;
     const owner = request = new AbortController();

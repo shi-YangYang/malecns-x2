@@ -26,7 +26,7 @@ def follow(server, body, *, emit=None):
     return 200, server.chat_contexts.follow(body.get("session"), body.get("turn"), emit, body.get("offset", 0))
 
 
-def chat(server, body, *, emit=None):
+def chat(server, body, *, emit=None, transient=False):
     # Legacy clients are stateless. Never use the shared exhibit/display token
     # or the robot session as the visitor's conversation identity.
     contexts = server.chat_contexts if "session" in body else None
@@ -34,7 +34,7 @@ def chat(server, body, *, emit=None):
     if resumable and (not contexts or not emit or not body.get("turn")):
         raise ValueError("无效的上下文请求")
     ticket = contexts.begin(body["session"], turn=body.get("turn") if resumable else None,
-                            question=body.get("text")) if contexts else None
+                            question=body.get("text"), transient=transient) if contexts else None
     voice = getattr(server, "voice", None)
     voice_ticket = voice.begin(body.get("session")) if voice else None
     spoken_face = None

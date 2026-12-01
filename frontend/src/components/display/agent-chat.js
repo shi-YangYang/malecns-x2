@@ -5,10 +5,9 @@ import { historyWindow, tabContext } from './chat-history.js';
 import { message } from '../shared/message.js';
 const $ = id => document.getElementById(id);
 const newSession = () => crypto.randomUUID().replaceAll('-', '');
-const idleMs = 180000;
 const regions = {left:'左视叶', right:'右视叶', central:'中央脑', vnc:'腹神经索'};
 
-function bindComposer(form, {state, ask, beforeEdit, onEdit}) {
+function bindComposer(form, {state, ask}) {
   const input = $('agentPrompt'), send = $('agentSend'), reset = $('agentReset');
   const welcome = $('chatWelcome'), starters = [...welcome.querySelectorAll('.starter-prompt')];
   let composing = false, edits = 0;
@@ -41,14 +40,12 @@ function bindComposer(form, {state, ask, beforeEdit, onEdit}) {
       void ask(button.textContent.trim());
     });
   }
-  input.addEventListener('focus', beforeEdit);
-  input.addEventListener('beforeinput', beforeEdit);
-  input.addEventListener('input', () => { edits++; fit(); sync(); onEdit(); });
+  input.addEventListener('input', () => { edits++; fit(); sync(); });
   window.addEventListener('resize', fit);
   input.parentElement.addEventListener('click', e => {
     if (e.target === e.currentTarget && !input.disabled) input.focus();
   });
-  input.addEventListener('compositionstart', () => { beforeEdit(); edits++; composing = true; sync(); });
+  input.addEventListener('compositionstart', () => { edits++; composing = true; sync(); });
   input.addEventListener('compositionend', () => { composing = false; sync(); });
   input.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || composing || e.keyCode === 229) return;
@@ -68,7 +65,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
   let topic = prior.topic ?? null, view = prior.view ?? null, focus = prior.focus ?? null;
   let forgottenRound = prior.omit ?? null, viewRevision = prior.nav ?? 0;
   let pending = prior.pending ?? null, origin = prior.origin ?? viewRevision, retryDraft = null;
-  let online = false, current = null, narrating = false, lastUse = 0, idleTimer = 0;
+  let online = false, current = null, narrating = false;
   let recovering = null, needsRead = sessionUsed, retryTimer = 0, failures = 0, leaving = false, flushing = false;
   const retired = new Set(prior.retired ?? []);
   const stage = $('chat').parentElement;
@@ -79,18 +76,18 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
   }
   const busy = () => !!(current || narrating || recovering || (needsRead && (online || pending)));
   const composer = bindComposer(form, {
-    state: () => ({online, busy: busy()}), ask, beforeEdit: touch, onEdit: armIdle,
+    state: () => ({online, busy: busy()}), ask,
   });
   const pages = history && historyWindow({
     available: () => online && !needsRead && !recovering,
-    box:$('chat'), load:(cursor, signal) => history({session, ...cursor}, signal), touch,
+    box:$('chat'), load:(cursor, signal) => history({session, ...cursor}, signal),
     discard, insert:(row, before) => {
       const reply = historical(row, before);
       links(reply, row.reply, () => false);
       return reply.group;
     },
     onError:e => {
-      if (e instanceof AgentContextResetError) reset(true, true);
+      if (e instanceof AgentContextResetError) reset({unavailable:true});
       else message.info('较早的消息暂未载入，稍后再滚动试试。', {key:'chat-history'});
     },
   });
@@ -106,7 +103,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
         retired.delete(old);
         if (!leaving) save();
       }
-    } catch { /* The server also expires abandoned contexts. Only cleanup, never a question, is retried. */ }
+    } catch { /* Only cleanup of an old context, never a question, is retried. */ }
     finally { flushing = false; }
   }
   function stopRead() {
@@ -120,42 +117,33 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
     stage.toggleAttribute('data-recovering', true);
     retryTimer = setTimeout(() => { retryTimer=0; void recover(); }, [600,1600,3500,6000][Math.min(failures++,3)]);
   }
-  function reset(all, keepDraft = false) {
+  function reset({unavailable = false} = {}) {
     if (current) return;
-    clearTimeout(idleTimer); idleTimer = 0; lastUse = 0;
     stopRead(); needsRead = false; failures = 0; retryDraft = pending = null;
     forgottenRound = observation().round;
     topic = view = focus = null; viewRevision++;
-    if (sessionUsed) {
+    if (sessionUsed && !unavailable) {
       retired.add(session);
       if (retired.size > 16) retired.delete(retired.values().next().value);
     }
     session = newSession(); sessionUsed = false; save(); void purgeRetired();
     pages?.clear();
-    if (!keepDraft) composer.clear();
+    if (!unavailable) composer.clear();
     message.dismiss('chat'); message.dismiss('chat-history');
-    if (all) clearAll(forgottenRound); else clearVisitorTurns();
+    if (unavailable) {
+      clearVisitorTurns();
+      message.info('之前的对话已不可用，已开始新对话。', {key:'chat'});
+    } else clearAll(forgottenRound);
     composer.sync();
   }
-  function armIdle(ms = idleMs) {
-    lastUse = Date.now() - (idleMs-ms); clearTimeout(idleTimer);
-    const timer = setTimeout(() => {
-      if (idleTimer === timer && !current && !recovering && !(online && pending)) reset(false);
-    }, ms);
-    idleTimer = timer;
-  }
-  function touch() {
-    if (!current && !recovering && !pending && lastUse && Date.now() - lastUse >= idleMs) reset(false);
-    armIdle();
-  }
-  $('agentReset').addEventListener('click', () => { if (!busy()) reset(true); });
+  $('agentReset').addEventListener('click', () => { if (!busy()) reset(); });
   const lens = $('brainLens');
   new MutationObserver(() => {
     viewRevision++;
     if (lens.open) {
       const k = lens.dataset.region;
       if (k === 'projection' || Object.hasOwn(regions, k)) {
-        touch(); view = k; topic = Object.hasOwn(regions, k) ? k : null;
+        view = k; topic = Object.hasOwn(regions, k) ? k : null;
       }
     }
     save();
@@ -170,7 +158,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
     turn.controller.abort(); discard(turn.id);
     if (recover) {
       if (history) retryDraft ??= turn;
-      else { restoreDraft(turn); armIdle(); }
+      else restoreDraft(turn);
     }
   }
   function sync(on = online) {
@@ -210,7 +198,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
     else if (Object.hasOwn(regions, r.subject)) topic = r.subject;
   }
   window.addEventListener('pagehide', () => {
-    leaving = true; clearTimeout(idleTimer); idleTimer = 0; stopRead(); detach(false);
+    leaving = true; stopRead(); detach(false);
     // Dropping a reader is not a reset. The admitted answer is still owned by the backend.
   });
 
@@ -231,7 +219,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
       }
       if (recovering !== owner) return;
       if (page.present === false) {
-        restoreDraft(retryDraft); reset(true, true); armIdle(); return;
+        restoreDraft(retryDraft); reset({unavailable:true}); return;
       }
       pages.latest(page);
       needsRead = false; recovering = null; stage.removeAttribute('data-recovering');
@@ -247,20 +235,18 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
         if (finished) rememberReply(finished.reply, origin);
         else if (pending) restoreDraft(retryDraft);
         failures = 0; pending = retryDraft = null; save();
-        armIdle(page.expires_ms > 0 ? Math.min(idleMs,page.expires_ms) : idleMs);
       }
       composer.sync();
     } catch (e) {
       if (recovering !== owner) return;
       recovering = null;
-      if (e instanceof AgentContextResetError) { reset(true, true); return; }
+      if (e instanceof AgentContextResetError) { reset({unavailable:true}); return; }
       retryRead();
     }
   }
 
   function ask(preset = null) {
     if (!online || busy() || leaving) return;
-    touch();
     const draft = preset === null ? composer.draft() : null;
     const text = (preset ?? draft).trim();
     if (!text) return;
@@ -311,8 +297,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
       restoreDraft(retryDraft ?? turn);
       const notice = {key:'chat'};
       if (e instanceof AgentContextResetError) {
-        current = null; reset(true, true); armIdle();
-        message.info('上下文已清空，请重新提问。', notice);
+        current = null; reset({unavailable:true});
       } else {
         discard(id);
         if (e instanceof AgentBusyError) {
@@ -322,7 +307,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
           message.error('点点暂时没能回复，请稍后再问。', notice);
       }
     } finally {
-      if (current === turn) { current = null; failures = 0; pending = retryDraft = null; save(); armIdle(); composer.sync(); }
+      if (current === turn) { current = null; failures = 0; pending = retryDraft = null; save(); composer.sync(); }
     }
   }
   composer.sync();

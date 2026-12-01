@@ -46,7 +46,7 @@ const copy = new Map(Object.entries({
   '这次没能确认动作完成，请稍后再试。':'Move not confirmed. Try again shortly.','展台连接中断，正在重新连接。':'Exhibit disconnected. Reconnecting.',
   '脑图未能加载，请刷新页面再试。':'Atlas unavailable. Reload to try again.','神经元形态未能加载，请稍后再试。':'Cell shape unavailable. Try again shortly.',
   '较早的消息暂未载入，稍后再滚动试试。':'Earlier messages aren’t available yet. Scroll up to retry.',
-  '上下文已清空，请重新提问。':'Conversation cleared. Ask again.','点点还在回复上一条消息，请稍后再发。':'Pip is still replying. Try again shortly.',
+  '之前的对话已不可用，已开始新对话。':'The previous conversation is no longer available. A new one has started.','点点还在回复上一条消息，请稍后再发。':'Pip is still replying. Try again shortly.',
   '点点暂时没能回复，请稍后再问。':'No reply from Pip. Please try again.','提示':'Notice','错误':'Error','完成':'Done','关闭提示':'Dismiss message',
   '左视叶':'Left optic lobe','右视叶':'Right optic lobe','中央脑':'Central brain','腹神经索':'Ventral nerve cord','视觉通路':'Visual pathways',
   '中央脑神经元':'Central brain neuron','视叶神经元':'Optic lobe neuron','视觉通路神经元':'Visual pathway neuron','感光细胞':'Photoreceptor','视觉中继细胞':'Visual relay neuron','腹神经索神经元':'Ventral cord neuron',

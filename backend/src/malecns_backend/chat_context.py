@@ -1,4 +1,4 @@
-"""Ephemeral conversation memory. No raw transcript, summary or ticket is persisted."""
+"""Private display history and prompt context; active stream and dispatch tickets are process-local."""
 from __future__ import annotations
 
 from collections import deque, OrderedDict
@@ -10,7 +10,8 @@ from time import monotonic
 from uuid import uuid4
 
 from .context_tokens import count_tokens as count_context_tokens
-from .chat_history import History, LiveReply, TurnFailure, display_reply
+from .chat_history import ContextStale, History, LiveReply, TurnFailure, display_reply
+from .chat_sqlite import ChatDatabase, StoredHistory
 
 COMPACT_AT_TOKENS = 50_000_000
 _SESSION = re.compile(r"[0-9a-f]{32}")
@@ -18,10 +19,6 @@ _SESSION = re.compile(r"[0-9a-f]{32}")
 
 class ContextBusy(RuntimeError):
     """Another turn is pending, or all session slots are in use."""
-
-
-class ContextStale(RuntimeError):
-    """The session was reset, expired or evicted."""
 
 
 def _excerpt(text: bytes, budget: int) -> bytes:
@@ -56,21 +53,36 @@ class _Pair:
 
 
 @dataclass
+class _Prompt:
+    recent: deque = field(default_factory=deque)
+    notes: list = field(default_factory=list)
+    recent_size: int = 0
+    retained_tokens: int = 0
+    compactions: int = 0
+
+    def copy(self):
+        return _Prompt(self.recent.copy(), self.notes.copy(), self.recent_size, self.retained_tokens, self.compactions)
+
+    def dump(self):
+        return {"recent": [[p.user.decode(), p.assistant.decode()] for p in self.recent],
+                "notes": self.notes, "tokens": self.retained_tokens, "compactions": self.compactions}
+
+    @classmethod
+    def restore(cls, data):
+        recent = deque(_Pair(q.encode(), a.encode()) for q, a in data["recent"])
+        return cls(recent, data["notes"], sum(p.size for p in recent), data["tokens"], data["compactions"])
+
+
+@dataclass
 class _Session:
     touched: float
     lock: RLock = field(default_factory=RLock)
     active: object | None = None
     retired: bool = False
-    # The model need not receive the full archive. Turns exiting its recent window
-    # are folded once into notes, which also serve as the next compaction checkpoint.
-    history: History = field(default_factory=History)
+    history: History | StoredHistory = field(default_factory=History)
     live: LiveReply | None = None
-    checkpoint: str = ""
-    recent: deque = field(default_factory=deque)
-    notes: list = field(default_factory=list)
-    recent_size: int = 0
-    retained_tokens: int = 0  # last checkpoint + each committed message, counted once
-    compactions: int = 0
+    display_history: bool = False
+    prompt: _Prompt = field(default_factory=_Prompt)
 
     def retire(self):
         self.retired = True
@@ -79,10 +91,7 @@ class _Session:
         if self.live:
             self.live.close(error="context_reset")
             self.live = None
-        self.recent.clear()
-        self.notes.clear()
-        self.checkpoint = ""
-        self.recent_size = self.retained_tokens = self.compactions = 0
+        self.prompt = _Prompt()
 
 
 @dataclass(frozen=True)
@@ -99,7 +108,7 @@ class ContextStore:
 
     def __init__(self, *, compact_at_tokens=COMPACT_AT_TOKENS, count_tokens=count_context_tokens,
                  recent_bytes=24*1024, summary_bytes=4*1024,
-                 max_sessions=4, ttl=180.0, clock=monotonic):
+                 max_sessions=4, ttl=180.0, clock=monotonic, db_path=None):
         if compact_at_tokens < 128 or min(recent_bytes, summary_bytes) < 32 or max_sessions < 1 or ttl <= 0:
             raise ValueError("invalid context limits")
         self.compact_at_tokens = compact_at_tokens
@@ -112,6 +121,7 @@ class ContextStore:
         self._lock = Lock()
         self._sessions = {}
         self._dead = OrderedDict()
+        self._database = ChatDatabase(db_path) if db_path is not None else None
 
     @staticmethod
     def _validate(session):
@@ -131,16 +141,35 @@ class ContextStore:
         try:
             if state.active is not None and state.live is not None:
                 return False  # An admitted resumable answer owns its context until terminal.
+            if not capacity and state.active is None and state.display_history and not isinstance(state.history, StoredHistory):
+                return False  # An idle page may still be reading this transcript.
             if now - state.touched < self.ttl and (not capacity or state.active is not None):
                 return False
-            state.retire()
+            on_disk = isinstance(state.history, StoredHistory) and state.history.seq != 0
             del self._sessions[sid]
-            self._tombstone(sid, now)
+            if on_disk and state.active is None:
+                state.live = None   # Readers already holding this state can still page the archive.
+            else:
+                state.retire()
+                if not on_disk:
+                    self._tombstone(sid, now)
             return True
         finally:
             state.lock.release()
 
-    def begin(self, session, *, turn=None, question=None):
+    def _load(self, sid, now, *, create, transient=False):
+        if self._database is not None and not transient:
+            history = StoredHistory(self._database, sid)
+            saved = history.restore()
+            if saved is not None:
+                return _Session(now, history=history, display_history=True, prompt=_Prompt.restore(saved))
+            if create:
+                return _Session(now, history=history)
+        elif create:
+            return _Session(now)
+        return None
+
+    def begin(self, session, *, turn=None, question=None, transient=False):
         self._validate(session)
         if turn is not None:
             self._validate(turn)
@@ -161,25 +190,25 @@ class ContextStore:
                     oldest = sorted(self._sessions.items(), key=lambda row: row[1].touched)
                     if not any(self._evict(k, s, now, capacity=True) for k, s in oldest):
                         raise ContextBusy("对话服务正忙")
-                state = self._sessions[session] = _Session(now)
-        if not state.lock.acquire(blocking=False):
-            raise ContextBusy("正在回复")
+                state = self._sessions[session] = self._load(session, now, create=True, transient=transient)
+            if not state.lock.acquire(blocking=False):
+                raise ContextBusy("正在回复")
         try:
             if state.retired:
                 raise ContextStale("对话已重置")
             if state.active is not None:
                 raise ContextBusy("正在回复")
-            if turn is not None and (turn in state.history.turns or state.live and state.live.turn == turn):
+            if turn is not None and (state.history.contains(turn) or state.live and state.live.turn == turn):
                 raise ContextBusy("请恢复已有回复")
             state.touched = self._clock()
             state.active = nonce = object()
             state.live = LiveReply(turn, question) if turn is not None else None
             recent = []
-            for item in state.recent:
+            for item in state.prompt.recent:
                 pair = item.within(self.recent_bytes)
                 recent.extend(({"role": "user", "content": pair.user.decode()},
                                {"role": "assistant", "content": pair.assistant.decode()}))
-            return ContextTicket(session, {"summary": "\n".join(state.notes), "recent": recent}, state, nonce, state.live)
+            return ContextTicket(session, {"summary": "\n".join(state.prompt.notes), "recent": recent}, state, nonce, state.live)
         finally:
             state.lock.release()
 
@@ -192,9 +221,12 @@ class ContextStore:
         self._validate(session)
         with self._lock:
             state = self._sessions.get(session)
-            if session in self._dead or (state and self._evict(session, state, self._clock())):
+            now = self._clock()
+            if state and self._evict(session, state, now):
+                state = None
+            if session in self._dead:
                 raise ContextStale("上下文已清空")
-            return state
+            return state or self._load(session, now, create=False)
 
     def history(self, session, *, before=None, after=None):
         if ((before is not None and after is not None)
@@ -213,7 +245,7 @@ class ContextStore:
             live = (s.live.descriptor(include_prefix=before is None and after is None)
                     if s.active is not None and s.live else None)
             return {**s.history.page(before, after), "active": live, "present": True,
-                    "expires_ms": max(0, int(1000 * (self.ttl - (now - s.touched))))}
+                    "expires_ms": 0 if s.display_history or live else max(0, int(1000 * (self.ttl - (now - s.touched))))}
 
     def follow(self, session, turn, emit, offset=0):
         self._validate(turn)
@@ -266,10 +298,6 @@ class ContextStore:
 
     def _compact(self, state):
         """Commit the incrementally folded prefix, then re-tokenize the surviving text."""
-        if state.recent_size > self.recent_bytes:  # a single oversize recent turn
-            state.recent[0] = state.recent[0].within(self.recent_bytes)
-            state.recent_size = state.recent[0].size
-
         def checkpoint_tokens():
             return self._count_tokens("\n".join(state.notes)) + sum(
                 self._count_tokens(p.user.decode()) + self._count_tokens(p.assistant.decode())
@@ -292,8 +320,6 @@ class ContextStore:
                 pair = state.recent[0]
                 state.recent[0] = pair.within(pair.size // 2)
                 state.recent_size = state.recent[0].size
-        state.checkpoint = "\n".join(state.notes)
-        state.history.retain(len(state.recent))
         state.retained_tokens = tokens
         state.compactions += 1
 
@@ -306,9 +332,20 @@ class ContextStore:
             s = ticket._state
             public = display_reply(reply) if reply is not None else {"text": assistant}
             if remember:
-                seq = s.history.append(ticket.live.turn if ticket.live else uuid4().hex, user, public)
-                self._remember(s, user, assistant)
+                turn = ticket.live.turn if ticket.live else uuid4().hex
+                prompt = s.prompt.copy()
+                self._remember(prompt, user, assistant)
+                if isinstance(s.history, StoredHistory):
+                    # Publish neither history_seq nor new model context until COMMIT succeeds.
+                    seq = s.history.append(turn, user, public, prompt.dump())
+                    s.display_history = True
+                else:
+                    seq = s.history.append(turn, user, public)
+                    if prompt.compactions != s.prompt.compactions:
+                        s.history.retain(len(prompt.recent))
+                s.prompt = prompt
                 if ticket.live:
+                    s.display_history = True
                     public["history_seq"] = seq
                     if reply is not None:
                         reply["history_seq"] = seq
@@ -330,6 +367,10 @@ class ContextStore:
             older = s.recent.popleft()
             s.recent_size -= older.size
             self._fold(s, older)
+        if s.recent_size > self.recent_bytes:
+            # Only the bounded model projection is excerpted, never the display transcript.
+            s.recent[0] = s.recent[0].within(self.recent_bytes)
+            s.recent_size = s.recent[0].size
         if s.retained_tokens >= self.compact_at_tokens:
             self._compact(s)
 
@@ -347,8 +388,12 @@ class ContextStore:
         with self._lock:
             state = self._sessions.get(session)
             self._tombstone(session, self._clock())
+            if state is None and self._database is not None:
+                self._database.reset(session)
         if state is not None:
             with state.lock:
+                if self._database is not None:
+                    self._database.reset(session)
                 state.retire()
             with self._lock:
                 if self._sessions.get(session) is state:

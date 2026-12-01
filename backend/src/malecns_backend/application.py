@@ -15,7 +15,8 @@ def serve(options, root):
     name = "interactive-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     output = (options.output or options.state_dir / name).resolve()
     # Bind before starting the execution worker: a second process cannot acquire it.
-    server = Server(options.port, None, agent_env=root / ".env")
+    server = Server(options.port, None, agent_env=root / ".env",
+                    chat_db=options.state_dir / "chat" / "pip.sqlite3")
     try:
         if options.mode == "dev":
             launcher = root / "scripts/live_sim/start.sh"

@@ -20,7 +20,7 @@ class Memory(TestCase):
             {"role": "user", "content": "话题15"}, {"role": "assistant", "content": "DNd15 位于左侧"}])
         self.assertEqual([v["role"] for v in t.memory["recent"]], ["user","assistant"]*(len(t.memory["recent"])//2))
         self.assertLessEqual(sum(len(v["content"].encode()) for v in t.memory["recent"]), 512)
-        self.assertEqual(t._state.compactions, 0)
+        self.assertEqual(t._state.prompt.compactions, 0)
 
     def test_default_50m_threshold_uses_tokens_not_storage(self):
         # Inject a count for a long message: no giant allocation or remote tokenizer.
@@ -35,15 +35,15 @@ class Memory(TestCase):
                 s.finish(s.begin(SID), "开场", "视叶")         # four tokens
                 s.finish(s.begin(SID), q, "嗯")               # one more for the answer
                 t = s.begin(SID)
-                self.assertEqual(t._state.compactions, int(total >= limit))
+                self.assertEqual(t._state.prompt.compactions, int(total >= limit))
                 if total < limit:
-                    self.assertEqual(t._state.retained_tokens, limit - 1)
+                    self.assertEqual(t._state.prompt.retained_tokens, limit - 1)
                 else:
                     self.assertIn("开场", t.memory["summary"])
                     self.assertTrue(t.memory["recent"][0]["content"].endswith("末尾"))
                     retained = count(t.memory["summary"]) + sum(
                         count(m["content"]) for m in t.memory["recent"])
-                    self.assertEqual(t._state.retained_tokens, retained)
+                    self.assertEqual(t._state.prompt.retained_tokens, retained)
                     self.assertLess(retained, total)
 
     def test_equal_byte_lengths_can_have_different_token_counts(self):
@@ -55,8 +55,8 @@ class Memory(TestCase):
                          recent_bytes=64, summary_bytes=128)
         s.finish(s.begin(SID), q, "A")
         s.finish(s.begin(OTHER), ascii_run, "A")
-        self.assertEqual(s.begin(SID)._state.compactions, 0)
-        self.assertEqual(s.begin(OTHER)._state.compactions, 1)
+        self.assertEqual(s.begin(SID)._state.prompt.compactions, 0)
+        self.assertEqual(s.begin(OTHER)._state.prompt.compactions, 1)
 
     def test_repeated_compaction_recounts_checkpoint_instead_of_billed_history(self):
         s = ContextStore(compact_at_tokens=192, count_tokens=len,
@@ -64,14 +64,14 @@ class Memory(TestCase):
         s.finish(s.begin(SID), "果蝇", "触角感受气味。")
         s.finish(s.begin(SID), "脑"*183, "答")     # >=192 tokens, not bytes
         t = s.begin(SID)
-        self.assertEqual(t._state.compactions, 1)
+        self.assertEqual(t._state.prompt.compactions, 1)
         self.assertIn("触角感受气味", t.memory["summary"])
         s.finish(t, "下一轮", "末尾")
         t = s.begin(SID)
-        self.assertEqual(t._state.compactions, 1)
+        self.assertEqual(t._state.prompt.compactions, 1)
         s.finish(t, "继续", "眼"*200 + "末尾")
         t = s.begin(SID)
-        self.assertEqual(t._state.compactions, 2)
+        self.assertEqual(t._state.prompt.compactions, 2)
         self.assertIn("触角感受气味", t.memory["summary"])
         self.assertEqual(t.memory["recent"][-2]["content"], "继续")
         self.assertTrue(t.memory["recent"][-1]["content"].endswith("末尾"))
@@ -123,6 +123,23 @@ class Memory(TestCase):
         worker.join(2)
         self.assertTrue(reset_done.is_set())
         with self.assertRaises(ContextStale), s.guard(t): self.fail()
+
+    def test_display_history_survives_idle_until_reset_or_capacity_eviction(self):
+        now = [0.]
+        s = ContextStore(max_sessions=1, clock=lambda:now[0], count_tokens=len)
+        turn = s.begin(SID, turn="d"*32, question="左视叶呢？")
+        s.finish(turn, "左视叶呢？", "看看左视叶。", reply={"text":"看看左视叶。","lang":"zh"})
+        now[0] += 3600
+        page = s.history(SID)
+        self.assertEqual([r["question"] for r in page["items"]], ["左视叶呢？"])
+        follow = s.begin(SID, turn="e"*32, question="那右边呢？")
+        self.assertEqual(follow.memory["recent"][-1]["content"], "看看左视叶。")
+        with self.assertRaises(ContextBusy): s.begin(OTHER)
+        s.finish(follow, "那右边呢？", "看看右视叶。")
+        s.begin(OTHER)
+        with self.assertRaises(ContextStale): s.history(SID)
+        s.reset(OTHER)
+        with self.assertRaises(ContextStale): s.history(OTHER)
 
     def test_idle_expiry_and_bounded_session_capacity(self):
         now = [0]
