@@ -109,7 +109,8 @@ _CHAT_RECALL = re.compile(r"(?:刚才|刚刚|上一轮|之前).{0,6}(?:说|提|�
                           r"(?:说|提|聊|讲|问|回答|介绍).{0,6}(?:过的|过什么)")
 
 class VisitorAgent:
-    def __init__(self,env_file=None):
+    def __init__(self,env_file=None, *, local_model=None):
+        self.local_model=local_model
         cfg=settings(env_file)
         self.url=cfg["X2_AGENT_CHAT_URL"].strip();self.model=cfg["X2_AGENT_MODEL"].strip();self.key=cfg["X2_AGENT_API_KEY"]
         self.cloud=False
@@ -117,7 +118,7 @@ class VisitorAgent:
             u=parse.urlsplit(self.url)
             p=Path(__file__).with_name("prompts")
             self.guide=(p/"guide.zh-CN.txt").read_text(encoding="utf-8").strip()
-            self.cloud=bool(self.guide and self.model and u.hostname and not u.username and not u.password
+            self.cloud=bool(self.local_model is None and self.guide and self.model and u.hostname and not u.username and not u.password
                             and not u.fragment and (u.scheme=="https" or
                             (u.scheme=="http" and u.hostname in ("localhost","127.0.0.1","::1"))))
         except (ValueError,OSError): pass
@@ -126,6 +127,8 @@ class VisitorAgent:
         self.engine=GuideGraph(self)
 
     def _completion(self, context, **options):
+        if self.local_model is not None:
+            return self.local_model.answer(self.guide, context, options.get('on_text'))
         return complete(self.url, self.model, self.key, self.guide, context, **options)
 
     def conversation(self, ctx):
@@ -187,8 +190,8 @@ class VisitorAgent:
         region=next((k for k,(cn,en,_,_) in REGIONS.items() if cn in q or en in q),None)
         measured=self.observations.reply(q,lang,body,state,region,topic)
         if measured: return measured
-        recall=self.cloud and memory is not None and _CHAT_RECALL.search(q)
-        if not recall and re.search(r"刚才|刚刚|上一轮|这轮|脑活动|为什么亮|发生了什么|动了吗|完成了吗|现在什么状态|哪里亮|哪边亮|\b(?:last (?:action|round)|what (?:just )?happened|why did .*light up|did (?:it|the robot) move)\b",q):
+        recall=(self.cloud or self.local_model is not None) and memory is not None and _CHAT_RECALL.search(q)
+        if not recall and re.search(r"^(?:刚才|刚刚|上一轮|这轮)(?:呢|怎么样)?$|(?:刚才|刚刚|这轮|上一轮).{0,12}(?:刺激|动作|运[动控]|动了吗|转了吗|亮|放电|信号|发生了什么)|脑活动|为什么亮|发生了什么|动了吗|完成了吗|现在什么状态|哪里亮|哪边亮|\b(?:last (?:action|round)|what (?:just )?happened|why did .*light up|did (?:it|the robot) move)\b",q):
             return said(activity(state,body.get("round"),lang,body.get("windows")),t("刚才发生了什么？","What just happened?"),
                         focus=self.observations.bookmark(body,state,topic))
         if not region and topic:
@@ -207,13 +210,13 @@ class VisitorAgent:
         if cue and not any(r["key"]==cue for r in state["catalog"]):
             return local(("这个动作没有向展厅访客开放。可以选前进、倒退、左转或右转。","That move isn’t available in venue mode. Try forward, backward, or a turn."),("展台有哪些动作？","Which moves are available?"))
         command=local_call(q,cue,region if opening else None)
-        if command or self.cloud:
+        if command or self.cloud or self.local_model is not None:
             labels={r["key"]:action_name(r["key"],lang) for r in state["catalog"]}
             labels.update(FACE_EN if lang=="en" else FACES)
             has_context=bool(prior or topic or (memory and (memory["summary"] or memory["recent"])))
             ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],memory=memory,body=body,state=state,local=command,
-                     labels=labels,online=self.cloud,on_text=on_text,echo=bool(command or on_topic(q,has_context)),facts=activity(state,body.get("round"),lang,body.get("windows")))
-            return self.conversation(ctx) if self.cloud else self.engine.run(ctx)
+                     labels=labels,online=self.cloud or (self.local_model is not None and not command),on_text=on_text,echo=bool(command or on_topic(q,has_context)),facts=activity(state,body.get("round"),lang,body.get("windows")))
+            return self.conversation(ctx) if ctx["online"] else self.engine.run(ctx)
         if q in ("你的触角能闻到什么","果蝇怎么闻到气味","what can your antennae smell"):
             return said(t("熟香蕉的香味就是一种。我的触角上有许多嗅觉细胞，空气里的气味分子碰到它们的感受器，就会有信号传进我的脑袋。",
                           "Ripe bananas, for one! My antennae have smell-sensing cells. When odor molecules in the air reach their receptors, signals travel to my brain."))

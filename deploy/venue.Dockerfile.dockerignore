@@ -17,6 +17,9 @@
 !scripts/
 !scripts/start_exhibit.py
 !scripts/pc2_client.py
+!scripts/exhibit_voice.py
+!scripts/spoken_asr.py
+!scripts/spoken_model.mjs
 !deploy/
 !deploy/venue-entry.py
 **/__pycache__/

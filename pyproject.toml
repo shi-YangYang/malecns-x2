@@ -15,7 +15,7 @@ model = ["torch>=2.4"]
 [tool.setuptools]
 package-dir = { "" = "src", "malecns_backend" = "backend/src/malecns_backend", "malecns_frontend_assets" = "frontend" }
 packages = [
-    "malecns_lab", "malecns_lab.brain", "malecns_lab.exhibit",
+    "malecns_lab", "malecns_lab.brain", "malecns_lab.exhibit", "malecns_lab.exhibit.voice",
     "malecns_backend", "malecns_backend.api", "malecns_backend.api.routes",
     "malecns_frontend_assets",
 ]

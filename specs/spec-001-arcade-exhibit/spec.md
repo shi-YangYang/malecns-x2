@@ -173,6 +173,30 @@ done
 每份回执的 `official_run` 指向该场次的里程计、动作反馈和仿真窗口截图。可用 [录像脚本](../../scripts/render_action_replay.py) 将底盘与挥手的原始画面拼成 MP4（需要 OpenCV、Pillow、中文字体；参数见 `--help`）。录像不是用位姿数据另画的动画。
 
 
+## 点点的语音对话
+
+对点点说「你好点点」，听到「我在」后就可以自由提问，也可以在唤醒词后直接说问题。点点读完后可以直接追问，不必再叫名字。安静约 32 秒或无线断开后，下一次需要重新唤醒，上个访客的语音对话不会接着播。为避免听见自己的声音，点点合成及播放时不收下一句；这不是双工抢话。唤醒、摸头和四个表情用预制音频，**聊天回答按当轮内容生成**。
+
+### 在开发机准备与试听
+
+1. 复制[音色模板](../../assets/voice/native.example.json)为 `data/voice/local.json`，填现有 CosyVoice、Python 环境和温柔版 C3/N10 音色包。运行 `npm run voice -- prepare` 生成六段固定台词；`npm run voice -- bench --output runs/voice-bench` 可测原版或[量化引擎](../../assets/voice/rapid.example.json)的整句就绪时间。
+2. 复制[对话模板](../../assets/voice/dialogue.example.json)为 `data/voice/dialogue.json`，填已有的 faster-whisper Python 环境、含 tokenizer 的本地 CTranslate2 中文或多语 Whisper 模型、音色配置路径。要断网自由问答，再填本机 Node、node-llama-cpp 已编译绑定入口和指令模型 GGUF；没有自动下载。相对路径从对应 JSON 所在目录计算。
+3. 用 **PCM16 WAV** 验收整段对话，不用开麦克风或连接机器人：
+   ```sh
+   npm run voice:replay -- --output runs/voice-demo wake.wav question.wav follow-up.wav
+   ```
+   可再加 `--expect-turns 2 --expect-last "你临时起的名字"` 检查追问是否接得上；预期值只在回放结束后用于验收。录音按参数顺序输入，文件名不参与识别。输出包含实际识别文字、回答、每句音频和耗时；回放必须配置本地语言模型，不读取聊天服务配置。平时运行不存访客原始录音。
+4. 在开发机现场试听：`X2_SPOKEN_CONFIG="$PWD/data/voice/dialogue.json" npm run dev`。这个模式才打开本机默认麦克风，识别环境要有 sounddevice，Mac 需允许麦克风访问。默认识别普通话；多语模型可将 `asr_language` 设为 `auto` 以识别英文问题。只想用控制页试听表情而不开麦克风，仍可用 `X2_VOICE_PREVIEW=cues npm run dev`；`X2_VOICE_PREVIEW=1` 也会朗读新文字回复。
+
+本地模型与原展台使用同一份点点人设、上下文和操作确认逻辑。若现场要用已配置的云端点点，在对话配置中省略 `node`、`binding`、`model` 三项；识别和合成仍在本机，只有问答需要联网。离线包和本机路径不提交到 Git。
+
+### 展台与 X2
+
+- 在 PC2 **接收器**的配对 `site.json` 中显式设 `"voice_enabled": true`；主机提供 `VENUE_VOICE_BUNDLE=/本机语音包目录 npm run prod`。不设置时不启用机器人语音。语音包以只读方式出现在容器的 `/opt/voice`：根部放 `dialogue.json`、音色配置、`clips/`，以及与展台 Linux x86-64 用户空间匹配的运行时和模型。路径写容器内路径，不能复制 Mac 虚拟环境当 Linux 运行时。
+- 采音走 AimDK 原始麦克风（不用先喊「灵犀灵犀」）；头部触摸单独订阅。播音使用原厂音频焦点，只有获得焦点才下发 PCM，失焦或断线不重播。聊天建议的身体动作仍须控制页确认。
+- **避免两个助手同时回答**：随 SDK 的[原厂语音二开说明](../../vendor/aimdk-aarch64-a424add7-artifacts/docs/cn/_build/html/zh-cn/dev/faq/temp_works.html)记载，`only_voice` 可关闭原厂大模型，模式在机上生效需按原厂流程重启交互模块。项目不自动切换此项，也不改原厂唤醒词文件。实机需确认本固件的原厂摸头播报是否也停止、扬声器播放和麦克风回声，以及小主机端到端延迟。
+- Mac M5 的 4 线程原版 FP32 在模型就绪后，用 8.70 秒合成了 2.72 秒的「你好，我是点点」。这是整句完成时间，不是小主机成绩；Q4 和 i5-13420H 仍须用相同输入测速。
+
 ## 前后端的边界
 
 双屏共用 `frontend/src/api/` 的请求客户端和既有 HTTP/SSE 协议，界面组件不调用 SDK。后端按控制、媒体、向导与状态分派，每次写请求仍在同一入口校验来源、令牌和请求体；真正的动作生命周期由共用执行库负责。目录见[技术栈与目录](../../constitution/tech-stack.md)。

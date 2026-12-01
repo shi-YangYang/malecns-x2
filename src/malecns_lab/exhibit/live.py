@@ -841,6 +841,12 @@ class LiveExhibit:
                 not self.closing.is_set() and self.proc is not None and self.proc.poll() is None
                 and not (self.simroot/"shutdown").exists())
 
+    def audio_session(self):
+        # Audio cannot start a robot session and loses its epoch when that session ends.
+        with self.cv:
+            sid=self.state.get("session")
+            return sid if self._media_session(sid) else None
+
     def real_camera(self, sid):
         with self.cv:
             if not self._media_session(sid): return None

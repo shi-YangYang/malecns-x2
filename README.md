@@ -27,6 +27,8 @@ chmod 600 .env
 
 In `.env`, set `X2_AGENT_CHAT_URL` (the full HTTPS Chat Completions endpoint), `X2_AGENT_MODEL`, and `X2_AGENT_API_KEY` if your provider requires it. Development, the wired service and the wireless Docker deployment use the same file. Only the [empty template](.env.example) belongs in Git. Pip uses LangGraph; the cloud model must support Chat Completions with automatic function calling. Leave the file blank to use explicit offline requests such as “Open DNd01” or “Play starry eyes”. In an existing development environment, install the new dependency with `.venv/bin/python -m pip install -e .`. Both languages use the same [Chinese persona prompt](src/malecns_lab/exhibit/prompts/guide.zh-CN.txt).
 
+For hands-free questions, say **“你好点点”**. See [local voice setup and offline WAV replay](specs/spec-001-arcade-exhibit/spec.md#点点的语音对话) for recordings, models and venue audio.
+
 Pip requests low reasoning effort and streams the public answer without an application-level output-token cap. The provider must support streaming Chat Completions, low reasoning effort and tools. Model reasoning stays off screen.
 
 In a source checkout, run `npm run eval:agent -- --rounds 2` to replay the offline cases. Add `--live --out runs/pip-eval.json` to use the configured model and save public answers, rubric results and time to first text. Both modes use fixed observations and never connect to a robot.

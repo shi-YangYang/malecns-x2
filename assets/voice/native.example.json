@@ -1,0 +1,6 @@
+{
+  "backend": "native",
+  "python": "/path/to/local-cosyvoice-environment/bin/python",
+  "pack": "/path/to/FeiyuVoice-CosyVoice3",
+  "source": "/path/to/CosyVoice"
+}

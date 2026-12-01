@@ -11,6 +11,8 @@ from malecns_lab.exhibit.live import Unavailable
 
 def reset_context(server, body):
     server.chat_contexts.reset(body.get("session"))
+    if voice := getattr(server, "voice", None):
+        voice.reset(body.get("session"))
     return 200, {"reset": True}
 
 
@@ -33,6 +35,9 @@ def chat(server, body, *, emit=None):
         raise ValueError("无效的上下文请求")
     ticket = contexts.begin(body["session"], turn=body.get("turn") if resumable else None,
                             question=body.get("text")) if contexts else None
+    voice = getattr(server, "voice", None)
+    voice_ticket = voice.begin(body.get("session")) if voice else None
+    spoken_face = None
     failure = "chat_error"
     try:
         def publish(kind, **fields):
@@ -55,11 +60,17 @@ def chat(server, body, *, emit=None):
             # Reset and committing an effect for this conversation are ordered;
             # a delayed tool result must not act on behalf of the next visitor.
             with contexts.guard(ticket) if ticket else nullcontext():
-                _perform_intent(app, state, body, answer, publish if emit else None)
+                spoken_face = _perform_intent(app, state, body, answer, publish if emit else None)
         if ticket:
             keep = not answer.get("error") and remember_turn(body["text"], answer["text"])
             if not contexts.finish(ticket, body["text"], answer["text"], reply=answer, remember=keep):
                 raise ContextStale()
+        if voice and not answer.get("error"):
+            # Speak the committed answer, not its token deltas or a restored history page.
+            if spoken_face:
+                voice.cue(voice_ticket, spoken_face)
+            else:
+                voice.say(voice_ticket, answer["text"])
         return 200, answer
     except (ProviderError, TurnFailure) as exc:
         failure = exc.code
@@ -85,6 +96,7 @@ def _perform_intent(app, state, body, answer, emit):
                 answer["text"] = choose(lang, "已把表情预览发到控制屏。", "I sent the expression preview to the control screen.")
             else:
                 answer["text"] = choose(lang, "头屏已接收这次表情请求。", "The head display accepted the expression request.")
+            return face if result["status"] in ("preview", "accepted") else None
         elif app.mode == "real":
             app.offer_suggestion(cue, state["seq"])
             answer["text"] = confirmation(cue, lang, True)

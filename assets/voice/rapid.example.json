@@ -1,0 +1,8 @@
+{
+  "backend": "rapid",
+  "binary": "/path/to/rs-tts-offline",
+  "model": "/path/to/cv3-q4_k_m.gguf",
+  "reference": "/path/to/FeiyuVoice-CosyVoice3/references/gentle_N10.wav",
+  "speech_tokenizer": "/path/to/cv3-speech-tokenizer.gguf",
+  "campplus": "/path/to/cv3-campplus.gguf"
+}

@@ -16,7 +16,9 @@ def receive_compressed(cache, msg, ros_now):
 
 
 class RosMedia:
-    def __init__(self, stop):
+    def __init__(self, stop, *, voice_enabled=False):
+        from .voice.lane import BoardAudio
+        self.audio = BoardAudio() if voice_enabled else None
         self.stop, self.cache = stop, FrameCache()
         self.lock, self.playing = threading.Lock(), threading.Lock()
         self.thread = self.ros = None
@@ -36,7 +38,8 @@ class RosMedia:
         return self.cache.get()
 
     def run(self):
-        ctx = node = executor = None
+        ctx = node = executor = audio = None
+        audio_retry = 0.
         try:
             import rclpy
             from rclpy.context import Context
@@ -66,11 +69,17 @@ class RosMedia:
                     sub = node.create_subscription(CompressedImage, CAMERA_TOPIC, on_image, qos_profile_sensor_data)
                 elif not viewing and sub is not None:
                     node.destroy_subscription(sub); sub = None; self.cache.get()
+                if self.audio is not None:
+                    if self.audio.active and audio is None and time.monotonic()>=audio_retry:
+                        from .voice.aimdk import AimAudio
+                        try: audio=AimAudio(node,self.audio,qos_profile_sensor_data)
+                        except ImportError: audio_retry=time.monotonic()+10
                 executor.spin_once(timeout_sec=.05)
         except Exception as exc:
             print(f"媒体接口未就绪：{exc}", file=sys.stderr, flush=True)
         finally:
             self.ros = None
+            if audio:audio.close()
             if executor: executor.shutdown()
             if node: node.destroy_node()
             if ctx and ctx.ok(): ctx.shutdown()
@@ -102,7 +111,8 @@ class RosMedia:
 @contextmanager
 def media_lane(**options):
     stop = threading.Event()
-    backend = RosMedia(stop)
+    backend = RosMedia(stop, voice_enabled=(options.get("cfg") or {}).get("voice_enabled") is True)
+    if backend.audio is not None:backend.wake()
     def listen():
         try: media_listener(stop, backend, **options)
         except (OSError, ValueError) as exc:

@@ -1,0 +1,9 @@
+{
+  "asr_python": "/path/to/existing/faster-whisper-env/bin/python",
+  "asr_language": "zh",
+  "asr_model": "/path/to/existing/ctranslate2-whisper-model",
+  "tts_config": "../../data/voice/local.json",
+  "node": "/path/to/node",
+  "binding": "/path/to/existing/node-llama-cpp/dist/index.js",
+  "model": "/path/to/existing/instruct-model.gguf"
+}

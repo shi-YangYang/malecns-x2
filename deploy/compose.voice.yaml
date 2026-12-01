@@ -1,0 +1,14 @@
+# Optional prepared Linux x86-64 runtimes and models. Nothing is installed at kiosk boot.
+services:
+  screens:
+    environment:
+      X2_SPOKEN_CONFIG: /opt/voice/dialogue.json
+      HF_HOME: /tmp/voice-hf
+      MPLCONFIGDIR: /tmp/voice-mpl
+      NUMBA_CACHE_DIR: /tmp/voice-numba
+    volumes:
+      - type: bind
+        source: ${VENUE_VOICE_BUNDLE:?provide the local voice bundle}
+        target: /opt/voice
+        read_only: true
+        bind: {create_host_path: false}

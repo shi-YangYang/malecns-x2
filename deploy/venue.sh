@@ -33,6 +33,11 @@ if [[ $mode == pc2 ]]; then
   # Pin the project name regardless of the caller's current directory/Compose project.
   # Treat the visitor guide's .env as a literal read-only file, not as Compose settings.
   compose=(docker compose --env-file /dev/null -p malecns-x2-venue -f "$repo/deploy/compose.venue.yaml")
+  if [[ -n ${VENUE_VOICE_BUNDLE:-} ]]; then
+    [[ "$VENUE_VOICE_BUNDLE" == /* && -r "$VENUE_VOICE_BUNDLE/dialogue.json" ]] || die "请指定本机离线 Linux 语音包的绝对目录。"
+    export VENUE_VOICE_BUNDLE
+    compose+=(-f "$repo/deploy/compose.voice.yaml")
+  fi
   # A Docker SSH/TCP context is not the exhibit host. Do not send it this build or stop its services.
   if [[ -n ${DOCKER_CONTEXT:-} || -z ${DOCKER_HOST:-} ]]; then
     endpoint=$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')
@@ -50,7 +55,7 @@ if [[ $mode == pc2 ]]; then
       trap 'rm -rf -- "$tmp"' EXIT
       kit="$tmp/malecns-venue"
       mkdir -p "$kit/deploy"
-      cp -p "$repo/deploy/"{venue.sh,compose.venue.yaml} "$kit/deploy/"
+      cp -p "$repo/deploy/"{venue.sh,compose.venue.yaml,compose.voice.yaml} "$kit/deploy/"
       cp -p "$repo/run" "$repo/package.json" "$kit/"
       cp -p "$repo/.env.example" "$kit/"  # Only the empty template travels with the kit.
       docker image inspect --format '{{.Id}}' malecns-x2-venue:local > "$kit/venue-image.id"

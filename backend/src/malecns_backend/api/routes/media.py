@@ -21,4 +21,11 @@ def robot_camera(handler, query):
 
 
 def expression(server, body):
-    return 200, server.app.expression(body.get("face"), body.get("session"))
+    if body.get("preview_only") is True and server.app.mode != "dev":
+        return 409, {"error": "此请求只用于本机表情预览"}
+    face = body.get("face")
+    result = server.app.expression(face, body.get("session"))
+    voice = getattr(server, "voice", None)
+    if voice and result["status"] in ("preview", "accepted"):
+        voice.cue(voice.begin(), face)
+    return 200, result

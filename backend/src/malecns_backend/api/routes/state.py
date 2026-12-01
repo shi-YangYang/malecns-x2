@@ -2,10 +2,17 @@
 import json
 
 
+def screen_snapshot(server):
+    state = server.app.snapshot()
+    if getattr(server, "voice", None) and server.app.mode == "dev":
+        return {**state, "voice_preview": True}
+    return state
+
+
 def snapshot(handler, query):
     server = handler.server
     key = server.chat_token if query.get("view") == ["display"] else server.token
-    return handler.reply(200, {**server.app.snapshot(), "token": key, "cloud_chat": server.agent.cloud})
+    return handler.reply(200, {**screen_snapshot(server), "token": key, "cloud_chat": server.agent.cloud})
 
 
 def events(handler, query):
@@ -28,7 +35,7 @@ def events(handler, query):
     try:
         handler.wfile.write(b"retry: 800\n\n")
         if synced:
-            state = app.snapshot()
+            state = screen_snapshot(handler.server)
             cursor = state["seq"]
             payload = json.dumps({"kind":"snapshot", "seq":cursor, "data":state}, ensure_ascii=False)
             handler.wfile.write(f"id: {cursor}\ndata: {payload}\n\n".encode())

@@ -97,7 +97,13 @@ export function setupCockpit(post){
   async function choose(item) {
     if (faceBusy || !online || (state.mode === 'real' && !available)) return;
     playPreview(item);
-    if (state.mode !== 'real') return;
+    if (state.mode !== 'real') {
+      if (state.voice_preview) {
+        // Best-effort host audio only. Never replay a missed click on reconnect.
+        post('face', {face:item.key, session:state.session, preview_only:true}).catch(() => {});
+      }
+      return;
+    }
     const ticket = ++faceEpoch;
     faceBusy = true; syncKeys();
     try {

@@ -78,6 +78,10 @@ def serve_media(sock, backend, *, receipt=None, frames_only=False):
         else: send(sock, {"size": 0, "reuse": keep}, due)
         return keep
     elif frames_only: raise ValueError("图像连接只允许读取下一帧")
+    elif op == "audio":
+        from .voice.lane import serve_audio
+        if getattr(backend,"audio",None) is not None:backend.wake()
+        return serve_audio(sock, getattr(backend,"audio",None), backend.stop)
     elif op == "receipt" and receipt and ident(req.get("peer")) and ident(req.get("id")):
         send(sock, {"done": receipt(req["peer"], req["id"])}, due)
     elif op == "face" and isinstance(req.get("face"), str) and req["face"] in FACES:
