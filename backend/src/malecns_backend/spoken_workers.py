@@ -78,7 +78,7 @@ class PrivateWorker:
 
 class Recognizer(PrivateWorker):
     def __init__(self,root,cfg):
-        super().__init__([cfg['asr_python'],'-B',root/'scripts/spoken_asr.py',cfg['asr_model'],cfg['asr_language']])
+        super().__init__([cfg['asr_python'],'-B',root/'scripts/voice/asr.py',cfg['asr_model'],cfg['asr_language']])
 
     def transcribe(self,pcm):
         return self.request(struct.pack('!I',len(pcm))+pcm)
@@ -86,7 +86,7 @@ class Recognizer(PrivateWorker):
 
 class LocalCompletion(PrivateWorker):
     def __init__(self,root,cfg):
-        super().__init__([cfg['node'],root/'scripts/spoken_model.mjs',cfg['binding'],cfg['model']])
+        super().__init__([cfg['node'],root/'scripts/voice/model.mjs',cfg['binding'],cfg['model']])
 
     def answer(self,system,visitor,on_text=None):
         try:

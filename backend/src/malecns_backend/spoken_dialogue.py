@@ -136,7 +136,7 @@ class LocalMicrophone:
     """Only launched by explicit opt-in. The recorder sends PCM on a private pipe."""
     def __init__(self,root,cfg,dialogue):
         self.dialogue=dialogue
-        self.proc=subprocess.Popen([str(cfg['asr_python']),'-B',str(root/'scripts/spoken_microphone.py')],
+        self.proc=subprocess.Popen([str(cfg['asr_python']),'-B',str(root/'scripts/voice/microphone.py')],
                                    stdout=subprocess.PIPE,
                                    env={**{k:v for k,v in os.environ.items() if k in
                                           ('HOME','PATH','TMPDIR','LANG','LC_ALL')}, **offline_env()})

@@ -11,7 +11,7 @@
 | [backend/src/malecns_backend/](../backend/src/malecns_backend/) | `application.py` 装配运行模式和展台会话；`api/server.py` 统一校验请求；[api/routes/](../backend/src/malecns_backend/api/routes/) 按控制、媒体、向导和状态/事件流分派。 |
 | [src/malecns_lab/brain/](../src/malecns_lab/brain/) | 模型、稀疏参考图与生成身份。保留原始源码和 `malecns_lab` 导入名。 |
 | [src/malecns_lab/exhibit/](../src/malecns_lab/exhibit/) | 神经读出、会话与 Agent 逻辑、方向租约和执行协议。仿真与 PC2 可以不运行网页服务；`atlas_data/` 是浏览器和向导共用的同一份图谱。 |
-| [scripts/](../scripts/)、[deploy/](../deploy/) | 命令行、资源生成、仿真和部署入口；[run](../run) 是日常启动捷径。 |
+| [scripts/](../scripts/)、[deploy/](../deploy/) | 命令行、资源生成、仿真和部署入口；[scripts/voice/](../scripts/voice/) 存放语音识别、开发机采音和本地问答的内部脚本；[run](../run) 是日常启动捷径。 |
 | [assets/](../assets/)、[vendor/](../vendor/)、[licenses/](../licenses/) | 版本锁定的来源清单、原厂 SDK 快照和各自的许可。原始数据、派生参考图及运行记录仍在未入库的 `data/`、`runs/`。 |
 | [tests/](../tests/)、[specs/](../specs/) | 接口、领域行为与部署回归；已确定的产品和架构契约。 |
 
