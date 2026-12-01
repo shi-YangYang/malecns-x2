@@ -1,3 +1,4 @@
+import { t } from '../../shared/locale.js';
 import {cameraFrame, FaceRequestError} from '../../api/exhibit-client.js';
 import {message} from '../shared/message.js';
 
@@ -50,7 +51,7 @@ export function setupCockpit(post){
   let previewEpoch=0;
   let channel='',epoch=0,request,objectUrl,expiry,displayed=false;
   const video=$('previewFilm'), preview=$('facePreview'), image=$('camera'), standby=$('cameraOff');
-  const text=(el,t)=>{if(el.textContent!==t)el.textContent=t;};
+  const text=(el,value)=>{if(el.textContent!==t(value))el.textContent=value;};
   function closePreview(){
     ++previewEpoch;video.onerror=null;
     preview.hidden=true;video.pause();video.removeAttribute('src');video.removeAttribute('poster');video.load();
@@ -188,7 +189,7 @@ export function setupCockpit(post){
     if(newSession&&!preview.hidden)closePreview();
     const badge=$('readiness'), [tone, caption, detail]=connectionBadge(s, connected);
     if(badge.dataset.state!==tone)badge.dataset.state=tone;
-    if(badge.title!==detail)badge.title=detail;
+    if(badge.title!==t(detail))badge.title=detail;
     text(badge,caption);
     if(instance!==s.instance){mount();instance=s.instance;}
     session=s.session;syncKeys();

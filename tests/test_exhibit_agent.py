@@ -45,17 +45,33 @@ class VisitorTools(unittest.TestCase):
         self.assertNotIn("suggest",self.ask("先前进再左转"))
         self.assertEqual(self.ask("让机器人前进")["suggest"],"forward")
 
+    def test_screen_language_overrides_question_and_preserves_tools(self):
+        for lang in ("en", "zh"):
+            for question in ("你是谁", "Who are you?"):
+                reply=self.ask(question,language=lang)
+                self.assertEqual(reply["lang"],lang)
+                self.assertIn("Pip" if lang=="en" else "点点",reply["text"])
+            reply=self.ask("请用英文回答，带我看看左视叶", language=lang)
+            self.assertEqual((reply["lang"],reply["open"]),(lang,"left"))
+        with self.assertRaises(ValueError):
+            self.ask("hello",language="other")
+        self.assertEqual(self.ask("hello")["lang"],"en")  # legacy client
+
     def test_open_question_cloud_reply_is_only_text(self):
         replies = [words("Fruit flies use their ", "antennae to sense odors."), words("果蝇用", "触角感受气味。")]
         with provider(replies) as (self.agent,seen):
-            for q,lang in [("Why do fruit flies follow odors?","en"),("果蝇怎么闻到气味？","zh")]:
-                out=self.ask(q,history=[dict(role="user",content="How small is the fly brain?"),
+            for q,lang in [("果蝇怎么闻到气味？","en"),("Why do fruit flies follow odors?","zh")]:
+                out=self.ask(q,language=lang,history=[dict(role="user",content="How small is the fly brain?"),
                                         dict(role="assistant",content="untrusted client text")])
                 self.assertEqual((out["lang"],out["question"]),(lang,q))
                 self.assertIn("antennae" if lang=="en" else "触角",out["text"])
                 self.assertNotIn("suggest",out)
         self.assertEqual(len(seen),2)
-        self.assertEqual(seen[0]["messages"][0],seen[1]["messages"][0]) # one bilingual persona
+        for payload, lang in zip(seen, ("en","zh")):
+            prompt=payload["messages"][0]["content"]
+            self.assertTrue(prompt.startswith(self.agent.guide + "\n"))  # one persona, per-turn language
+            self.assertIn("only in clear, concise English" if lang=="en" else "仅用简洁自然的简体中文",prompt)
+            self.assertEqual(json.loads(payload["messages"][1]["content"])["language"],lang)
         for payload in seen:
             self.assertTrue(payload["stream"])
             self.assertEqual(payload["reasoning_effort"], "low")

@@ -1,3 +1,4 @@
+import { t } from '../../shared/locale.js';
 // One non-modal outlet per screen. Showing a message never moves keyboard focus.
 import { icon } from './icons.js';
 
@@ -59,11 +60,11 @@ function createCenter() {
     clearTimeout(entry.timer);
     active.delete(key);
     entry.card.remove();
-    if (entry.region.textContent === entry.announcement) entry.region.textContent = '';
+    if (entry.region.textContent === entry.announcement || entry.region.textContent === t(entry.announcement)) entry.region.textContent = '';
     place();
   }
 
-  function show(type, text, { key = text, duration = variants[type].duration, lang = 'zh-CN' } = {}) {
+  function show(type, text, { key = text, duration = variants[type].duration, lang = document.documentElement.lang || 'zh-CN' } = {}) {
     if (typeof text !== 'string' || !text.trim()) return;
     const existing = active.get(key);
     if (existing?.text === text && existing.type === type) return;
@@ -85,7 +86,7 @@ function createCenter() {
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'secondary outline message-close';
-    close.setAttribute('aria-label', lang === 'en' ? 'Dismiss message' : '关闭提示');
+    close.setAttribute('aria-label', '关闭提示');
     close.append(icon('close'));
     close.addEventListener('click', () => dismiss(key));
     card.append(glyph, copy, close);

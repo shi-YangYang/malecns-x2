@@ -1,3 +1,5 @@
+import { english } from '../../shared/locale-copy.js';
+import { t } from '../../shared/locale.js';
 /* The regional cloud uses source coordinates. Insets are individual portraits,
  * not measured arbor sizes at this scale. Connectivity stays separate from
  * the selected neuron's 3-D structure; neither is an activity animation. */
@@ -181,7 +183,7 @@ function drawRail(g,layout,tint){
   g.beginPath();g.strokeStyle=rgba(tint,.30);g.lineWidth=.85;
   if(v)line(g,main.w,0,main.w,h);else line(g,0,main.h,w,main.h);g.stroke();
   g.fillStyle=rgba(ice,.92);g.font='600 13px system-ui,sans-serif';g.textBaseline='middle';g.textAlign=v?'left':'center';
-  g.fillText(v?'相连神经元':'相连',v?main.w+12:21,v?16:main.h+layout.band/2);
+  g.fillText(t(v?'相连神经元':'相连'),v?main.w+12:21,v?16:main.h+layout.band/2);
 }
 function shapeBox(main){
   const px=clamp(main.w*.032,8,26),py=clamp(main.h*.035,6,21),top=main.h>132?22:8;
@@ -383,7 +385,7 @@ export function mountLensMap(host,scene,onPick){
         g.textBaseline='middle';
         if(!current && state!=='error'){
           g.textAlign='center';g.font='500 14px system-ui,sans-serif';g.fillStyle=rgba(ice,.91);
-          g.fillText(state==='loading'?'正在展开形态…':'尚无这颗神经元的形态',m.w*.5,m.h*.50);
+          g.fillText(t(state==='loading'?'正在展开形态…':'尚无这颗神经元的形态'),m.w*.5,m.h*.50);
         }
       }
     }
@@ -561,13 +563,13 @@ export function mountLensMap(host,scene,onPick){
     const selectable=ids.filter(i=>connected.has(i)).sort((a,b)=>scene.degree(b)-scene.degree(a)||scene.rows[a][0]-scene.rows[b][0]);
     const info=new Map(selectable.map(i=>{
       const id=String(scene.rows[i][0]),group=scene.groupName(i),name=scene.morph?.(i)?.type||group;
-      return [i,{id,name,terms:(name+' '+group+' 编号 '+id).normalize('NFKC').toLowerCase()}];
+      return [i,{id,name,terms:(name+' '+group+' '+english(group)+' ID 编号 '+id).normalize('NFKC').toLowerCase()}];
     }));
     const nodes=selectable.map(i=>{const {id,name,terms}=info.get(i);return {hit:{node:i},title:name,
       detail:'编号 '+id+' · '+scene.degree(i)+' 个相连神经元',search:terms};});
     const edges=connections.map(edge=>{
       const a=info.get(edge.a),b=info.get(edge.b),arrow=edge.both?' ↔ ':' → ',dir=edge.both?'双向':'单向';
-      return {hit:{edge},title:a.name+arrow+b.name,detail:dir+' · '+a.id+arrow+b.id,search:a.terms+' '+b.terms+' '+dir};
+      return {hit:{edge},title:a.name+arrow+b.name,detail:dir+' · '+a.id+arrow+b.id,search:a.terms+' '+b.terms+' '+dir+' '+english(dir).toLowerCase()};
     });
     return {nodes,edges,pick:pickFromDirectory};
   }

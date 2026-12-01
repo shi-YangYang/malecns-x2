@@ -38,7 +38,50 @@ const relay=note("视觉消息的第一站","复眼捕捉到明暗变化后，L1
 const kenyon=note("肯扬细胞：记住一种气味","两种不同的气味，会唤起蘑菇体里不同的小群细胞。肯扬细胞的这些活动组合，帮助果蝇记住气味和过去的经历。",memory);
 const mbon=note("闻到这个味道，要靠近吗？","闻到一种气味时，果蝇先前是找到了食物，还是吃了苦头？蘑菇体的输出细胞把与这些经历有关的消息传出去，影响果蝇靠近还是避开。",doi("记忆怎样影响选择","10.7554/eLife.04580"));
 
-export function guideFor({kind,region,group,type,cellClass,superclass,partners}={}){
+const notesEn = new Map([
+  [whole, ["How do the brain and legs work together?", "The optic lobes process what the eyes see. The central brain sits between them. A slender bundle below the brain links it to the ventral nerve cord.", "When a fly walks, cells in the cord combine signals from the brain and legs to help motor neurons coordinate each step."]],
+  [regions.vnc, ["How do six legs stay in step?", "When a fly lifts a leg, sensory cells report its new position. The ventral nerve cord combines those updates with signals from the brain."]],
+  [regions.left, ["A shadow on the left", "As a shadow passes, neighboring facets of the left eye go dark in sequence. Some cells respond to dimming, others to brightening. Together they give the fly clues about motion."]],
+  [regions.right, ["How does the right eye track motion?", "A bright edge lights up one facet and then the next. Cells in the right optic lobe use that timing to tell which way the edge moved."]],
+  [regions.central, ["How does a fly keep its bearings?", "A ring of cells acts like a compass. As the fly turns, the most active spot shifts around the ring.", "Another structure, the mushroom body, helps a familiar smell bring back a past experience."]],
+  [regions.projection, ["Which way do visual signals travel?", "Some cells carry signals from the optic lobes to the central brain. Others carry feedback in the opposite direction."]],
+  [exact.L1, ["L1 · Bright edges", "A moving white edge brightens part of a dark scene. L1 relays that change from photoreceptors to circuits that track bright edges."]],
+  [exact.L2, ["L2 · Dark edges", "A black ball crossing a white wall makes each patch darker as its leading edge arrives. L2 relays that change to cells that track dark edges."]],
+  [exact.Dm6, ["Dm6 · A return path", "In a layer called the medulla, Dm6 receives many signals from L2 and also sends signals back to L2."]],
+  [exact.Dm19, ["Dm19 · A branching path", "L2 supplies much of Dm19’s input. Dm19 sends signals along several paths, including to Tm2 and Dm6."]],
+  [exact.PS138, ["PS138 · Linking brain regions", "Its branches reach several areas at the back of the central brain, including the superior posterior slope. There they exchange signals with other cells."]],
+  [exact.LT83, ["LT83 · Beyond the optic lobe", "LT83 receives most of its input in the lobula, part of the optic lobe, and passes signals to cells in the central brain."]],
+  [exact.LPLC2, ["Is something coming closer?", "A dark dot grows, its edges expanding outward. LPLC2 responds more strongly to this approaching shape than to an object passing across the eye."]],
+  [exact.LC10a, ["Tracking a small target", "LC10a responds to small moving objects such as another fly. Its response is stronger when a male fly follows a female."]],
+  [photo, ["How does an eye detect light?", "When a leaf blocks the light, less reaches each facet. R1–R6 photoreceptors turn that change into electrical signals for the next cells."]],
+  [relay, ["The first visual relay", "L1 and L2 receive changes in brightness from the eye. L1 circuits track moving bright edges; L2 circuits track dark edges."]],
+  [kenyon, ["Kenyon cells · Remembering a scent", "Different smells activate different small groups of Kenyon cells in the mushroom body. These patterns help the fly associate a scent with past experience."]],
+  [mbon, ["Follow a scent or avoid it?", "Did this smell lead to food or to trouble? Mushroom body output cells carry signals about past experience that influence the fly’s choice."]],
+]);
+
+export function guideFor(context={}, lang="zh"){
+  const result=fieldNote(context);
+  if(lang!=="en")return result;
+  const known=notesEn.get(result);
+  if(known)return {...result,title:known[0],paragraphs:known.slice(1)};
+  const {type,group,superclass,cellClass,partners}=context;
+  const who=type?type+" cells":"These cells", cls=superclass||cellClass;
+  let title,body;
+  if(/^T[45][abcd]$/.test(type)){
+    title=type+" · Which way is it moving?";
+    body=type+" responds most strongly when a "+(type[1]==="4"?"bright":"dark")+" edge moves in a particular direction. Reverse the motion and the response changes.";
+  }else if(group===7&&superclass==="vnc_motor"){title="Signals to muscles";body=who+" carry motor signals from the ventral nerve cord to muscles.";}
+  else if(group===7){title="Inside the ventral nerve cord";body=who+" exchange signals with nearby cells and cells in other segments of the cord.";}
+  else if(group===2&&cls==="visual_centrifugal"){title="Feedback to the optic lobe";body=who+" carry feedback from the central brain to the optic lobe.";}
+  else if(group===2&&cls==="visual_projection"){title="From eye to central brain";body=who+" carry signals processed in the optic lobe to the central brain.";}
+  else if(group===2){title="Linking the optic lobe and brain";body=who+" have branches linking the optic lobe and central brain.";}
+  else if(group===1){title="Inside the optic lobe";body=who+" connect mainly within the optic lobe, where cells process changes in brightness.";}
+  else if(group===0){title="Inside the central brain";body=who+" connect mainly within the central brain. Their branches exchange signals with nearby and distant neurons.";}
+  else {title="How do neurons communicate?";body="Neurons pass signals at junctions called synapses. One cell sends a signal and another receives it.";}
+  return {...result,title,paragraphs:[body,partners].filter(Boolean)};
+}
+
+function fieldNote({kind,region,group,type,cellClass,superclass,partners}={}){
   if(kind==="region")return Object.hasOwn(regions,region)?regions[region]:whole;
   if(kind!=="cell")return whole;
   const t=typeof type==="string"?type.trim():"";

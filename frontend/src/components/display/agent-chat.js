@@ -1,3 +1,4 @@
+import { getLocale } from '../../shared/locale.js';
 // Only the display owns a composer. View navigation and action suggestions are distinct.
 import { AgentBusyError, AgentContextResetError } from '../../api/agent-stream.js';
 import { historyWindow, tabContext } from './chat-history.js';
@@ -6,7 +7,6 @@ const $ = id => document.getElementById(id);
 const newSession = () => crypto.randomUUID().replaceAll('-', '');
 const idleMs = 180000;
 const regions = {left:'左视叶', right:'右视叶', central:'中央脑', vnc:'腹神经索'};
-const englishRegions = {left:'left optic lobe', right:'right optic lobe', central:'central brain', vnc:'ventral nerve cord'};
 
 function bindComposer(form, {state, ask, beforeEdit, onEdit}) {
   const input = $('agentPrompt'), send = $('agentSend'), reset = $('agentReset');
@@ -192,15 +192,14 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
     pin.click(); return lens.open;
   }
   function links(reply, r, canOpen) {
-    const en = r.lang === 'en';
     const cells = r.cell ? [r.cell] : (Array.isArray(r.cells) ? r.cells : []);
     for (const cell of cells) {
       if (!/^[1-9]\d{0,15}$/.test(cell?.id)) continue;
-      reply.addAction((en ? 'Open ' : '打开 ') + (cell.type ? cell.type + ' · ' : '') + cell.id, () => openNeuron(cell.id));
+      reply.addAction('打开 ' + (cell.type ? cell.type + ' · ' : '') + cell.id, () => openNeuron(cell.id));
     }
     if (r.cell && canOpen()) openNeuron(r.cell.id);
     if (Object.hasOwn(regions, r.topic)) {
-      reply.addAction(en ? 'Explore the ' + englishRegions[r.topic] : '探索' + regions[r.topic], () => openRegion(r.topic));
+      reply.addAction('探索' + regions[r.topic], () => openRegion(r.topic));
       if (r.open === r.topic && canOpen()) openRegion(r.topic);
     }
   }
@@ -272,20 +271,21 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
     const id = 'chat-' + key, atView = origin;
     const turn = {id, controller:new AbortController(), edits:composer.revision(), draft};
     const {signal} = turn.controller;
-    const enGuess = /[a-z]/i.test(text) && !/[\u3400-\u9fff]/.test(text);
+    const language = getLocale();
+    const english = language === 'en';
     current = turn; composer.sync();
     try {
       const reply = begin(id, text);
       if (!reply || current !== turn) return;
       sessionUsed = true; save();
       if (draft !== null) composer.setDraft('');
-      if (enGuess) { reply.setLanguage(true); reply.waiting('Thinking'); }
-      if (attached?.state === 'working') reply.waiting(enGuess ? 'Checking the exhibit' : '正在确认');
+      reply.setLanguage(english);
+      if (attached?.state === 'working') reply.waiting('正在确认');
       if (attached?.partial) write(id, attached.partial);
       const receive = frame => {
         if (current !== turn || !reply.group.isConnected) return;
         if (frame.type === 'delta') write(id, frame.text);
-        else if (frame.state === 'working') reply.waiting(enGuess ? 'Checking the exhibit' : '正在确认');
+        else if (frame.state === 'working') reply.waiting('正在确认');
       };
       let r;
       if (attached) {
@@ -293,7 +293,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
       } else {
         const observed = observation();
         if (observed.round === forgottenRound) { observed.round = null; observed.windows = 0; }
-        r = await stream({turn:key, session, ...(history ? {resumable:true} : {}), text, topic, view, focus, ...observed}, receive, signal);
+        r = await stream({turn:key, session, language, ...(history ? {resumable:true} : {}), text, topic, view, focus, ...observed}, receive, signal);
       }
       if (current !== turn || !reply.group.isConnected) return;
       rememberReply(r, atView);
@@ -309,17 +309,17 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
         detach(true); retryRead(); return; // Only reads are retried.
       }
       restoreDraft(retryDraft ?? turn);
-      const notice = {key:'chat', lang:enGuess ? 'en' : 'zh-CN'};
+      const notice = {key:'chat'};
       if (e instanceof AgentContextResetError) {
         current = null; reset(true, true); armIdle();
-        message.info(enGuess ? 'The context was cleared. Please ask again.' : '上下文已清空，请重新提问。', notice);
+        message.info('上下文已清空，请重新提问。', notice);
       } else {
         discard(id);
         if (e instanceof AgentBusyError) {
-          message.info(enGuess ? 'Pip is finishing a reply. Try again in a moment.' : '点点还在回复上一条消息，请稍后再发。', notice);
+          message.info('点点还在回复上一条消息，请稍后再发。', notice);
           if (history) { current = null; pending = retryDraft = null; save(); retryRead(); }
         } else
-          message.error(enGuess ? 'No reply from Pip. Please try again.' : '点点暂时没能回复，请稍后再问。', notice);
+          message.error('点点暂时没能回复，请稍后再问。', notice);
       }
     } finally {
       if (current === turn) { current = null; failures = 0; pending = retryDraft = null; save(); armIdle(); composer.sync(); }

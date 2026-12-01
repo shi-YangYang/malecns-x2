@@ -21,7 +21,9 @@
     "components/shared/credits-dialog.js",
     "components/shared/icons.js",
     "components/shared/message.js",
-    "shared/dom.js"
+    "shared/dom.js",
+    "shared/locale.js",
+    "shared/locale-copy.js"
   ],
   "aliases": {
     "agent-chat.js": "components/display/agent-chat.js",

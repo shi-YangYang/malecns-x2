@@ -1,3 +1,5 @@
+import { getLocale } from '../../shared/locale.js';
+import { english } from '../../shared/locale-copy.js';
 // A turn owns one response slot: the wait indicator, streamed text and final
 // text occupy the same place. Action links are never mixed into the sentence.
 function createTurnView(template, id, question, live, visitor) {
@@ -5,7 +7,9 @@ function createTurnView(template, id, question, live, visitor) {
   group.dataset.requestId = id;
   group.toggleAttribute('data-arriving', live);
   const user = group.querySelector('[data-role="user"]');
-  user.querySelector('.chat-message').textContent = question;
+  const bubble = user.querySelector('.chat-message');
+  if (visitor) bubble.dataset.verbatim = '';
+  bubble.textContent = question;
   const avatar = group.querySelector('.pip-avatar');
   const author = group.querySelector('.guide-by');
   const waiting = group.querySelector('.chat-pending');
@@ -22,10 +26,7 @@ function createTurnView(template, id, question, live, visitor) {
   return {
     group, visible, spoken,
     setLanguage(english) {
-      group.lang = english ? 'en' : 'zh-CN';
-      user.querySelector('.chat-by').textContent = english ? 'You' : '你';
-      author.textContent = english ? 'Fruit fly · Pip' : '果蝇 · 点点';
-      avatar.setAttribute('aria-label', english ? 'Pip' : '点点');
+      ink.lang = spoken.lang = english ? 'en' : 'zh-CN';
     },
     waiting(label) {
       if (!waiting.hidden) waitLabel.textContent = label;
@@ -65,7 +66,7 @@ export function createActivityFeed(chat, labelFor) {
     const follow = atChatEnd(), action = labelFor(cue);
     const question = prompt ?? (action ? '发出指令【' + action + '】' : '发出动作指令');
     const view = createTurnView(template, id, question, live, prompt !== null);
-    turns.set(id, {view, seen: new Set(), pending: [], awaitingReply: prompt !== null});
+    turns.set(id, {view, language:getLocale(), seen: new Set(), pending: [], awaitingReply: prompt !== null});
     welcome.hidden = true;
     chat.insertBefore(view.group, before);
     if (prompt === null) trimHistory();
@@ -99,7 +100,7 @@ export function createActivityFeed(chat, labelFor) {
     if (turn.seen.has(key)) return;
     // A separate narration event is a new paragraph in the same turn;
     // provider deltas in writeReply are fragments, never paragraph boundaries.
-    const phrase = turn.seen.size ? '\n\n' + part.text : part.text;
+    const phrase = (turn.seen.size ? '\n\n' : '') + (turn.language === 'en' ? english(part.text) : part.text);
     turn.seen.add(key);
     turn.view.spoken.append(document.createTextNode(phrase));
     turn.pending.push(...phrase);

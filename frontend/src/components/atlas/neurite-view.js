@@ -1,3 +1,4 @@
+import { t } from '../../shared/locale.js';
 /* Draw only edges present in the selected body's traced SWC. Coordinates,
  * radii, and any annotated soma travel through one isotropic camera.
  * The automatic opening angle is a framing choice, not an anatomical axis. */
@@ -97,7 +98,7 @@ function somaTag(g,x,y,rad,box,ink){
   g.lineWidth=.85;g.strokeStyle=rgb(mix(ink,[132,163,168],.60));g.beginPath();g.moveTo(x+dx*rad/len,y+dy*rad/len);g.lineTo(X,Y);g.stroke();
   g.font='500 12px system-ui,sans-serif';g.textAlign='center';g.textBaseline='middle';
   g.fillStyle='#0b131aee';g.fillRect(X-17,Y-9,34,18);g.strokeStyle='#43565d';g.strokeRect(X-17,Y-9,34,18);
-  g.fillStyle='#edf6f5';g.fillText('胞体',X,Y);
+  g.fillStyle='#edf6f5';g.fillText(t('胞体'),X,Y);
 }
 // A projected conical strip with rounded section ends. The two end radii
 // remain independent: a thick branch tapering into a twig is not a capsule

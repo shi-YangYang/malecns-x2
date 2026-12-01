@@ -1,6 +1,7 @@
 /* Read-only atlas navigation. Every member and every step to a partner refers
  * to a row/index pair in the same atlas that is on the large display. */
 import {mountLensMap} from "./lens-map.js";
+import {getLocale} from '../../shared/locale.js';
 import {guideFor} from "./atlas-guide.js";
 
 const regions={
@@ -43,7 +44,7 @@ function createHelp(scene,win,context,settle){
   }
   function refresh(){
     if(!trigger)return;
-    const c=context(trigger===whole),info=guideFor(c);
+    const c=context(trigger===whole),info=guideFor(c,getLocale());
     title.textContent=info.title;text.replaceChildren(...info.paragraphs.map(p=>element("p","",p)));
     dialog.style.setProperty("--lens-accent",c.accent);
     if(dialog.open)place();
@@ -195,7 +196,12 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
         if(a===i&&b!==i&&forms.get(b)?.type)outgoing.add(forms.get(b).type);
       }
       const from=[...incoming].slice(0,2).join("、"),to=[...outgoing].slice(0,2).join("、");
-      if(from&&to)partners="它从 "+from+" 接收消息，也把消息传给 "+to+"。";
+      if(getLocale()==="en"){
+        const list=s=>s.replaceAll("、",", ");
+        if(from&&to)partners="It receives signals from "+list(from)+" and sends signals to "+list(to)+".";
+        else if(from)partners="Its inputs include "+list(from)+".";
+        else if(to)partners="Its outputs include "+list(to)+".";
+      }else if(from&&to)partners="它从 "+from+" 接收消息，也把消息传给 "+to+"。";
       else if(from)partners="给它传来消息的伙伴中，有 "+from+"。";
       else if(to)partners="它把消息传给其他细胞，其中就有 "+to+"。";
     }
@@ -210,7 +216,8 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     for(const [k,b] of buttons){
       const [px,py]=project(centers[k],view,tmp);
       const side=px<cx?-1:1, w=view.width;
-      const x=norm(px+(k==="central"?0:k==="vnc"?norm(w*.055,12,55):side*norm(w*.046,8,44)),46,w-46);
+      const margin=getLocale()==="en"?Math.min(w/2,89):46;
+      const x=norm(px+(k==="central"?0:k==="vnc"?norm(w*.055,12,55):side*norm(w*.046,8,44)),margin,w-margin);
       let y=norm(py+(k==="central"?-1:k==="vnc"?.25:.65)*norm(view.height*.075,17,45),24,view.height-24);
       // Keep all region targets reachable even in a perfectly side-on view.
       for(const p of last)if(Math.abs(p.x-x)<82 && Math.abs(p.y-y)<42){
@@ -399,9 +406,11 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     if(stack.at(-1)?.k!==k)return false;
     selectCell(i,at);return stack.at(-1)?.i===i;
   }
+  const relabel=()=>{active?.refresh();help.refresh();if(lastView)update(lastView);};
+  window.addEventListener('exhibit:language',relabel);
   return {update,openRegion,openCell,vncSignal(on){buttons.get("vnc").classList.toggle("has-spikes",on);},formsChanged(){if(active){active.refresh();describeHeader(stack.at(-1));}help.refresh();},
     get isOpen(){return !!stack.length;},destroy(){
-    finder.destroy();help.destroy();stopped();active?.dispose();mark?.remove();pins.replaceChildren();scene.classList.remove("lens-open");pins.inert=canvas.inert=false;if(root.open)root.close();
+    window.removeEventListener("exhibit:language",relabel);finder.destroy();help.destroy();stopped();active?.dispose();mark?.remove();pins.replaceChildren();scene.classList.remove("lens-open");pins.inert=canvas.inert=false;if(root.open)root.close();
     backButton.removeEventListener("click",back);closeButton.removeEventListener("click",close);shade.removeEventListener("click",close);
     pins.removeEventListener("click",pinKey);root.removeEventListener("keydown",escapeLens);root.removeEventListener("cancel",escapeLens);
     root.removeEventListener("pointerdown",pressInLens,true);root.removeEventListener("click",ignoreOpeningTap,true);

@@ -127,9 +127,13 @@ class VisitorAgent:
         self.engine=GuideGraph(self)
 
     def _completion(self, context, **options):
+        # Per request: keep the exhibit persona and shared memory, never mutate the guide.
+        language_rule = ("Reply only in clear, concise English, even to Chinese questions."
+                         if context["language"] == "en" else "本轮仅用简洁自然的简体中文回答，即使访客使用英文。")
+        guide = self.guide + "\n" + language_rule
         if self.local_model is not None:
-            return self.local_model.answer(self.guide, context, options.get('on_text'))
-        return complete(self.url, self.model, self.key, self.guide, context, **options)
+            return self.local_model.answer(guide, context, options.get('on_text'))
+        return complete(self.url, self.model, self.key, guide, context, **options)
 
     def conversation(self, ctx):
         if self.slot.acquire(blocking=False):
@@ -153,7 +157,10 @@ class VisitorAgent:
     def reply(self,body,state,*,on_text=None,memory=None):
         raw=body.get("text")
         if not isinstance(raw,str) or not raw.strip(): raise ValueError("请输入问题")
-        raw=raw.strip(); lang=_reply_language(raw,memory)
+        raw=raw.strip()
+        lang=body.get("language")
+        if lang is None: lang=_reply_language(raw,memory)  # voice and legacy clients
+        elif lang not in ("zh","en"): raise ValueError("Unsupported display language")
         t=lambda cn,en:choose(lang,cn,en)
         # Ask in one language and request the other without changing topic detection.
         q=re.sub(r"(?:请?用(?:英语|英文|中文|简体中文|汉语)(?:回答|解释|回复|说)?|(?:please )?(?:answer|reply|respond|explain) in (?:english|chinese))\s*[：:,，]?\s*","",normal(raw)).strip(" ,，。.!?！？:：")

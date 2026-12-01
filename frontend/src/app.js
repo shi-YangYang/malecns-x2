@@ -1,3 +1,4 @@
+import { mountLocale } from './shared/locale.js';
 import { $, show, text } from './shared/dom.js';
 import { createExhibitClient } from './api/exhibit-client.js';
 import { watchExhibitEvents } from './api/exhibit-events.js';
@@ -11,6 +12,7 @@ import { mountIcons } from './components/shared/icons.js';
 import { mountCredits } from './components/shared/credits-dialog.js';
 import { message } from './components/shared/message.js';
 
+mountLocale();
 mountIcons();
 mountCredits();
 message.mount();
