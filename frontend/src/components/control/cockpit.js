@@ -84,12 +84,13 @@ const $=id=>document.getElementById(id);
 export function setupCockpit(post,onBusyChange){
   if(!$('camera'))return null;
   let state,online=false,available=false,instance,session,tab='gestures',faceEpoch=0,faceBusy=false;
-  let previewEpoch=0, motionBusy=false, clipTimer;
+  const faceClipMs=3000;
+  let previewEpoch=0, motionBusy=false, clipTimer, previewTimer;
   let channel='',epoch=0,request,objectUrl,expiry,discard,recovered,displayed=false;
   const video=$('previewFilm'), preview=$('facePreview'), image=$('camera'), standby=$('cameraOff');
   const text=(el,value)=>{if(el.textContent!==t(value))el.textContent=value;};
   function closePreview(){
-    ++previewEpoch;video.onerror=null;
+    ++previewEpoch;clearTimeout(previewTimer);video.onended=video.onerror=null;
     preview.hidden=true;video.pause();video.removeAttribute('src');video.removeAttribute('poster');video.load();
     message.dismiss('face-preview');
   }
@@ -112,11 +113,15 @@ export function setupCockpit(post,onBusyChange){
     text($('previewTitle'), '表情预览 · ' + item.label);
     video.poster = asset + '.png';
     preview.hidden = false;
-    // Keep the poster visible if the kiosk cannot decode or autoplay this clip.
+    const finish=()=>{if(ticket===previewEpoch)closePreview();};
+    function closeAfter(ms){clearTimeout(previewTimer);previewTimer=setTimeout(finish,ms);}
+    // Prefer the real end of playback; stalled media may never emit ended or error.
+    video.onended=()=>{if(video.ended)finish();};
+    closeAfter(2*faceClipMs);
     function stillFrame() {
-      if (ticket !== previewEpoch) return;
-      ++previewEpoch;
-      video.onerror = null;
+      if (ticket !== previewEpoch || !video.hasAttribute('src')) return;
+      video.onended=video.onerror=null;
+      closeAfter(faceClipMs);
       video.removeAttribute('src');
       video.load();
       message.info('动画暂不可播放，已显示表情图。', {key:'face-preview'});
@@ -142,8 +147,8 @@ export function setupCockpit(post,onBusyChange){
       if (ticket !== faceEpoch) return;
       if (reply?.status !== (real?'accepted':'preview')) throw new FaceRequestError();
       playing=true;
-      clipTimer=setTimeout(()=>{if(ticket===faceEpoch){faceBusy=false;syncKeys();onBusyChange();}},3000);
-      playPreview(item);
+      clipTimer=setTimeout(()=>{if(ticket===faceEpoch){faceBusy=false;syncKeys();onBusyChange();}},faceClipMs);
+      if(tab==='faces')playPreview(item);
       if (real && reply.speech_accepted===false) message.info('表情已接收，语音未确认。',{key:'face'});
       else if (real) message.success('头屏已接收「' + item.label + '」。', {key:'face'});
     } catch (error) {
