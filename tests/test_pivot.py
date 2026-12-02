@@ -3,7 +3,7 @@ import math
 from types import SimpleNamespace as NS
 import unittest
 
-from malecns_lab.exhibit.joystick import HeldStick
+from malecns_lab.exhibit.joystick import DriveStick, HeldStick
 from malecns_lab.exhibit.pivot import HeldPivot
 from scripts.sim_base import held_sim_target
 
@@ -49,20 +49,33 @@ class StickLimits(unittest.TestCase):
         for key,entry,full in (("left",.25,1.),("right",-.25,-1.),
                                ("forward",.20,.8),("backward",-.20,-1.)):
             with self.subTest(key=key):
-                s=HeldStick(key,m)
+                s=DriveStick(key,m); axis=s.axes[0]
                 core=NS(state="CLAIMING",mc=NS(mode="STAND_DEFAULT", action_status=100),
                         odom=NS(received=0.),_active_reason=lambda now:None,ready_reason=lambda now:None)
                 for t in (0.,.1,.2,.3):
                     core.odom.received=t
-                    self.assertEqual(held_sim_target(core,s,(t,m),t,0.),s.vector(entry))
+                    self.assertEqual(held_sim_target(core,s,(t,m),t,0.,0.),axis.vector(entry))
                 core.state="FORWARD";core.mc.mode="LOCOMOTION_DEFAULT"
                 for i in range(61):
                     t=.4+i/50;core.odom.received=t
-                    cmd=held_sim_target(core,s,(t,m),t,i/50*.4)
+                    cmd=held_sim_target(core,s,(t,m),t,axis.sign*i/50*.4,axis.sign*i/50*.4)
                     expected=entry+(full-entry)*min(i/50,1.)
-                    for a,b in zip(cmd,s.vector(expected)):self.assertAlmostEqual(a,b)
+                    for a,b in zip(cmd,axis.vector(expected)):self.assertAlmostEqual(a,b)
                 core._active_reason=lambda now:"ownership_lost"
-                with self.assertRaises(RuntimeError):held_sim_target(core,s,(t,m),t,2.)
+                with self.assertRaises(RuntimeError):held_sim_target(core,s,(t,m),t,2.,2.)
+
+    def test_arc_axes_have_independent_bounds_and_a_stall_ends_both(self):
+        for v,sv in (("forward",1),("backward",-1)):
+            for w,sw in (("left",1),("right",-1)):
+                m=status(); stick=DriveStick(v+"_"+w,m)
+                self.assertEqual(stick.target(0.,(0.,m),0.,True,0.,0.),(.2*sv,0.,.25*sw))
+                self.assertFalse(stick.measured(.2*sv,0.))
+                self.assertTrue(stick.measured(.2*sv,.3*sw))
+                for i in range(1,20):
+                    t=i*.1
+                    self.assertIsNotNone(stick.target(t,(t,m),t,True,t*sv,0.))
+                self.assertIsNone(stick.target(2.,(2.,m),2.,True,2.*sv,0.))
+        with self.assertRaises(ValueError): DriveStick("forward_left",status(angular=(0.,.1)))
 
     def test_stall_wrong_way_or_wobble_cannot_charge_full_stick_or_restart(self):
         m=status()

@@ -62,6 +62,7 @@ def local_http(app):
 def media_app(sid,media,root):
     app=object.__new__(LiveExhibit)
     app.cv=threading.Condition();app.media=media;app.mode="real"
+    app.active=app.change=None;app._event=Mock()
     app.state={"session":sid,"sim":"ready","halted":False,"brain":"ready"}
     app.closing=threading.Event();app.proc=NS(poll=lambda:None);app.simroot=Path(root)
     app._robot_status=lambda *_:("ready",None,False)
@@ -174,9 +175,10 @@ class MediaTests(unittest.TestCase):
                     if not config: self.assertFalse(Path(local_socket(sid)).exists())
 
     def test_local_preview_clip_ranges_and_real_negative_receipt(self):
-        app=object.__new__(LiveExhibit);app.mode="dev"
+        app=media_app(None,None,".");app.mode="dev"
         with local_http(app) as http:
             for key in FACES:
+                with app.cv, patch("time.monotonic",return_value=float("inf")):app._expire_face()
                 response=http("POST","/api/face",{"face":key})
                 self.assertEqual(json.loads(response[2]),{"status":"preview"})
                 status,h,b=http("GET",f"/static/faces/{key}.mp4",headers={"Range":"bytes=4-7"})
@@ -220,6 +222,7 @@ class MediaTests(unittest.TestCase):
                 media.request.assert_not_called()
                 app.state["sim"]="ready"
                 for receipt in (False,None,True):
+                    with app.cv, patch("time.monotonic",return_value=float("inf")):app._expire_face()
                     media.request.reset_mock(); media.request.return_value=receipt
                     result=face(sid)
                     expected=(200,{"status":"accepted"}) if receipt else (409,{"error":"没收到播放回执，请先看一下机器人头屏。"})

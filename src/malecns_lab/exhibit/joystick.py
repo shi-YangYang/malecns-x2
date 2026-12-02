@@ -84,3 +84,37 @@ class HeldStick:
 
     def vector(self, rate, trim=0.):
         return (0., 0., rate) if self.turn else (rate, 0., trim)
+
+
+class DriveStick:
+    """One dead-man grip, with independent limits, progress and ramp for each selected axis."""
+    def __init__(self, key, msg):
+        from .drive import CHORDS
+        self.axes = tuple(HeldStick(k, msg) for k in CHORDS.get(key, (key,)))
+        self.arc = len(self.axes) == 2
+        self.straight = not self.arc and not self.axes[0].turn
+
+    def measured(self, distance, yaw):
+        return all(s.sign * (yaw if s.turn else distance) > s.checkpoint for s in self.axes)
+
+    def target(self, now, sensor, stamp, walking, distance, yaw, trim=0.):
+        linear, angular = 0., trim
+        for s in self.axes:
+            rate = s.command(now, sensor, stamp, walking=walking,
+                             progress=s.sign * (yaw if s.turn else distance))
+            if rate is None:
+                return None  # A stall on either axis ends the entire grip.
+            if s.turn: angular = rate
+            else: linear = rate
+        return linear, 0., angular
+
+
+class BodyTravel:
+    """Signed longitudinal distance along a curved path, not its projection on the starting heading."""
+    def __init__(self, xy):
+        self.xy, self.distance = xy[:2], 0.
+
+    def sample(self, xy, axis):
+        self.distance += sum((v-p)*a for v,p,a in zip(xy[:2], self.xy, axis))
+        self.xy = xy[:2]
+        return self.distance

@@ -15,7 +15,7 @@ import time
 import uuid
 
 from .codec import observe_action
-from .drive import (DIRECTIONS, Grip, DirectionChange, HEADING_GUARD, TURN_STALLED, LINEAR_STALLED,
+from .drive import (CHORDS, DIRECTIONS, Grip, DirectionChange, HEADING_GUARD, TURN_STALLED, LINEAR_STALLED,
                     LEASE_SECONDS, SWITCH_WINDOW, heading_tripped, stall_reason)
 from .handoff import HANDSET_TAKEOVER
 from .media import FACES, MediaClient
@@ -54,6 +54,7 @@ class LiveExhibit:
         self.pc2_client=Path(pc2_client).resolve() if pc2_client is not None else None
         if self.pc2_client and self.environment!="production": raise ValueError("无线 PC2 仅用于显式生产连接")
         self.media = MediaClient(self.pc2_client) if mode=="real" else None
+        self.face_until=0.
         self.press_pc2=None
         self.rearm_generation=0
         self.stop_marker = "sim-stop" if mode=="dev" else "stop"
@@ -69,7 +70,7 @@ class LiveExhibit:
         self.seen = {}
         self.seq = 0
         self.state = dict(instance=uuid.uuid4().hex, mode=mode, environment=self.environment, brain="warming", sim="off", halted=False,
-                          current=None, messages=[], graph=None, session=None, sim_error=None,
+                          current=None, messages=[], graph=None, session=None, sim_error=None, face_busy=False,
                           faces=[dict(key=k,label=v) for k,v in FACES.items()],
                           catalog=MENU)
         if self.pc2_client: self.state["wireless_connected"]=False
@@ -111,7 +112,7 @@ class LiveExhibit:
                         **deepcopy(self.state))
 
     def _suggestion_key(self, cue, link=None):
-        if self.active or self.state["halted"] or cue not in {r["key"] for r in self.state["catalog"]}:
+        if self.state.get("face_busy") or self.active or self.state["halted"] or cue not in {r["key"] for r in self.state["catalog"]}:
             return None
         if link is None: link = self._robot_frame() if self.mode=="real" and self.simroot else {}
         if not self._available(link) or (self.mode=="real" and cue in PRESETS and not self._robot_status(link)[2]):
@@ -297,6 +298,7 @@ class LiveExhibit:
                 if self.closing.is_set(): return
                 self._expire_drive()
                 self._tick_sim_demo()
+                self._expire_face()
                 item = self.state.get("suggestion")
                 if item and (time.monotonic()>=self.suggestion_until or
                              self._suggestion_key(item["cue"])!=self.suggestion_source):
@@ -347,7 +349,8 @@ class LiveExhibit:
         return report if (report and 0<=time.monotonic()-report["t"]<1
                           and report["handset_generation"]>=self.rearm_generation and
                           (not report.get("next_only") or report["next_only"] in
-                           (self.active,self.change.rid if self.change else None))) else {}
+                           (self.active,self.change.rid if self.change else None,
+                            self.issued_change if self.change else None))) else {}
 
     def _robot_frame(self):
         return self._motion_frame(self._robot_report())
@@ -416,23 +419,32 @@ class LiveExhibit:
             raise ValueError("无效的换向请求")
         old=(previous.get("id"),previous.get("grip")); now=time.monotonic()
         link=self._robot_frame() if self.mode=="real" and self.simroot else {}
-        if not self.active:
-            if (self.change or not self.last_direction or self.last_direction[:2]!=old or now>=self.last_direction[-1] or
-                    not self._same_link(*self.last_direction[2:5],link)):
-                raise Unavailable("上次按压已结束，请重新按键")
-            return self.submit(cue,rid,grip=key)
-        # If three keys are tapped faster than a network round trip, a middle
-        # key with no positive lease has never been handed to the executor.
-        # Only its private grip may replace it, on the same still-active segment.
+        # A multi-touch edit can replace a nominated grip before its worker
+        # starts. Only the holder of that private grip can nominate again.
         p=self.change
-        if (self.grip and p and not p.grip.seq and not self.issued_change and old==(p.rid,p.grip.key)
+        replacement=False
+        if (p and old==(p.rid,p.grip.key)
                 and self._same_link(p.session,p.generation,p.peer,link)):
+            parent=p.previous
             self._drop_change()
+            replacement=True
+        elif (self.unstarted_key and self.unstarted_key[:2]==old and now<self.unstarted_key[3]):
+            parent=self.unstarted_key[2]
+            replacement=True
+        if not self.active:
+            last=self.last_direction
+            if (self.change or not last or now>=last[-1] or
+                    not (last[:2]==old or replacement and last[0]==parent) or not self._same_link(*last[2:5],link)):
+                raise Unavailable("上次按压已结束，请重新按键")
+            if replacement and self.issued_change and link.get("next_only"):
+                self.seen[rid]=cue
+                self.change=DirectionChange(last[0],rid,cue,Grip(key,now+LEASE_SECONDS),*last[2:5],now+SWITCH_WINDOW)
+                self.unstarted_key=None
+                return True
+            return self.submit(cue,rid,grip=key)
+        if replacement and self.grip and parent==self.active:
             old=self.active,self.grip.key
-        elif (self.grip and self.unstarted_key and self.unstarted_key[:2]==old and
-              self.unstarted_key[2]==self.active and now<self.unstarted_key[3]):
-            old=self.active,self.grip.key
-        if (not self.grip or old!=(self.active,self.grip.key) or rid==self.active or self.change or self.issued_change
+        if (not self.grip or old!=(self.active,self.grip.key) or rid==self.active or self.change or (self.issued_change and not replacement)
                 or self.grip.ended not in (None,"release") or self.grip.ended=="release" and
                 self.state["current"].get("input_cause") not in NORMAL_RELEASES or
                 not self._same_link(self.state["session"],self.press_generation,self.press_pc2,link)):
@@ -452,9 +464,13 @@ class LiveExhibit:
         if not self._same_link(p.session,p.generation,p.peer,link):
             self._drop_change();return
         if self.active==p.previous:
+            # A receipt already in flight must keep its original ticket. A
+            # superseding contact may still start, but not on that warm ticket.
+            if self.issued_change not in (None,p.rid): return
             self.issued_change=p.rid
             atomic(self.case/"next-grip.json",dict(previous=p.previous,next=p.rid,until=min(p.grip.until,p.deadline)))
         elif self.active is None:
+            if link.get("next_only") not in (None,p.rid): return
             self.change=None
             self._start_round(p.cue,p.rid,p.grip,link)
 
@@ -484,7 +500,7 @@ class LiveExhibit:
             if self.change and (rid,key)==(self.change.rid,self.change.grip.key):
                 p=self.change
                 self._drop_change()
-                if not p.grip.seq and isinstance(cause,str) and cause in NORMAL_RELEASES and self.active==p.previous:
+                if isinstance(cause,str) and cause in NORMAL_RELEASES and self.active in (None,p.previous):
                     self.unstarted_key=(rid,key,p.previous,min(p.grip.until,p.deadline))
                 return True
             if rid!=self.active or not self.grip or self.grip.key!=key: return False
@@ -495,6 +511,7 @@ class LiveExhibit:
     def submit_from_panel(self,session,cue,rid,*,previous=None,**kwargs):
         with self.cv:
             if not session or session!=self.state["session"]: raise Unavailable("连接已更新，请重新点选动作")
+            if self.state.get("face_busy"): raise Unavailable("表情播放中，请稍后再试。")
             if previous is not None:
                 if kwargs.get("suggestion") is not None: raise ValueError("建议不能接续方向")
                 if rid in self.seen:
@@ -518,7 +535,7 @@ class LiveExhibit:
                 if (not item or item["id"]!=suggestion or item["cue"]!=cue or
                         time.monotonic()>=self.suggestion_until or self._suggestion_key(cue,link)!=self.suggestion_source):
                     raise Unavailable("这条建议已失效")
-            if not self._available(link) or self.active or self.change or self.state["halted"]:
+            if self.state.get("face_busy") or not self._available(link) or self.active or self.change or self.state["halted"]:
                 raise Unavailable("执行端未就绪、正在执行，或已停止")
             if self.environment=="production" and cue not in (*DIRECTIONS,*PRESETS):
                 raise Unavailable("不在展台动作目录")
@@ -670,6 +687,7 @@ class LiveExhibit:
                         if self.grip and not self.grip.ended and not self.stop_flag.is_set():
                             deadline=time.monotonic()+47  # only fresh bridge feedback extends supervision
                         moved=(msg.get("measured",False) if self.mode=="real" or decoded in PRESETS else
+                               self._arc_moved(decoded,msg.get("body_forward_m",0.),msg["yaw_deg"]) if decoded in CHORDS else
                                msg["forward_m"]>.015 if decoded=="forward" else
                                msg["forward_m"]<-.015 if decoded=="backward" else
                                msg["yaw_deg"]>2 if decoded=="left" else
@@ -729,6 +747,11 @@ class LiveExhibit:
             summary=f"我保持静止，停稳观测期间平面漂移 {math.hypot(forward,r['lateral_m'])*1000:.1f} 毫米。"
             self._finish(rid,"completed",summary,forward_m=forward,yaw_deg=yaw,stopped=True)
 
+    @staticmethod
+    def _arc_moved(key,distance,yaw_deg):
+        linear,turn=CHORDS[key]
+        return (distance if linear=="forward" else -distance)>.015 and (yaw_deg if turn=="left" else -yaw_deg)>2
+
     def _drive_result(self,rid,key,done,body):
         if body.get("drive_end")=="direction_change" and done["exit_code"]==0 and not body["failure"]:
             self._neutral_result(rid,body);return
@@ -759,6 +782,14 @@ class LiveExhibit:
             # A short stride may sway the other way during braking. A lost grip is
             # not a successful direction claim, and is not loss of the simulator.
             self._finish(rid,"stopped","按住信号已中断，仿真已确认停稳。",**metrics); return
+        if key in CHORDS:
+            distance=row["body_forward_m"]
+            if not math.isfinite(distance): raise RuntimeError("无效的弧线里程计反馈")
+            moved=self._arc_moved(key,distance,yaw)
+            self._finish(rid,"completed" if moved else "stopped",
+                         "里程计已确认弧线移动和停稳。" if moved else "仿真已停稳，未确认两个方向的位移。",
+                         body_forward_m=distance,**metrics)
+            return
         signed={"forward":f,"backward":-f,"left":yaw,"right":-yaw}[key]
         noise=.015 if key in ("forward","backward") else 2.
         if signed < -noise:
@@ -859,21 +890,37 @@ class LiveExhibit:
                 if left>0: return frame[0],left
             return None
 
+    def _expire_face(self):
+        # The four public head-screen clips are each 3 seconds, played once.
+        if self.state.get("face_busy") and time.monotonic()>=self.face_until:
+            self.state["face_busy"]=False
+            self._event("system",face_busy=False)
+
     def expression(self, face, sid):
         if not isinstance(face,str) or face not in FACES: raise ValueError("无效表情")
-        if self.mode=="dev": return {"status":"preview"}
         with self.cv:
             if self.state["halted"]:
                 raise Unavailable("需现场确认，表情没有发送。")
-            if not self._media_session(sid):
+            if sid!=self.state["session"] or (self.mode=="real" and not self._media_session(sid)):
                 raise Unavailable("连接已更新，表情没有发送。请等控制页就绪。")
-            if not self._available():
+            if self.active or self.change or self.state.get("face_busy"):
+                raise Unavailable("当前互动尚未结束，请稍后再试。")
+            if self.mode=="real" and not self._available():
                 raise Unavailable("机器人尚未就绪，表情没有发送。")
-        accepted = self.media.request(sid, "face", face=face)
-        with self.cv:
-            if not self._media_session(sid) or accepted is not True:
-                raise Unavailable("没收到播放回执，请先看一下机器人头屏。")
-        return {"status":"accepted"}
+            # Reserve before the network call. Keep the gate through playback,
+            # including when a delivered command may have lost its acknowledgment.
+            self.face_until=math.inf
+            self.state["face_busy"]=True
+            self._event("system",face_busy=True)
+        try:
+            if self.mode=="dev": return {"status":"preview"}
+            accepted=self.media.request(sid,"face",face=face)
+            with self.cv:
+                if not self._media_session(sid) or accepted is not True:
+                    raise Unavailable("没收到播放回执，请先看一下机器人头屏。")
+            return {"status":"accepted"}
+        finally:
+            with self.cv: self.face_until=time.monotonic()+3.
 
     def camera(self):
         with self.cv:

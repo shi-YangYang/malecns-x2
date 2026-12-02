@@ -1,0 +1,101 @@
+"""Chrome multi-touch and keyboard on the real control page; no SDK, robot, or simulator."""
+from pathlib import Path
+import runpy
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+from unittest.mock import Mock, patch
+from uuid import uuid4
+import time
+
+from malecns_backend.api.server import Server
+from malecns_lab.exhibit.live import LiveExhibit
+from malecns_lab.exhibit.codec import symbols_for
+
+base=runpy.run_path(str(Path(__file__).with_name('chat-reload-browser.py')))
+until=base["until"]
+
+
+class OfflineDeck(LiveExhibit):
+    def _load_brain(self): pass
+    def _monitor(self):
+        while not self.closing.wait(.03):
+            with self.cv:
+                self._expire_drive()
+                self._expire_face()
+    def _await_feedback(self,rid,case,root,decoded):
+        if not self.grip:
+            self.gesture_done.wait(5)
+            with self.cv: self._finish(rid,"completed","fixture gesture finished",stopped=True)
+            return
+        with self.cv:
+            self.cv.wait_for(lambda:self.grip.ended or self.closing.is_set(),5)
+            self._finish(rid,"stopped","offline fixture",end="release",stopped=True)
+
+
+def readout(brain,decoder,cue,**kw):
+    s=list(symbols_for(cue))
+    return cue,{"symbols":s,"window_votes":[[v,v] for v in s]},[]
+
+
+def check():
+    with TemporaryDirectory() as tmp, patch("malecns_lab.exhibit.live.observe_action",readout):
+        app=OfflineDeck("no-model","no-prefix","no-executor",Path(tmp)/"out",auto_start=False)
+        app.simroot=Path(tmp)/"fixture";(app.simroot/"requests").mkdir(parents=True)
+        app.proc=Mock();app.proc.poll.return_value=None
+        app.brain=Mock(graph_hash="fixture");app.decoder=None;app.gesture_done=Event()
+        app.state.update(brain="ready",sim="ready",session=uuid4().hex)
+        server=Server(0,app,agent_env="/nonexistent/fixture.env");Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            with base["browser"]() as (cdp,js,reload):
+                cdp("Emulation.setDeviceMetricsOverride",width=1512,height=860,deviceScaleFactor=1,mobile=False)
+                cdp("Emulation.setTouchEmulationEnabled",enabled=True,maxTouchPoints=5)
+                cdp("Page.navigate",url=f"http://127.0.0.1:{server.server_port}/control")
+                until(lambda:js("document.querySelector('#forward')?.disabled===false"),"pad not ready")
+                js("window.inputs=[];for(const kind of ['pointerdown','pointerup','pointercancel','lostpointercapture'])document.addEventListener(kind,e=>inputs.push([kind,e.pointerId,e.target.id]),true)")
+                xy={}
+                for i,k in enumerate(("forward","left","backward","right"),1):
+                    x,y,w=js(f"(()=>{{const r=document.getElementById('{k}').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,r.width]}})()")
+                    xy[k]=dict(x=x,y=y,id=i)
+                assert js("gestureTab.getBoundingClientRect().bottom < forward.getBoundingClientRect().top")
+                print(f"layout: gestures above D-pad, key width {w:.0f} CSS px at 1512x860")
+                def touch(typ,*keys):
+                    result=cdp("Input.dispatchTouchEvent",type=typ,touchPoints=[xy[k] for k in keys])
+                    assert "error" not in result,result
+                def sent(cue):
+                    try: until(lambda:app.state['current'] and app.state['current']['cue']==cue and app.state['current']['phase']=='sent',f"not sent: {cue}; {app.state['current']}")
+                    except AssertionError:
+                        print('input',js('inputs'),'held',js("[...document.querySelectorAll('[data-held]')].map(b=>b.id)"),
+                              'events',[(e["kind"],e["data"].get("cue") or e["data"].get("reason")) for e in app.history])
+                        raise
+                def idle():
+                    until(lambda:not app.active and not app.change and js("!forward.hasAttribute('aria-disabled')"),"keys stayed locked")
+                touch("touchStart","forward");sent("forward")
+                touch("touchStart","forward","left");sent("forward_left")
+                assert js("document.querySelectorAll('#baseActions [data-held]').length===2 && backward.getAttribute('aria-disabled')==='true' && right.getAttribute('aria-disabled')==='true'")
+                assert js("wave.getAttribute('aria-disabled')==='true' && faceActions.firstElementChild.disabled")
+                touch("touchEnd","forward");sent("left")
+                touch("touchEnd");idle()
+                print("touch: forward → forward+left → left → released; conflicting directions, gestures and faces locked")
+                def key(typ,k): cdp("Input.dispatchKeyEvent",type=typ,key=k,code=k)
+                js("forward.focus()")
+                key("keyDown","ArrowDown");sent("backward")
+                key("keyDown","ArrowUp");key("keyUp","ArrowUp")
+                key("keyDown","ArrowRight");sent("backward_right")
+                key("keyUp","ArrowRight");sent("backward")
+                key("keyUp","ArrowDown");idle()
+                print("keyboard: backward → opposite ignored → backward+right → backward → released")
+                js("faceTab.click();faceActions.firstElementChild.click()")
+                until(lambda:js("!facePreview.hidden && forward.getAttribute('aria-disabled')==='true'"),"face did not lock pad")
+                js("closePreview.click(); gestureTab.click(); wave.click()")
+                assert app.active is None and app.state["face_busy"]
+                idle();assert not app.state["face_busy"]
+                print("face: preview close/tab switch did not unlock playback; controls restored at end")
+                js("wave.click()");sent("wave")
+                assert js("forward.getAttribute('aria-disabled')==='true' && faceActions.firstElementChild.disabled")
+                app.gesture_done.set();idle()
+                print("gesture: directions and face buttons blocked until completion")
+        finally:
+            app.closing.set();server.shutdown();server.server_close();app.monitor.join(1);app.journal.close()
+
+
+if __name__=="__main__": check()

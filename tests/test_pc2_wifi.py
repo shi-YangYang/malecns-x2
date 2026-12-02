@@ -162,6 +162,18 @@ class PairedLoopback(unittest.TestCase):
 
 
 class Wireless(PairedLoopback):
+    def test_arc_crosses_paired_link_as_one_vector_and_releases_both_axes(self):
+        host,board,_=self.host()
+        case=self.press(host,"forward_left")
+        wait(lambda:len(moves(rows(board)))>=3)
+        self.leases.pop(case)
+        atomic(case/"drive-end.json",dict(id=case.name,reason="release"))
+        receipt=wait(lambda:load(case/"done.json"))
+        commands=[(r["v"],r["w"]) for r in rows(board) if r["kind"]=="velocity"]
+        self.assertTrue(all(v>0 and w>0 for v,w in commands if v or w))
+        self.assertEqual(commands[-1],(0.,0.))
+        self.assertEqual((receipt["end"],receipt["stopped"]),("release",True))
+
     def test_jitter_retires_active_grip_but_allows_receipt_on_same_connection(self):
         r,b,p=self.host();c=self.press(r);wait(lambda:len(moves(rows(b)))>=3)
         self.radio.delay.set();cut=time.monotonic()

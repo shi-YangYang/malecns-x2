@@ -8,18 +8,6 @@
 </head><body data-view="control">
 <main class="shell play-layout" aria-label="机器人控制屏">
   <section class="pilot-bank" aria-label="机器人控制">
-    <div class="direction-well">
-      <div class="pad-instrument">
-        <svg class="rocker-shell" viewBox="0 0 300 300" fill="none" aria-hidden="true" focusable="false">
-          <circle class="mount-ring" cx="150" cy="150" r="119"/>
-          <circle class="mount-ticks" cx="150" cy="150" r="114" pathLength="120" stroke-dasharray=".32 4.68"/>
-          <path class="mount-bed" d="M113 2h74q12 0 12 12v71q0 16 16 16h71q12 0 12 12v74q0 12-12 12h-71q-16 0-16 16v71q0 12-12 12h-74q-12 0-12-12v-71q0-16-16-16H14q-12 0-12-12v-74q0-12 12-12h71q16 0 16-16V14q0-12 12-12z"/>
-          <circle class="mount-hub" cx="150" cy="150" r="21"/>
-          <path class="mount-mark" d="M140 146v-5h5m10 18h5v-5m-13-4h6m-3-3v6"/>
-        </svg>
-        <div id="baseActions" class="base-grid" role="group" aria-label="移动方向" aria-description="按住方向键移动或转向，松开停止。键盘也可按住方向键、空格或回车。"></div>
-      </div>
-    </div>
     <section class="pad" aria-label="互动选择">
       <div class="bank-rail">
         <div class="bank-switch" role="group" aria-label="互动类型">
@@ -35,6 +23,18 @@
         <div id="faceActions" class="face-grid" role="group" aria-label="头屏表情"></div>
       </div>
     </section>
+    <div class="direction-well">
+      <div class="pad-instrument">
+        <svg class="rocker-shell" viewBox="0 0 300 300" fill="none" aria-hidden="true" focusable="false">
+          <circle class="mount-ring" cx="150" cy="150" r="119"/>
+          <circle class="mount-ticks" cx="150" cy="150" r="114" pathLength="120" stroke-dasharray=".32 4.68"/>
+          <path class="mount-bed" d="M113 2h74q12 0 12 12v71q0 16 16 16h71q12 0 12 12v74q0 12-12 12h-71q-16 0-16 16v71q0 12-12 12h-74q-12 0-12-12v-71q0-16-16-16H14q-12 0-12-12v-74q0-12 12-12h71q16 0 16-16V14q0-12 12-12z"/>
+          <circle class="mount-hub" cx="150" cy="150" r="21"/>
+          <path class="mount-mark" d="M140 146v-5h5m10 18h5v-5m-13-4h6m-3-3v6"/>
+        </svg>
+        <div id="baseActions" class="base-grid" role="group" aria-label="移动方向" aria-description="可同时按住一个前后键和一个转向键，全部松开即停止。也支持键盘方向键。"></div>
+      </div>
+    </div>
   </section>
   <section class="robot-card" aria-label="机器人画面">
     <div class="camera-stage">

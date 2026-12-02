@@ -5,12 +5,17 @@ from pathlib import Path
 import re
 import time
 
-from .drive import DIRECTIONS
+from .drive import CHORDS, DIRECTIONS
 from .codec import IDLE_NORM_LIMIT, symbols_for
 
 CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text())
 BASE = {item["key"]: item for item in CATALOG["base"]}
 PRESETS = {item["key"]: item for item in CATALOG["presets"]}
+# Composite grips are valid decisions, not extra buttons or agent suggestions.
+for cue, (v, w) in CHORDS.items():
+    BASE[cue] = dict(key=cue, label=BASE[v]["label"]+"＋"+BASE[w]["label"],
+                     intent=["arc", BASE[v]["intent"][1], BASE[w]["intent"][1]],
+                     skill="ARC_"+cue.upper(), diagnostic=True)
 ACTIONS = {**BASE, **PRESETS}
 MENU = [dict(key=k, label=v["label"], group=v.get("group", "基础动作"))
         for k, v in ACTIONS.items() if not v.get("diagnostic")]

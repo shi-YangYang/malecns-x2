@@ -59,7 +59,7 @@ body[data-view="display"]{
 .bank-heading::after{content:"";flex:1;height:1px;margin-inline-start:.4em;background:linear-gradient(90deg,#365775,transparent)}
 .bank-mark{flex:none;width:1.06em;height:1.06em;fill:none;stroke:var(--signal);stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
 .direction-well{container-type:size;display:grid;place-items:center;min-width:0;min-height:0}
-.pad-instrument{position:relative;isolation:isolate;width:min(100cqi,100cqb,452px);aspect-ratio:1}
+.pad-instrument{position:relative;isolation:isolate;width:min(100cqi,100cqb,620px);aspect-ratio:1}
 .rocker-shell{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
 .mount-ring{fill:#101e2e;stroke:#2e455b;stroke-width:1}
 .mount-ticks{stroke:#526a7d;stroke-width:3}
@@ -86,7 +86,7 @@ body[data-view="display"]{
 :is(.base-choice,.preset-choice):enabled:is(:active:not([aria-disabled]),[data-held],.chosen){--cap-face:linear-gradient(#081b323d,#081b323d),var(--cabinet-gradient);--cap-lamp:#efffff;--lamp-glow:0 0 10px #33e4ffe0}
 .arcade-key:focus-visible,.picker-option:focus-visible{outline:3px solid #b8f3ff;outline-offset:3px}
 .base-choice{--radius:clamp(8px,1.25vw,18px);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;width:100%;font-size:clamp(.92rem,1.23vw,1.35rem);font-weight:710}
-.base-choice>.key-face{align-self:stretch;flex-direction:column;gap:4px;margin:5% 6% 8%;padding:2px}
+.base-choice>.key-face{align-self:stretch;flex-direction:column;gap:4px;margin:3% 3% 6%;padding:2px}
 .base-choice>.key-face::before{content:"";position:absolute;inset:3px;border:1px solid var(--cap-inlay,#acd8ff29);border-radius:inherit;pointer-events:none}
 .base-choice .icon{width:clamp(23px,2.35vw,43px);height:clamp(23px,2.35vw,43px);stroke-width:2}
 .base-choice:focus-visible{outline-offset:-3px}
@@ -498,7 +498,7 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
 }
 
 /* Keep the direction pad within reach and reserve the larger half for the action shelf. */
-.pilot-bank{--gutter:clamp(12px,1.5vw,28px);gap:clamp(8px,1.6vh,18px);grid-template-rows:minmax(0,47fr) minmax(0,53fr)}
+.pilot-bank{--gutter:clamp(12px,1.5vw,28px);gap:clamp(8px,1.6vh,18px);grid-template-rows:minmax(0,40fr) minmax(0,60fr)}
 .pilot-bank .base-choice{font-size:clamp(.9rem,1.2vw,1.25rem)}
 .pilot-bank .base-choice .icon{width:clamp(22px,3.7vh,40px);height:clamp(22px,3.7vh,40px)}
 .pilot-bank .base-choice>.key-face{gap:2px}
@@ -529,8 +529,7 @@ body[data-camera-kind=real] .standby-specimen{display:none}
 @media(max-width:700px) and (orientation:portrait){
   /* Reserve space for the control deck before allocating camera height. */
   body>main.play-layout{grid-template:"view" min(32%,350px,max(3.5rem,calc(100% - 24rem))) "controls" minmax(0,1fr) / minmax(0,1fr)}
-  .pilot-bank{grid-template-rows:minmax(132px,45fr) minmax(0,55fr);gap:clamp(4px,1dvh,9px);border:0}
-  .pad-instrument{max-width:246px}
+  .pilot-bank{grid-template-rows:minmax(0,42fr) minmax(132px,58fr);gap:clamp(4px,1dvh,9px);border:0}
 }
 @media(max-width:700px){
   .face-preview{width:min(calc(100% - 16px),192px);right:8px;bottom:8px}
@@ -542,9 +541,7 @@ body[data-camera-kind=real] .standby-specimen{display:none}
 }
 @media(max-height:360px) and (min-width:500px) and (orientation:landscape){
   .play-layout{grid-template-columns:minmax(0,1fr) minmax(19rem,62%)}
-  .pilot-bank{grid-template:"drive shelf" minmax(0,1fr) / minmax(132px,.85fr) minmax(0,1.15fr)}
-  .direction-well{grid-area:drive}
-  .pilot-bank .pad{grid-area:shelf}
+  .pilot-bank{grid-template-rows:minmax(0,1fr) minmax(132px,1.2fr)}
 }
 @media(prefers-reduced-motion:reduce){.bank-switch::before{transition:none}}
 

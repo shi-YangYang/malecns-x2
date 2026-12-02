@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 
 from scripts.start_exhibit import arguments
 from malecns_lab.exhibit.codec import symbols_for
+from malecns_lab.exhibit.drive import DIRECTIONS
 from malecns_lab.exhibit.contract import PRESETS, intent_for, read_decision, read_robot_decision
 from malecns_lab.exhibit.live import LiveExhibit, atomic, load
 from malecns_lab.exhibit.http import Server
@@ -36,7 +37,7 @@ def decision(root, rid, key):
     if root.name.startswith("robot-"): d["handset_generation"]=0
     case=root/"requests"/rid
     case.mkdir()
-    if key in ("forward","backward","left","right"):
+    if key in DIRECTIONS:
         d["control"]="hold"
         atomic(case/"drive-lease.json",dict(id=rid,seq=1,until=time.monotonic()+.70))
     atomic(case/"decision.json",d)
@@ -187,6 +188,18 @@ class PhysicalRounds(unittest.TestCase):
         vs=[p[1:] for p in self.link.calls if p[0]=="velocity"]
         self.assertGreater(vs.count((-.2,0.)),1)
         self.assertTrue(all(p==(0.,0.) for p in vs[vs.index((0.,0.)):]))
+    def test_arc_is_one_velocity_message_and_release_zeros_both_axes(self):
+        case=decision(self.root,self.rid,"backward_right")
+        def lift():
+            if self.link.n==4: atomic(case/"drive-end.json",dict(id=self.rid,reason="release"))
+        self.link.on_spin=lift
+        outcome=self.session.handle(self.rid)
+        vs=[p[1:] for p in self.link.calls if p[0]=="velocity"]
+        self.assertEqual(vs[0],(-.2,-.25))
+        self.assertEqual(vs[-1],(0.,0.))
+        self.assertTrue(all(f<0 and w<0 for f,w in vs[:vs.index((0.,0.))]))
+        self.assertNotEqual(outcome["phase"],"completed")  # mock odometry never rotated
+
     def test_stop_before_send_and_stale_after_send(self):
         case=decision(self.root,self.rid,"left");(case/"stop").touch()
         self.assertEqual(self.session.handle(self.rid)["phase"],"cancelled")

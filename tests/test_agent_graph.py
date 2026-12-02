@@ -113,6 +113,8 @@ class Modes(unittest.TestCase):
         self.assertEqual(app.agent_expression("starry","s",before),{"status":"preview"})
         self.assertEqual(app.history[-1]["kind"],"face_preview")
         self.assertIsNone(app.active)
+        with self.assertRaises(Unavailable):app.simulate_agent_action("forward",app.seq)
+        with app.cv, patch("time.monotonic",return_value=app.face_until):app._expire_face()
         with patch.object(app,"_interact"):
             rid=app.simulate_agent_action("forward",app.seq)
             app.state["current"]["phase"]="sent"

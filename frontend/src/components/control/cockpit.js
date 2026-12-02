@@ -45,10 +45,10 @@ function connectionBadge(s, online) {
 
 // Media never submits an action or renews a direction key.
 const $=id=>document.getElementById(id);
-export function setupCockpit(post){
+export function setupCockpit(post,onBusyChange){
   if(!$('camera'))return null;
   let state,online=false,available=false,instance,session,tab='gestures',faceEpoch=0,faceBusy=false;
-  let previewEpoch=0;
+  let previewEpoch=0, motionBusy=false, clipTimer;
   let channel='',epoch=0,request,objectUrl,expiry,displayed=false;
   const video=$('previewFilm'), preview=$('facePreview'), image=$('camera'), standby=$('cameraOff');
   const text=(el,value)=>{if(el.textContent!==t(value))el.textContent=value;};
@@ -68,7 +68,7 @@ export function setupCockpit(post){
   }
   $('gestureTab').onclick=()=>pick('gestures');$('faceTab').onclick=()=>pick('faces');
   function syncKeys(){
-    for(const b of $('faceActions').children)b.disabled=!online||faceBusy||(state.mode==='real'&&!available);
+    for(const b of $('faceActions').children)b.disabled=!online||motionBusy||faceBusy||state.face_busy||(state.mode==='real'&&!available);
   }
   function playPreview(item) {
     const ticket = ++previewEpoch, asset = '/static/faces/' + item.key;
@@ -96,27 +96,24 @@ export function setupCockpit(post){
     pick('faces');playPreview(item);
   }
   async function choose(item) {
-    if (faceBusy || !online || (state.mode === 'real' && !available)) return;
-    playPreview(item);
-    if (state.mode !== 'real') {
-      if (state.voice_preview) {
-        // Best-effort host audio only. Never replay a missed click on reconnect.
-        post('face', {face:item.key, session:state.session, preview_only:true}).catch(() => {});
-      }
-      return;
-    }
+    if (faceBusy || motionBusy || state.face_busy || !online || (state.mode === 'real' && !available)) return;
     const ticket = ++faceEpoch;
-    faceBusy = true; syncKeys();
+    const real = state.mode === 'real';
+    faceBusy = true; syncKeys(); onBusyChange();
+    let playing=false;
     try {
-      const reply = await post('face', {face:item.key, session:state.session});
+      const reply = await post('face', {face:item.key, session:state.session, ...(!real && {preview_only:true})});
       if (ticket !== faceEpoch) return;
-      if (reply?.status !== 'accepted') throw new FaceRequestError();
-      if (!preview.hidden) message.success('头屏已接收「' + item.label + '」。', {key:'face'});
+      if (reply?.status !== (real?'accepted':'preview')) throw new FaceRequestError();
+      playing=true;
+      clipTimer=setTimeout(()=>{if(ticket===faceEpoch){faceBusy=false;syncKeys();onBusyChange();}},3000);
+      playPreview(item);
+      if (real) message.success('头屏已接收「' + item.label + '」。', {key:'face'});
     } catch (error) {
       if (ticket === faceEpoch) message.error(error instanceof FaceRequestError ? error.message :
         '表情状态未知，请先看一下机器人头屏。', {key:'face'});
     } finally {
-      if (ticket === faceEpoch) { faceBusy = false; syncKeys(); }
+      if (!playing && ticket === faceEpoch) { faceBusy = false; syncKeys(); onBusyChange(); }
     }
   }
   function mount(){
@@ -180,12 +177,13 @@ export function setupCockpit(post){
     }
     tick();
   }
-  function sync(s,connected){
+  function sync(s,connected,bodyBusy=motionBusy){
+    motionBusy=bodyBusy;
     const newSession=instance!==s.instance||session!==s.session;
     const changed=newSession||(!connected&&online);
     state=s;online=connected;
     available=online&&!s.halted&&s.target_status==='ready'&&s.brain==='ready';
-    if(changed){++faceEpoch;faceBusy=false;message.dismiss('face');}
+    if(changed){clearTimeout(clipTimer);++faceEpoch;faceBusy=false;message.dismiss('face');}
     if(newSession&&!preview.hidden)closePreview();
     const badge=$('readiness'), [tone, caption, detail]=connectionBadge(s, connected);
     if(badge.dataset.state!==tone)badge.dataset.state=tone;
@@ -203,5 +201,5 @@ export function setupCockpit(post){
   }
   const visibility=()=>{if(state)sync(state,online);};
   document.addEventListener('visibilitychange',visibility);
-  return {sync,agentPreview,destroy(){resetCamera('');clearInterval(clock);++faceEpoch;if(!preview.hidden)closePreview();document.removeEventListener('visibilitychange',visibility);}};
+  return {sync,agentPreview,get pending(){return faceBusy;},destroy(){clearTimeout(clipTimer);resetCamera('');clearInterval(clock);++faceEpoch;if(!preview.hidden)closePreview();document.removeEventListener('visibilitychange',visibility);}};
 }

@@ -22,7 +22,7 @@ const menu = createActionMenu();
 const { label, kind } = menu;
 const feed = createActivityFeed(
   $('chat'),
-  (cue) => label[cue] ?? state?.catalog?.find((a) => a.key === cue)?.label,
+  cueLabel,
 );
 const { beginTurn, appendNarration } = feed;
 let state,
@@ -30,7 +30,7 @@ let state,
   submission = null,
   atlas = null,
   source = null;
-const cockpit = setupCockpit(post);
+const cockpit = setupCockpit(post,render);
 const connector =
   $('baseActions') &&
   panelConnection(
@@ -50,6 +50,11 @@ const inFlight = new Set([...interruptible, 'stopping']);
 let padOwner = null;
 const normalKeyUp = new Set(['pointer_up', 'key_up', 'direction_change']);
 let seenRequest = null;
+function isArc(cue) { return /^(forward|backward)_(left|right)$/.test(cue); }
+function cueLabel(cue) {
+  if(isArc(cue)) return cue.split('_').map(k=>label[k]).join('＋');
+  return label[cue] ?? state?.catalog?.find(a=>a.key===cue)?.label;
+}
 function busy() {
   return inFlight.has(state?.current?.phase);
 }
@@ -62,7 +67,7 @@ function myDirection() {
     connected &&
     !state.halted &&
     (!busy() ||
-      (kind[c.cue] === '基础动作' &&
+      ((kind[c.cue] === '基础动作' || isArc(c.cue)) &&
         (c.phase !== 'stopping' || (c.stop_reason === 'release' && normalKeyUp.has(c.input_cause))))) &&
     (p.id === submission?.id ||
       p.id === c?.id ||
@@ -137,7 +142,8 @@ function render() {
   const active = connected && !state.halted && interruptible.has(cur?.phase);
   if (submission && submission.session !== state.session) submission = null;
   const unavailable = !connected || !ready || state.halted,
-    locked = !!submission || pending;
+    faceLocked = state.face_busy || cockpit?.pending,
+    locked = !!submission || pending || faceLocked;
   if (padOwner && (unavailable || padOwner.session !== state.session)) {
     padOwner = null;
     drivePad?.end(); // Do not let a held finger renew into a different control session.
@@ -146,14 +152,17 @@ function render() {
   const nextCue = steering && cur && padOwner.down && padOwner.previous?.id === cur.id ? padOwner.cue : null;
   for (const b of document.querySelectorAll('[data-cue]')) {
     const presetLocked = state.mode === 'real' && b.closest('#presetActions') && !state.real_presets_ready;
-    setKeyLock(b, unavailable || !!presetLocked, locked && !(steering && b.closest('#baseActions')));
-    b.classList.toggle('chosen', nextCue ? nextCue === b.dataset.cue : active && cur.cue === b.dataset.cue);
+    const drive=b.closest('#baseActions');
+    setKeyLock(b, unavailable || !!presetLocked, !!faceLocked || (drive && drivePad?.conflicts(b.dataset.cue)) || (locked && !(steering && drive)));
+    const selected=nextCue ?? (active ? cur.cue : null);
+    b.classList.toggle('chosen', selected === b.dataset.cue ||
+      (drive && isArc(selected) && selected.split('_').includes(b.dataset.cue)));
   }
   document.body.dataset.requestId = cur?.id ?? '';
   document.body.dataset.phase = cur?.phase ?? 'idle';
   if ($('atlas'))
     document.body.toggleAttribute('data-atlas-idle', connected && state.brain === 'ready' && !pending);
-  cockpit?.sync(state, connected);
+  cockpit?.sync(state, connected, !!submission || pending || !!padOwner?.down);
   connector?.sync(ready);
   agentChat?.sync(connected);
   approval?.sync(state, connected && !unavailable && !locked, connected && !unavailable);
@@ -241,7 +250,7 @@ function apply(ev) {
   render();
 }
 const canPress = (b) =>
-  !!b && !b.disabled && !b.hidden && !b.hasAttribute('aria-disabled') && !submission && !busy() && connected;
+  !!b && !b.disabled && !b.hidden && !b.hasAttribute('aria-disabled') && !submission && !busy() && !cockpit?.pending && !state?.face_busy && connected;
 async function beginRound(route, payload) {
   const req = { id: payload.id, cue: payload.cue, session: state.session, from: state.seq, accepted: false };
   submission = req;

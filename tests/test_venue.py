@@ -91,6 +91,38 @@ class VenueHandoff(unittest.TestCase):
         self.assertEqual(load(a.case/"next-grip.json")["next"],c)
         self.assertFalse((a.simroot/"requests"/b).exists())
 
+    def test_released_chord_with_issued_ticket_cannot_start_or_retarget_old_ticket(self):
+        self.press();a=self.app;sid=a.state["session"]
+        b,g,c,k="b"*32,"d"*32,"e"*32,"f"*32
+        a.submit_from_panel(sid,"forward_left",b,grip=g,previous=dict(id=self.rid,grip=self.key))
+        self.assertTrue(a.renew_drive(b,g,1))
+        a.release_drive(b,g,"direction_change")
+        a.submit_from_panel(sid,"left",c,grip=k,previous=dict(id=b,grip=g))
+        self.assertFalse(a.renew_drive(b,g,2))
+        self.assertTrue(a.renew_drive(c,k,1))
+        self.assertEqual(a.issued_change,b)
+        self.assertFalse((a.case/"next-grip.json").exists())
+        a.active=None
+        self.assertTrue(a.renew_drive(c,k,2))
+        self.assertEqual((a.active,a.state["current"]["cue"]),(c,"left"))
+        self.assertFalse((a.simroot/"requests"/b).exists())
+
+    def test_motion_face_admission_under_same_lock_and_unknown_ack(self):
+        a=self.app; sid=a.state["session"]
+        def on_face(*_,**kw):
+            for cue in ("wave","forward_left"):
+                with self.assertRaises(Unavailable):
+                    a.submit(cue,"f"*32,grip="e"*32 if cue!="wave" else None)
+            raise TimeoutError
+        with patch.object(a.media,"request",side_effect=on_face),self.assertRaises(TimeoutError):
+            a.expression("wink",sid)
+        with self.assertRaises(Unavailable):self.press()
+        with a.cv,patch("time.monotonic",return_value=a.face_until):a._expire_face()
+        self.press()
+        with self.assertRaises(Unavailable):a.expression("wink",sid)
+        a.release_drive(self.rid,self.key,"pointer_up")
+        with self.assertRaises(Unavailable):a.expression("wink",sid)
+
     def test_cancelled_pointer_or_released_successor_never_starts_a_round(self):
         self.press();a=self.app;sid=a.state["session"]
         p=dict(id=self.rid,grip=self.key);rid,key="b"*32,"d"*32

@@ -17,6 +17,8 @@ _ALPHABET = {"F": "forward", "L": "left", "R": "right", "W": "wave", "I": "idle"
 _WORDS = {
     "forward": "F", "left": "L", "right": "R", "wave": "W", "idle": "I",
     "backward": "LR",  # A complete two-symbol frame, never silence or a sign flip on F.
+    # Dedicated framed words: a chord must decode as a whole, not as two queued moves.
+    "forward_left": "FL", "forward_right": "FR", "backward_left": "RL", "backward_right": "RR",
     "preset_1001_1": "FFL", "preset_1001_2": "FFR",  # raise arm
     "preset_1002_1": "WWL",                         # left wave; 'wave' is right
     "preset_1003_1": "FLL", "preset_1003_2": "FLR",  # handshake

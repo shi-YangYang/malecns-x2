@@ -1,16 +1,26 @@
-// One physical press owns one neural request. Releasing never submits a replacement cue.
+// Contacts describe the stick; one leased request owns the entire vector.
+const arrows={ArrowUp:'forward',ArrowDown:'backward',ArrowLeft:'left',ArrowRight:'right'};
+const opposite={forward:'backward',backward:'forward',left:'right',right:'left'};
 export function bindDrivePad(grid,{canPress,press,renew,release,renewMs,buttonFor,arrowsEnabled=true,onEnd}) {
   if(!grid)return null;
-  const arrows={ArrowUp:'forward',ArrowDown:'backward',ArrowLeft:'left',ArrowRight:'right'};
-  let held=null;
+  const contacts=new Map();
   const uuid=()=>crypto.randomUUID().replaceAll('-','');
   const button=buttonFor??(e=>e.target.closest?.('#baseActions button[data-cue]'));
-  function sendRelease(h){release(h).catch(()=>{});} // Lease expiry covers a lost final packet.
+  let held=null;
+  function sendRelease(h){release(h).catch(()=>{});}
+  function retire(cause){
+    const h=held;if(!h)return;
+    held=null;clearTimeout(h.timer);h.cause=cause;sendRelease(h);onEnd?.(h);
+  }
+  function drop(key){
+    const c=contacts.get(key);if(!c)return;
+    contacts.delete(key);delete c.b.dataset.held;
+    if(c.pointer!=null&&c.b.hasPointerCapture(c.pointer))c.b.releasePointerCapture(c.pointer);
+  }
   function end(id,cause='system_end'){
-    const h=held;if(!h || (id && id!==h.id))return;
-    held=null;h.cause=cause;clearTimeout(h.timer);delete h.b.dataset.held;
-    if(h.pointer!=null && h.b.hasPointerCapture(h.pointer))h.b.releasePointerCapture(h.pointer);
-    sendRelease(h);onEnd?.(h);
+    if(id&&held?.id!==id)return;
+    for(const key of [...contacts.keys()])drop(key);
+    retire(cause);
   }
   async function pulse(h){
     if(held!==h)return;
@@ -20,62 +30,66 @@ export function bindDrivePad(grid,{canPress,press,renew,release,renewMs,buttonFo
       if(held===h)h.timer=setTimeout(()=>pulse(h),Math.max(0,renewMs-(performance.now()-start)));
     }catch{end(h.id,'renew_failed');}
   }
-  function start(b,input){
-    if(!canPress(b))return false;
-    if(held){
-      // A deliberate new arrow is the latest stick direction; releasing the old key
-      // afterwards must not release this one. Never synthesize a press on touch drift.
-      if(!arrowsEnabled||!held.key||!input.key||held.b===b)return false;
-      end(held.id,'direction_change');
-    }
-    const h={b,id:uuid(),grip:uuid(),cue:b.dataset.cue,seq:0,timer:0,...input};
-    b.focus({preventScroll:true});
-    if(h.pointer!=null){
-      try{b.setPointerCapture(h.pointer);}catch{return false;}
-    }
-    held=h;b.dataset.held='';
+  function reconcile(cause){
+    retire(contacts.size?'direction_change':cause);
+    if(!contacts.size)return;
+    const buttons=[...contacts.values()].map(c=>c.b), keys=buttons.map(b=>b.dataset.cue);
+    const cue=keys.length===2?[keys.find(k=>k==='forward'||k==='backward'),keys.find(k=>k==='left'||k==='right')].join('_'):keys[0];
+    const h=held={b:buttons[0],id:uuid(),grip:uuid(),cue,seq:0,timer:0};
     press(h).then(()=>{
-      // Release can reach the server before press. Don't send any permit after key-up.
-      if(held!==h){sendRelease(h);return;}
+      if(held!==h){sendRelease(h);return;} // Late admission never revives released contacts.
       pulse(h);
     }).catch(()=>end(h.id,'press_failed'));
-    return true;
+  }
+  function start(b,key,pointer){
+    if(contacts.has(key)||!canPress(b))return false;
+    for(const c of contacts.values()){
+      if(!arrowsEnabled||c.b===b||c.b.dataset.cue===opposite[b.dataset.cue])return false;
+    }
+    if(pointer!=null){try{b.setPointerCapture(pointer);}catch{return false;}}
+    contacts.set(key,{b,pointer});b.dataset.held='';
+    b.focus({preventScroll:true});reconcile();return true;
+  }
+  function lift(key,cause){
+    if(!contacts.has(key))return;
+    drop(key);reconcile(cause);
   }
   grid.addEventListener('pointerdown',e=>{
-    const b=button(e);if(!b||!e.isPrimary||e.button!==0)return;
-    if(start(b,{pointer:e.pointerId}))e.preventDefault();
+    const b=button(e);if(!b||e.button!==0)return;
+    if(start(b,'p:'+e.pointerId,e.pointerId))e.preventDefault();
   });
-  function pointerEnd(e){if(held?.pointer===e.pointerId)end(held.id,
-    e.type==='pointerup'?'pointer_up':e.type==='pointercancel'?'pointer_cancel':'lost_capture');}
+  function pointerEnd(e){
+    const key='p:'+e.pointerId;if(!contacts.has(key))return;
+    if(e.type==='pointerup')lift(key,'pointer_up');
+    else end(null,e.type==='pointercancel'?'pointer_cancel':'lost_capture');
+  }
   window.addEventListener('pointerup',pointerEnd,true);
   window.addEventListener('pointercancel',pointerEnd,true);
   grid.addEventListener('lostpointercapture',pointerEnd);
   grid.addEventListener('pointermove',e=>{
-    if(held?.pointer!==e.pointerId)return;
-    const r=held.b.getBoundingClientRect();
-    if(!(e.buttons&1)){end(held.id,'contact_lost');return;}
-    // A finger covers an area. Allow at most 6px of edge jitter, and never
-    // extend a grip onto another button, even if the two keys are adjacent.
+    const c=contacts.get('p:'+e.pointerId);if(!c)return;
+    if(!(e.buttons&1)){end(null,'contact_lost');return;}
+    const r=c.b.getBoundingClientRect();
     const pad=e.pointerType==='touch'?Math.min(6,Math.max(0,(Math.min(e.width,e.height)-1)/2)):0;
     const other=e.pointerType==='touch'&&document.elementFromPoint(e.clientX,e.clientY)?.closest('button');
-    if((other&&other!==held.b)||e.clientX<r.left-pad||e.clientX>r.right+pad||
-       e.clientY<r.top-pad||e.clientY>r.bottom+pad)end(held.id,'left_key');
+    if((other&&other!==c.b)||e.clientX<r.left-pad||e.clientX>r.right+pad||
+       e.clientY<r.top-pad||e.clientY>r.bottom+pad)end(null,'left_key');
   });
   grid.addEventListener('contextmenu',e=>{if(button(e))e.preventDefault();});
   grid.addEventListener('keydown',e=>{
-    const from=button(e);if(!from || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)return;
+    const from=button(e);if(!from||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
     const b=arrowsEnabled&&arrows[e.key]?grid.querySelector('[data-cue="'+arrows[e.key]+'"]'):
       (e.key===' '||e.key==='Enter'?from:null);
     if(!b)return;
-    e.preventDefault();
-    if(!e.repeat)start(b,{key:e.code||e.key});
+    e.preventDefault();if(!e.repeat)start(b,'k:'+(e.code||e.key));
   });
   window.addEventListener('keyup',e=>{
-    if(held?.key===(e.code||e.key)){e.preventDefault();end(held.id,'key_up');}
+    const key='k:'+(e.code||e.key);
+    if(contacts.has(key)){e.preventDefault();lift(key,'key_up');}
   },true);
-  grid.addEventListener('focusout',e=>{if(held?.b===e.target)end(held.id,'focus_lost');});
+  grid.addEventListener('focusout',e=>{if(!grid.contains(e.relatedTarget)||(!arrowsEnabled&&e.target===held?.b))end(null,'focus_lost');});
   window.addEventListener('blur',()=>end(null,'focus_lost'));
   window.addEventListener('pagehide',()=>end(null,'page_hidden'));
   document.addEventListener('visibilitychange',()=>{if(document.hidden)end(null,'page_hidden');});
-  return {end};
+  return {end,conflicts:cue=>[...contacts.values()].some(c=>c.b.dataset.cue===opposite[cue])};
 }

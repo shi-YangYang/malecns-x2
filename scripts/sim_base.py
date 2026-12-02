@@ -38,15 +38,13 @@ class EndGrip(Exception):
     """Normal release or dead-man expiry, not a failed motion."""
 
 
-def held_sim_target(core, stick, sensor, now, progress, trim=0.):
+def held_sim_target(core, stick, sensor, now, distance, angle, trim=0.):
     """Only the interactive simulator uses this adapter; finite diagnostic skills are unchanged."""
     if not sensor or not core.odom or not core.mc or core._active_reason(now):
         raise RuntimeError("Interactive simulation feedback or ownership lost")
     walking = (core.state == "FORWARD" and core.mc.mode == "LOCOMOTION_DEFAULT"
                and core.mc.action_status == 100 and core.ready_reason(now) is None)
-    rate = stick.command(now, sensor, core.odom.received, walking=walking, progress=progress)
-    if rate is None: return None
-    return stick.vector(rate, trim)
+    return stick.target(now, sensor, core.odom.received, walking, distance, angle, trim)
 
 
 def main():
@@ -74,8 +72,8 @@ def main():
         import sys
         sys.path.insert(0, "/")
         from exhibit.contract import BASE, read_decision
-        from exhibit.drive import DIRECTIONS, HEADING_GUARD, SWITCH_WINDOW, RenewedVelocity, SimPermit, stall_reason, straight_steering, switch_ticket
-        from exhibit.joystick import HeldStick, speed_bounds
+        from exhibit.drive import CHORDS, DIRECTIONS, HEADING_GUARD, SWITCH_WINDOW, RenewedVelocity, SimPermit, stall_reason, straight_steering, switch_ticket
+        from exhibit.joystick import BodyTravel, DriveStick, speed_bounds
         decision, root = read_decision(session, args.request)
         if decision["decoded"] in DIRECTIONS:
             permit = SimPermit(root, args.request)
@@ -83,7 +81,9 @@ def main():
         actions = [skill]
     else:
         actions = registration["decoded_skills"]
-    if not actions or any(a not in (*LINEAR_SIGN, "TURN_LEFT", "TURN_RIGHT", "HOLD") for a in actions):
+    supported = {*LINEAR_SIGN, "TURN_LEFT", "TURN_RIGHT", "HOLD"}
+    if permit and decision["decoded"] in CHORDS: supported.add(BASE[decision["decoded"]]["skill"])
+    if not actions or not set(actions) <= supported:
         raise ValueError("Unsupported base intent")
 
     import rclpy
@@ -106,7 +106,7 @@ def main():
     last_yaw = None
     total_turn = 0.
     drive_end = trip_yaw = entry_mode = None
-    stick = speed_frame = None
+    stick = speed_frame = path = None
     stream = (root/"base-samples.jsonl").open("x", buffering=1)
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -142,6 +142,7 @@ def main():
             current = yaw(core.odom.quaternion)
             total_turn += angle_delta(current, last_yaw)
             last_yaw = current
+            if path: path.sample(core.odom.position, (math.cos(current), math.sin(current)))
     def mc(msg):
         nonlocal speed_frame
         ok = core.update_mc(msg.input_source.name, msg.action_info.action_desc,
@@ -173,7 +174,7 @@ def main():
             if stick and core.intent_deadline is not None:
                 f, _, angle = displacement()
                 trim = 0.
-                if not stick.turn:
+                if stick.straight:
                     trim = straight_steering(total_turn)
                     if trim is None:
                         if not sent_motion or core.failures or core.ready_reason() is not None:
@@ -184,7 +185,7 @@ def main():
                         lo, hi = speed_bounds(speed_frame[1], "angular_bounds")
                         trim = max(lo, min(hi, trim))
                 target = held_sim_target(core, stick, speed_frame, time.monotonic(),
-                                         stick.sign*(angle if stick.turn else f), trim)
+                                         path.distance if stick.arc else f, angle, trim)
                 if target is None:
                     raise EndGrip(stall_reason(decision["decoded"]))
                 core.target = target
@@ -200,6 +201,7 @@ def main():
                 snap = dict(request_id=args.request, t=tic, forward_m=dx*math.cos(h)+dy*math.sin(h),
                             yaw_deg=math.degrees(total_turn if permit else angle_delta(yaw(o.quaternion), h)), state=core.state,
                             v_m_s=math.hypot(*o.linear[:2]), yaw_rate=o.angular[2])
+                if path: snap["body_forward_m"] = path.distance
                 if trip_yaw is not None:
                     snap.update(drive_end=HEADING_GUARD, trip_yaw_rad=trip_yaw)
                 elif permit and drive_end == stall_reason(decision["decoded"]):
@@ -286,11 +288,12 @@ def main():
                         total_turn if permit else angle_delta(yaw(core.odom.quaternion), heading))
             if permit:
                 if not speed_frame: raise RuntimeError("No simulator speed bounds")
-                stick = HeldStick(decision["decoded"], speed_frame[1])
-                entry = stick.command(time.monotonic(), speed_frame, core.odom.received, walking=False, progress=0.)
+                stick = DriveStick(decision["decoded"], speed_frame[1])
+                if stick.arc: path = BodyTravel(xy)
+                entry = stick.target(time.monotonic(), speed_frame, core.odom.received, False, 0., 0.)
                 remaining = permit.read() - time.monotonic()
                 if remaining <= 0: raise EndGrip(permit.ended or "expired")
-                core.target = stick.vector(entry)
+                core.target = entry
                 core.base_motion_requested = True
                 if not core.request_forward(remaining):
                     raise RuntimeError("Hold admission failed: "+core.reason)
@@ -374,7 +377,7 @@ def main():
         if permit and drive_end and sent_motion and origin and core.odom:
             f, side, angle = displacement()
             records.append(dict(skill=active, start=start, end=time.monotonic(), forward_m=f,
-                                lateral_m=side, yaw_rad=angle, stopped=stopped()))
+                                lateral_m=side, yaw_rad=angle, body_forward_m=path.distance if path else f, stopped=stopped()))
         (root/"base-feedback.json").write_text(json.dumps(dict(actions=records, failure=failure, interrupted=interrupt_state,
             sent_motion=sent_motion, drive_end=drive_end, trip_yaw_rad=trip_yaw, request_id=args.request,
             next_id=next_id, entry_mode=entry_mode, stopped=False if next_id else stopped(),

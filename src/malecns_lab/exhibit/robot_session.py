@@ -9,7 +9,7 @@ from .contract import PRESETS, read_robot_decision
 from .drive import DIRECTIONS, DrivePermit, SWITCH_WINDOW, heading_tripped, stall_reason, switch_ticket
 from .live import atomic, load
 from .handoff import ACK_WINDOW, HANDSET_TAKEOVER, STILL_FOR, WALK_ENTRY_WINDOW, heading_delta
-from .joystick import HeldStick
+from .joystick import BodyTravel, DriveStick
 
 
 def chest_forward_xy(attitude):
@@ -165,21 +165,22 @@ class RobotSession:
         self.before_send(d)
         attitude0,xy0=self.link.odom[3:5]
         try:
-            stick=HeldStick(key,self.link.mc[1])
-            axis=None if stick.turn else chest_forward_xy(attitude0)
-            entry=stick.command(self.clock(),self.link.mc,self.link.odom[0],walking=False,progress=0.)
+            stick=DriveStick(key,self.link.mc[1])
+            axis=chest_forward_xy(attitude0) if stick.straight or stick.arc else None
+            forward,_,turn=stick.target(self.clock(),self.link.mc,self.link.odom[0],False,0.,0.)
         except ValueError as exc: self.reject(str(exc))
-        forward,_,turn=stick.vector(entry)
         stalled=stall_reason(key)
         previous_yaw=yaw=0.
+        path=BodyTravel(xy0)
         def travel():
             nonlocal previous_yaw,yaw
             pose=self.link.odom
             angle=heading_delta(attitude0,pose[3])
             yaw+=math.remainder(angle-previous_yaw, math.tau)
             previous_yaw=angle
-            if axis is None: return stick.sign*yaw
-            return stick.sign*((pose[4][0]-xy0[0])*axis[0] + (pose[4][1]-xy0[1])*axis[1])
+            if stick.arc: return path.sample(pose[4],chest_forward_xy(pose[3]))
+            if axis is None: return 0.
+            return sum((v-p)*a for v,p,a in zip(pose[4],xy0,axis))
         frame=self.link.mc[0]; first=self.clock(); limit=first+ACK_WINDOW
         end=None; measured=False; saw_entry=False; sent=0; zero_sent=False
         if self.end(): raise InterruptedError()
@@ -205,8 +206,8 @@ class RobotSession:
                 if end: self.gate="drive_settle"
                 self.guard()
                 progress=travel()
-                displaced=progress>stick.checkpoint
-                if forward and heading_tripped(yaw):
+                displaced=stick.measured(progress,yaw)
+                if stick.straight and heading_tripped(yaw):
                     self.reject("检测到偏航，已停止发送速度")
                 if self.gate=="drive_start":
                     if self.clock()-first >= WALK_ENTRY_WINDOW:
@@ -226,14 +227,13 @@ class RobotSession:
                 if self.gate=="drive" and displaced and (not forward or self.link.odom[1]>.035):
                     measured=True
                 if end: break
-                try: rate=stick.command(self.clock(),self.link.mc,self.link.odom[0],
-                                        walking=self.gate=="drive",progress=progress)
+                try: target=stick.target(self.clock(),self.link.mc,self.link.odom[0],self.gate=="drive",progress,yaw)
                 except ValueError as exc: self.reject(str(exc))
-                if rate is None:
+                if target is None:
                     end=stalled
                     self.gate="drive_settle"
                     break
-                linear,_,angular=stick.vector(rate)
+                linear,_,angular=target
                 # Never publish a ramp step after a release, expiry or stop.
                 end=self.end()
                 if end:
@@ -256,7 +256,7 @@ class RobotSession:
                    drive_end=stalled,gate=self.gate,nonzero_sent=sent,yaw_deg=round(math.degrees(yaw),2)))
         while self.clock()<deadline:
             self.tick(); self.guard()
-            displaced=travel()>stick.checkpoint
+            displaced=stick.measured(travel(),yaw)
             sample=min(self.link.mc[0],self.link.odom[0])
             if end=="release" and zero_sent and sample>stopped_at:
                 with self.tx_fence():

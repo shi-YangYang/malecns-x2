@@ -6,7 +6,10 @@ import re
 from pathlib import Path
 import time
 
-DIRECTIONS = frozenset(("forward", "backward", "left", "right"))
+LINEAR = ("forward", "backward")
+TURNS = ("left", "right")
+CHORDS = {f"{v}_{w}": (v,w) for v in LINEAR for w in TURNS}
+DIRECTIONS = frozenset((*LINEAR, *TURNS, *CHORDS))
 LEASE_SECONDS = .75
 SWITCH_WINDOW = 2.  # Maximum wait for a held successor. Renewals cannot extend this window.
 HEADING_GUARD = "heading_guard"
@@ -16,7 +19,7 @@ STRAIGHT_YAW_LIMIT = .5  # unchanged hard limit in radians, relative to this pre
 
 
 def stall_reason(key):
-    if key in ("forward", "backward"): return LINEAR_STALLED
+    if key in LINEAR or key in CHORDS: return LINEAR_STALLED
     if key in ("left", "right"): return TURN_STALLED
     raise ValueError("未知方向")
 
