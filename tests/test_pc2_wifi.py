@@ -172,7 +172,7 @@ class Wireless(PairedLoopback):
         commands=[(r["v"],r["w"]) for r in rows(board) if r["kind"]=="velocity"]
         self.assertTrue(all(v>0 and w>0 for v,w in commands if v or w))
         self.assertEqual(commands[-1],(0.,0.))
-        self.assertEqual((receipt["end"],receipt["stopped"]),("release",True))
+        self.assertEqual((receipt["end"],receipt["stopped"]),("release",False))
 
     def test_jitter_retires_active_grip_but_allows_receipt_on_same_connection(self):
         r,b,p=self.host();c=self.press(r);wait(lambda:len(moves(rows(b)))>=3)
@@ -218,7 +218,7 @@ class Wireless(PairedLoopback):
         fresh=self.press(r,"forward")
         wait(lambda:any(e["v"]>0 for e in moves(rows(b)) if e["t"]>rc["t"]))
         atomic(fresh/"drive-end.json",dict(id=fresh.name,reason="release"))
-        done=wait(lambda:load(fresh/"done.json"));self.assertTrue(done["stopped"])
+        done=wait(lambda:load(fresh/"done.json"));self.assertEqual((done["phase"],done["stopped"]),("released",False))
         print(" [handset] old nonzero=0, zero over RC=0; same connection accepted a new press",flush=True)
 
     def test_clean_tcp_disconnect_and_idle_transport_never_extends_a_browser_lease(self):
@@ -308,8 +308,8 @@ class FullExhibit(PairedLoopback):
         wait(lambda:app.active is None,12)
         cases=board/"requests";events=rows(board)
         first,last=load(cases/a/"done.json"),load(cases/b/"done.json")
-        self.assertEqual((first["phase"],first["next_id"],first["stopped"]),("neutral",b,False))
-        self.assertTrue(last["stopped"],last)
+        self.assertEqual((first["phase"],first["stopped"]),("released",False))
+        self.assertEqual((last["phase"],last["stopped"]),("released",False))
         speeds=[(r["v"],r["w"],r["gait"]) for r in events if r["kind"]=="velocity"]
         turn=next(i for i,(_,w,_) in enumerate(speeds) if w<0)
         self.assertEqual(speeds[turn][2],"LOCOMOTION_DEFAULT")
@@ -349,8 +349,8 @@ class FullExhibit(PairedLoopback):
         rid=uid();payload=dict(cue="wave",id=rid,session=sid)
         self.assertTrue(http("/api/cue",payload)["new"])
         self.assertFalse(http("/api/cue",payload)["new"])
-        wave=wait(lambda:(lambda x:x if x and x["phase"] in ("completed","failed","held") else None)(state()["current"]),15)
-        self.assertEqual(wave["phase"],"completed",wave.get("result"))
+        wave=wait(lambda:(lambda x:x if x and x["phase"] in ("accepted","failed","held","not_started") else None)(state()["current"]),15)
+        self.assertEqual(wave["phase"],"accepted",wave.get("result"))
         self.assertEqual([e["motion"] for e in rows(b) if e["kind"]=="preset"],[1002])
         self.assertFalse([e for e in rows(b) if e["kind"]=="velocity"])
         wait(lambda:state()["real_presets_ready"])
@@ -371,14 +371,14 @@ class FullExhibit(PairedLoopback):
             else:http("/api/release",data)
             def finished():
                 cur=state()["current"]
-                return cur if cur["id"]==rid and cur["phase"] in ("yielded","stopped","completed","failed") else None
+                return cur if cur["id"]==rid and cur["phase"] in ("yielded","stopped","completed","failed","released","not_started") else None
             return wait(finished)
         first=drive("forward",True);self.assertEqual((first["phase"],first["result"]["stopped"]),("yielded",False))
         blocked=wait(lambda:(lambda s:s if s["target_status"]=="waiting" and s["wireless_connected"] else None)(state()))
         self.assertIsNotNone(blocked["target_error"])
         (b/"test-rc").unlink();wait(lambda:state()["target_status"]=="ready")
-        second=drive("right",False);self.assertIn(second["phase"],("stopped","completed"))
-        self.assertTrue(second["result"]["stopped"]);self.assertIsNone(web.poll())
+        second=drive("right",False);self.assertEqual(second["phase"],"released")
+        self.assertFalse(second["result"]["stopped"]);self.assertIsNone(web.poll())
         print(f" [exhibit] {s['graph']['neurons']} neurons; pages=200/200; PC2 clock offset=86400s; decoded=wave/forward/right; "
               f"handset={first['phase']}, new press/release={second['phase']}",flush=True)
 

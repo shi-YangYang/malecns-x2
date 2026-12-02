@@ -29,10 +29,46 @@ export function panelConnection(ensure, eligible, {now=()=>performance.now(), la
   return {sync,destroy(){disposed=true;sync();}};
 }
 
+// A normal UP ends the input lock, not necessarily the robot's motion.
+export function panelLocks({localHeld,localReleased,remoteDrive,normalRelease,preset,face}) {
+  const held=!!(localHeld || (remoteDrive && !normalRelease && !localReleased));
+  return {drive:held, preset:!!(held || preset || face), face:!!(held || preset)};
+}
+
+export function actionNotice(mode, d) {
+  const reason = d?.message;
+  if (d?.end === 'link_lost') return '无线连接中断，没收到机器人最后的回执。正在自动重连。';
+  if (d?.receipt_recovered && d?.stopped) return '机器人已回报停稳。无线连接正在恢复。';
+  if (d?.phase === 'yielded') return '手柄已接管。等机器人站稳，再重新按方向键。';
+  if (
+    d?.phase !== 'failed' &&
+    ['pointer_cancel', 'lost_capture', 'contact_lost', 'left_key', 'focus_lost', 'page_hidden'].includes(
+      d?.input_cause,
+    )
+  )
+    return '触摸或焦点已离开，本次按住已结束。松开后重新按住。';
+  if (d?.phase === 'not_started' && typeof reason === 'string') return reason;
+  if (mode === 'real' && typeof reason === 'string') {
+    if (d.phase === 'failed') {
+      if (reason === '未确认真机停稳') return '已停止发送移动指令，尚未收到停稳回执。';
+      if (reason === '预设期间底盘未停稳') return '机器人未确认站稳，本次动作未记为完成。';
+      if (reason === '动作已播放，未确认机器人停稳' || reason === '已检测到动作，未收到播放器结束反馈') return reason;
+    }
+    if (reason.includes('起步') || reason.includes('持续行走')) return '机器人没能持续行走，本轮已结束。';
+    if (reason.includes('首条指令未收到')) return '机器人没有确认本次控制权，本轮已结束。';
+    if (reason.includes('偏航')) return '机器人偏离了开始时的朝向，已停止发送方向指令。';
+    // An ordinary short tap can stop before measurable travel. Its confirmed
+    // standstill belongs in the round history, not a warning on the control deck.
+    if (reason.startsWith('已停稳，未确认') &&
+        !(d.phase === 'stopped' && d.stopped === true && d.end === 'release')) return reason;
+  }
+  return d?.phase === 'failed' ? '这次没能确认动作完成，请稍后再试。' : '';
+}
+
 // The badge describes the control connection, not the current action or camera frame.
 function connectionBadge(s, online) {
   if (!online) return ['connecting', '连接中', '正在连接展台'];
-  if (s.halted) return ['blocked', '待现场确认', '控制暂不可用，请联系现场工作人员'];
+  if (s.halted) return ['blocked', '已暂停', '控制暂不可用，请联系现场工作人员'];
   if (s.brain === 'error') return ['offline', '暂不可用', '脑模型尚未就绪'];
   if (s.target_status === 'ready' && s.brain === 'ready')
     return ['connected', '已连接', s.mode === 'real' ? '已连接机器人' : '已连接仿真'];
@@ -49,7 +85,7 @@ export function setupCockpit(post,onBusyChange){
   if(!$('camera'))return null;
   let state,online=false,available=false,instance,session,tab='gestures',faceEpoch=0,faceBusy=false;
   let previewEpoch=0, motionBusy=false, clipTimer;
-  let channel='',epoch=0,request,objectUrl,expiry,displayed=false;
+  let channel='',epoch=0,request,objectUrl,expiry,discard,recovered,displayed=false;
   const video=$('previewFilm'), preview=$('facePreview'), image=$('camera'), standby=$('cameraOff');
   const text=(el,value)=>{if(el.textContent!==t(value))el.textContent=value;};
   function closePreview(){
@@ -108,7 +144,8 @@ export function setupCockpit(post,onBusyChange){
       playing=true;
       clipTimer=setTimeout(()=>{if(ticket===faceEpoch){faceBusy=false;syncKeys();onBusyChange();}},3000);
       playPreview(item);
-      if (real) message.success('头屏已接收「' + item.label + '」。', {key:'face'});
+      if (real && reply.speech_accepted===false) message.info('表情已接收，语音未确认。',{key:'face'});
+      else if (real) message.success('头屏已接收「' + item.label + '」。', {key:'face'});
     } catch (error) {
       if (ticket === faceEpoch) message.error(error instanceof FaceRequestError ? error.message :
         '表情状态未知，请先看一下机器人头屏。', {key:'face'});
@@ -126,7 +163,8 @@ export function setupCockpit(post,onBusyChange){
     pick('gestures');
   }
   function clearFrame(){
-    clearTimeout(expiry);displayed=false;image.hidden=true;standby.hidden=false;image.removeAttribute('src');
+    clearTimeout(expiry);clearTimeout(discard);clearTimeout(recovered);recovered=null;
+    $('cameraSignal').hidden=true;delete image.dataset.stale;displayed=false;image.hidden=true;standby.hidden=false;image.removeAttribute('src');
     if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null;}
   }
   function resetCamera(next){
@@ -151,7 +189,18 @@ export function setupCockpit(post,onBusyChange){
       if(current!==epoch||control.signal.aborted||left<=0)throw Error();
       const old=objectUrl;objectUrl=temp;temp=null;image.src=objectUrl;
       image.hidden=false;standby.hidden=true;displayed=true;if(old)URL.revokeObjectURL(old);
-      clearTimeout(expiry);expiry=setTimeout(clearFrame,left);
+      clearTimeout(expiry);clearTimeout(discard);delete image.dataset.stale;
+      if(real&&!$('cameraSignal').hidden&&!recovered){
+        recovered=setTimeout(()=>{recovered=null;$('cameraSignal').hidden=true;},1200);
+      }
+      expiry=setTimeout(()=>{
+        if(!real){clearFrame();return;}
+        // A delayed view is explicitly marked, never presented as live. Keep
+        // its layout through short radio gaps; erase it on timeout or new session.
+        clearTimeout(recovered);recovered=null;
+        image.dataset.stale='';$('cameraSignal').hidden=false;
+        discard=setTimeout(clearFrame,5000);
+      },left);
       return true;
     }catch{
       // One missed real frame is not a disconnect. Its predecessor still has
@@ -195,7 +244,7 @@ export function setupCockpit(post,onBusyChange){
     standby.querySelector('.camera-reticle').hidden=!real;
     image.alt=real?'灵犀 X2 前置相机实时视野':'灵犀 X2 的实时仿真画面';
     const looking=real?['starting','waiting','ready'].includes(s.target_status):s.target_status==='ready';
-    const next=online&&session&&looking&&!document.hidden?s.mode+':'+session:'';
+    const next=(online||real)&&session&&looking&&!document.hidden?s.mode+':'+session:'';
     if(next!==channel){resetCamera(next);startPoll();}
     text($('cameraNote'),real?'等待相机画面':s.target_status==='error'?'仿真暂无画面':'等待仿真画面');
   }

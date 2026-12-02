@@ -20,6 +20,7 @@ def execute(root, rid):
             and os.environ.get("ROS_DOMAIN_ID") == "47" and os.environ.get("ROS_LOCALHOST_ONLY") == "1"
             and os.readlink("/proc/self/ns/pid") == (root/"pidns").read_text(), "Not owned simulation")
     decision, case = read_decision(root, rid)
+    panel=read(root/"bridge_registration.json").get("panel_commands") is True
     row = PRESETS[decision["decoded"]]
     from malecns_lab.experiments.x2_preset_compat import isolated_environment
     from malecns_lab.experiments import x2_preset_identity as abi
@@ -123,6 +124,10 @@ def execute(root, rid):
                 if cancel is not None and cancel_ack is None: cancel_ack=marker("cancel-ack")
                 rclpy.spin_once(node, timeout_sec=.01)
                 now = stamp()
+                if panel and ack and ack.get("request_id")==rid and sent is not None:
+                    if ack["code"]!=0 or ack["state"]==400:
+                        outcome="rejected" if ack["code"] else "accepted"
+                        break
                 require(child.poll() in (None,0), "Set helper failed; see preset.log")
                 if child.poll()==0 and not sent and flagged():
                     outcome="not_sent"; break
@@ -133,6 +138,9 @@ def execute(root, rid):
                     continue
                 standing = player[2] and odom[3] > .50 and odom[4] > .82
                 stationary = standing and odom[1]<.025 and odom[2]<.04
+                if panel and not flagged():
+                    if not sent: (case/"authorize-set").touch(exist_ok=True)
+                    continue  # ordinary panel commands end on the service response
                 require(identity_ok, "Unexpected MC player identity or transition")
                 if not baseline and stationary and player[1]==0 and not flagged():
                     baseline.update({n: joints[n][1] for n in targets})

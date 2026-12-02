@@ -26,6 +26,6 @@ def expression(server, body):
     face = body.get("face")
     result = server.app.expression(face, body.get("session"))
     voice = getattr(server, "voice", None)
-    if voice and result["status"] in ("preview", "accepted"):
+    if voice and result["status"] == "preview":
         voice.cue(voice.begin(), face)
     return 200, result

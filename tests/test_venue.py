@@ -107,21 +107,46 @@ class VenueHandoff(unittest.TestCase):
         self.assertEqual((a.active,a.state["current"]["cue"]),(c,"left"))
         self.assertFalse((a.simroot/"requests"/b).exists())
 
-    def test_motion_face_admission_under_same_lock_and_unknown_ack(self):
+    def test_face_in_flight_admits_drive_but_not_another_preset(self):
         a=self.app; sid=a.state["session"]
         def on_face(*_,**kw):
-            for cue in ("wave","forward_left"):
-                with self.assertRaises(Unavailable):
-                    a.submit(cue,"f"*32,grip="e"*32 if cue!="wave" else None)
-            raise TimeoutError
-        with patch.object(a.media,"request",side_effect=on_face),self.assertRaises(TimeoutError):
-            a.expression("wink",sid)
-        with self.assertRaises(Unavailable):self.press()
-        with a.cv,patch("time.monotonic",return_value=a.face_until):a._expire_face()
-        self.press()
+            with self.assertRaises(Unavailable):a.submit_from_panel(sid,"wave","f"*32)
+            self.assertTrue(a.submit_from_panel(sid,"forward_left","e"*32,grip="c"*32))
+            with self.assertRaises(Unavailable):a.expression("wink",sid)
+            return True
+        with patch.object(a.media,"request",side_effect=on_face):
+            self.assertEqual(a.expression("wink",sid)["status"],"accepted")
+
+    def test_held_drive_blocks_face_and_preset_but_release_unlocks_face(self):
+        self.press();a=self.app;sid=a.state["session"]
         with self.assertRaises(Unavailable):a.expression("wink",sid)
+        with self.assertRaises(Unavailable):a.submit_from_panel(sid,"wave","f"*32)
         a.release_drive(self.rid,self.key,"pointer_up")
-        with self.assertRaises(Unavailable):a.expression("wink",sid)
+        with patch.object(a.media,"request",return_value=True):
+            self.assertEqual(a.expression("wink",sid)["status"],"accepted")
+
+    def test_pressed_during_preset_dispatch_needs_own_renewal(self):
+        a=self.app;sid=a.state["session"];first="1"*32
+        a.submit_from_panel(sid,"wave",first)
+        def accept(*_):
+            a._finish(first,"accepted","运控已接受本次动作。",stopped=False,end="preset_accepted")
+            a.active=a.case=None
+        with patch.object(a.cv,"wait_for",side_effect=accept):
+            self.assertTrue(a.submit_from_panel(sid,"forward","3"*32,grip="4"*32))
+        self.assertEqual(a.grip.seq,0)
+        a.release_drive("3"*32,"4"*32,"pointer_up")
+        self.assertFalse(a.renew_drive("3"*32,"4"*32,1))
+        self.assertFalse((a.simroot/"next.json").exists())
+
+    def test_release_receipt_never_claims_physical_standstill(self):
+        self.press();a=self.app;a.release_drive(self.rid,self.key,"pointer_up")
+        receipt=dict(request_id=self.rid,session=a.state["session"],target="real",phase="released",
+                     end="release",stopped=False,message="方向输入已结束。")
+        for bad in (dict(stopped=True),dict(end="wrong"),dict(phase="accepted")):
+            atomic(a.case/"done.json",{**receipt,**bad})
+            with self.assertRaises(RuntimeError):a._await_feedback(self.rid,a.case,a.simroot,"forward")
+        atomic(a.case/"done.json",receipt);a._await_feedback(self.rid,a.case,a.simroot,"forward")
+        self.assertFalse(a.state["current"]["result"]["stopped"])
 
     def test_cancelled_pointer_or_released_successor_never_starts_a_round(self):
         self.press();a=self.app;sid=a.state["session"]
@@ -191,6 +216,30 @@ class VenueHandoff(unittest.TestCase):
         self.assertEqual(launch.call_count,5)
         self.assertTrue(a.state["halted"]);self.assertIsNone(a.active)
         self.assertFalse((a.simroot/"next.json").exists())
+
+    def test_unknown_wireless_round_seals_old_session_without_pausing_next_visitor(self):
+        from malecns_lab.exhibit.codec import symbols_for
+        a=self.app; rid="c"*32
+        a.pc2_client=Path("site.json")
+        def report(peer,ready):
+            atomic(a.simroot/"link.json",dict(mode="real",t=time.monotonic(),session=a.state["session"],
+                   ready=ready,presets_ready=ready,pc2_session=peer,handset_generation=11))
+            a._refresh_robot_status()
+        with a.cv: report("1"*32,True)
+        a.submit("wave",rid)
+        word=list(symbols_for("wave"))
+        with patch("malecns_lab.exhibit.live.observe_action",return_value=("wave",dict(symbols=word,window_votes=[[v,v] for v in word]),[])), patch.object(a,"_await_feedback",side_effect=RuntimeError("missing receipt")):
+            a._interact(rid,"wave",a.case,a.simroot)
+        self.assertTrue((a.simroot/"shutdown").exists())
+        self.assertFalse(a.state["halted"]);self.assertEqual(a.state["current"]["phase"],"failed")
+        with self.assertRaises(Unavailable):a.submit("wave","d"*32)
+        a.stream.close();a.proc=None;a.state["sim"]="off"; a.start_target();self.addCleanup(a.stream.close)
+        with a.cv: report("2"*32,False)
+        with self.assertRaises(Unavailable):a.submit("wave","d"*32)
+        with a.cv: report("2"*32,True)
+        self.assertTrue(a._available());self.assertFalse((a.simroot/"next.json").exists())
+        a.stop();self.assertTrue(a.state["halted"])
+        with self.assertRaises(Unavailable):a.submit("wave","e"*32)
 
     def test_brief_new_outage_does_not_inherit_a_previous_30s_penalty(self):
         a=self.app

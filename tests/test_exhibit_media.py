@@ -28,7 +28,7 @@ JPEG=(ROOT/"tests/fixtures/media-chart.jpg").read_bytes()
 
 class CameraAndScreen:
     def __init__(self):
-        self.cache=FrameCache(); self.calls=[]
+        self.cache=FrameCache(); self.calls=[]; self.speech=[]
         self.head=RosMedia(threading.Event())
         self.head.wake=lambda:None
         class Video:
@@ -41,6 +41,7 @@ class CameraAndScreen:
         f=Future();f.set_result(NS(success=True));return f
     def frame(self): return self.cache.get()
     def play(self,key): return self.head.play(key)
+    def speak_cue(self,key): self.speech.append(key);return True
 
 
 @contextmanager
@@ -141,8 +142,9 @@ class MediaTests(unittest.TestCase):
                             app.state["sim"]="ready"
                             self.assertEqual(http("POST","/api/face",b,authorize=False)[0],403)
                             self.assertEqual(http("POST","/api/face",{**b,"face":"../other.mp4"})[0],400)
-                            self.assertEqual(json.loads(http("POST","/api/face",b)[2]),{"status":"accepted"})
+                            self.assertEqual(json.loads(http("POST","/api/face",b)[2]),{"status":"accepted","speech_accepted":True})
                             self.assertEqual(backend.calls,[(f"{PC3_DIR}/hearts.mp4",1,1)])
+                            self.assertEqual(backend.speech,["hearts"])
                             app.state["halted"]=True
                             self.assertEqual(http("POST","/api/face",b)[0],409)
                             backend.cache.put(JPEG,2,time.monotonic()-2)
@@ -221,13 +223,13 @@ class MediaTests(unittest.TestCase):
                 self.assertEqual(face(sid),(409,{"error":"机器人尚未就绪，表情没有发送。"}))
                 media.request.assert_not_called()
                 app.state["sim"]="ready"
-                for receipt in (False,None,True):
+                for receipt in (False,None,True,{"accepted":True,"speech_accepted":False},{"accepted":True,"speech_accepted":True}):
                     with app.cv, patch("time.monotonic",return_value=float("inf")):app._expire_face()
                     media.request.reset_mock(); media.request.return_value=receipt
                     result=face(sid)
-                    expected=(200,{"status":"accepted"}) if receipt else (409,{"error":"没收到播放回执，请先看一下机器人头屏。"})
+                    expected=(200,{"status":"accepted","speech_accepted":isinstance(receipt,dict) and receipt["speech_accepted"]}) if receipt else (409,{"error":"没收到播放回执，请先看一下机器人头屏。"})
                     self.assertEqual(result,expected)
-                    media.request.assert_called_once_with(sid,"face",face="starry")
+                    media.request.assert_called_once_with(sid,"face",face="starry",voice_receipt=True)
 
     def test_node_uses_ack_not_future_presence_and_never_retries(self):
         backend=CameraAndScreen();node,typ,clients=backend.head.ros;c=clients[0]

@@ -14,7 +14,7 @@ PIN_DIRECTORY = Path("/etc/malecns-writer-pin")
 BOOT_FILE = Path("/proc/sys/kernel/random/boot_id")
 FIRMWARE = "release-lx2501_3_t2d5-soc0-v1.1.5"
 TTL = 6.0
-PIN_FIELDS = ("robot", "board", "build", "pc2", "host_key")
+PIN_FIELDS = ("robot", "board", "pc2", "host_key")
 WAIT = "正在核验本次开机的运控和里程计来源"
 MISMATCH = "本次运控或里程计发布端与运控板记录不一致，动作未开放"
 
@@ -35,6 +35,10 @@ def private_json(path):
 
 def enrollment(root=PIN_DIRECTORY):
     pin = private_json(root / "enrollment.json")
+    # Older enrollments recorded mc.state's per-run process_hash as "build".
+    # It is not a firmware digest. Normalize in memory; leave the field copy intact.
+    if isinstance(pin, dict):
+        pin.pop("build", None)
     if (not isinstance(pin, dict) or set(pin) != {*PIN_FIELDS, "firmware", "profile"}
             or pin["firmware"] != FIRMWARE or pin["profile"] != PROFILE
             or not all(isinstance(pin[k], str) and re.fullmatch(r"[0-9a-f]{64}", pin[k]) for k in PIN_FIELDS)):
@@ -75,11 +79,11 @@ class BootWireProfile:
                 return False
             p = rec["proof"]
             wire = parse_proof(p)
-            if any(p[k] != self.pin[k] for k in ("robot", "board", "build", "firmware")):
+            if any(p[k] != self.pin[k] for k in ("robot", "board", "firmware")):
                 return False
             self.reason = MISMATCH
             if not wire.matches(node): return False
-            self.identity = (rec["stream"], p["boot"], p["pid"], p["ticks"], wire.endpoints)
+            self.identity = (rec["stream"], p["boot"], p["pid"], p["ticks"], p["build"], wire.endpoints)
             return True
         except (OSError, ValueError, TypeError, KeyError):
             return False

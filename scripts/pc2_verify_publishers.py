@@ -90,7 +90,7 @@ def stable(proof):
     robot, pc2 = local_ids()
     if robot != proof["robot"]: raise ValueError("SOC0 与 PC2 不属于同一台机器人")
     return dict(profile=PROFILE, firmware=proof["firmware"], robot=robot, pc2=pc2,
-                board=proof["board"], build=proof["build"], host_key=host_key().hex())
+                board=proof["board"], host_key=host_key().hex())
 
 
 def publish(path, value, *, exclusive=False):

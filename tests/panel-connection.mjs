@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {panelConnection} from '../frontend/src/components/control/cockpit.js';
+import {panelConnection, actionNotice, panelLocks} from '../frontend/src/components/control/cockpit.js';
 
 test('one visible panel, one request; bounded backoff, pause when hidden, no action replay',async()=>{
   let now=0,visible=true,job=null,finish;
@@ -27,4 +27,24 @@ test('late connect reply cannot restore the penalty of a recovered outage',async
   eligible=false;c.sync(true);eligible=true;c.sync();
   finish({retry_after_ms:30000});await first;
   assert.equal(job.ms,0);c.destroy();
+});
+
+test('a normal short release is quiet only with a positive standstill receipt', () => {
+  const stop={phase:'stopped',stopped:true,end:'release',message:'已停稳，未确认持续位移。'};
+  assert.equal(actionNotice('real',stop),'');
+  assert.equal(actionNotice('real',{...stop,message:'已停稳，未确认向所选方向转动。'}),'');
+  assert.match(actionNotice('real',{phase:'failed',message:'未确认真机停稳'}),/尚未收到停稳回执/);
+  assert.match(actionNotice('real',{phase:'failed',message:'动作已播放，未确认机器人停稳'}),/未确认机器人停稳/);
+  assert.match(actionNotice('real',{...stop,phase:'failed',stopped:false,end:'link_lost'}),/无线连接中断/);
+  assert.match(actionNotice('real',{...stop,phase:'yielded',stopped:false}),/手柄已接管/);
+});
+
+test('panel locks are asymmetric, including before SSE and just after local UP', () => {
+  assert.equal(actionNotice('real',{phase:'not_started',message:'运控未接受本次动作。'}),'运控未接受本次动作。');
+  for (const bits of [{localHeld:true},{remoteDrive:true}])
+    assert.deepEqual(panelLocks(bits),{drive:true,preset:true,face:true});
+  for (const bits of [{remoteDrive:true,localReleased:true},{remoteDrive:true,normalRelease:true}])
+    assert.deepEqual(panelLocks(bits),{drive:false,preset:false,face:false});
+  for (const bits of [{preset:true},{face:true}]) assert.equal(panelLocks(bits).drive,false);
+  assert.equal(actionNotice('real',{phase:'released',end:'release',stopped:false,message:'方向输入已结束。'}),'');
 });

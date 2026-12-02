@@ -16,12 +16,27 @@ def receive_compressed(cache, msg, ros_now):
 
 
 class RosMedia:
-    def __init__(self, stop, *, voice_enabled=False):
+    def __init__(self, stop, *, voice_enabled=False, wireless=False):
         from .voice.lane import BoardAudio
         self.audio = BoardAudio() if voice_enabled else None
         self.stop, self.cache = stop, FrameCache()
         self.lock, self.playing = threading.Lock(), threading.Lock()
         self.thread = self.ros = None
+        self.encoder = None
+        if wireless:
+            try:
+                import cv2, numpy as np
+                def pack(jpeg):
+                    frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+                    if frame is None: return jpeg
+                    h,w = frame.shape[:2]
+                    if w > 960:
+                        frame = cv2.resize(frame, (960,max(1,round(h*960/w))), interpolation=cv2.INTER_AREA)
+                    ok, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 64])
+                    return data.tobytes() if ok and data.size < len(jpeg) else jpeg
+                self.encoder = pack
+            except ImportError: pass
+        self.audio_file = None
         self.retry_at = self.last_view = 0.
 
     def wake(self):
@@ -35,7 +50,12 @@ class RosMedia:
     def frame(self):
         self.last_view = time.monotonic()
         self.wake()
-        return self.cache.get()
+        jpeg, age = self.cache.get()
+        if not jpeg or not self.encoder or len(jpeg) < 48*1024: return jpeg, age
+        start = time.monotonic()
+        try: jpeg = self.encoder(jpeg)
+        except Exception: pass  # An optional JPEG codec must not take down the camera.
+        return jpeg, age + time.monotonic() - start
 
     def run(self):
         ctx = node = executor = audio = None
@@ -59,6 +79,10 @@ class RosMedia:
                 for name in ("/face_ui_proxy/play_video", "/aimdk_5Fmsgs/srv/PlayVideo"):
                     clients.append(node.create_client(PlayVideo, name))
             except ImportError: PlayVideo = None  # Camera and expression capability are independent.
+            try:
+                from aimdk_msgs.srv import PlayAudioFile
+                self.audio_file = (node, PlayAudioFile, node.create_client(PlayAudioFile, "/aimdk_5Fmsgs/srv/PlayAudioFile"))
+            except ImportError: pass
             self.ros = node, PlayVideo, clients
             sub = None
             def on_image(msg):
@@ -78,11 +102,32 @@ class RosMedia:
         except Exception as exc:
             print(f"媒体接口未就绪：{exc}", file=sys.stderr, flush=True)
         finally:
-            self.ros = None
+            self.ros = self.audio_file = None
             if audio:audio.close()
             if executor: executor.shutdown()
             if node: node.destroy_node()
             if ctx and ctx.ok(): ctx.shutdown()
+
+    def speak_cue(self, face):
+        """Play one installed PC3 WAV after video admission, without opening a mic."""
+        binding = self.audio_file
+        if face not in FACES or not binding or self.stop.is_set(): return False
+        try:
+            node, typ, client = binding
+            if not client.service_is_ready(): return False
+            req = typ.Request()
+            req.file.pkg_name, req.file.file_name = "malecns_face", face + ".wav"
+            req.file.file_path = PC3_DIR + "/cues/"
+            req.file.priority, req.file.priority_weight = 6, 0
+            req.request.header.stamp = node.get_clock().now().to_msg()
+            future = client.call_async(req)
+            done = threading.Event(); future.add_done_callback(lambda _: done.set())
+            if not done.wait(.65):
+                client.remove_pending_request(future); return False
+            # AimDK spells this field "reponse". It acknowledges the file request.
+            return future.result().reponse.status.value == 1
+        except Exception:
+            return False
 
     def play(self, face):
         if face not in FACES or not self.playing.acquire(blocking=False): return False
@@ -111,7 +156,7 @@ class RosMedia:
 @contextmanager
 def media_lane(**options):
     stop = threading.Event()
-    backend = RosMedia(stop, voice_enabled=(options.get("cfg") or {}).get("voice_enabled") is True)
+    backend = RosMedia(stop, wireless=bool(options.get("cfg")), voice_enabled=(options.get("cfg") or {}).get("voice_enabled") is True)
     if backend.audio is not None:backend.wake()
     def listen():
         try: media_listener(stop, backend, **options)

@@ -221,6 +221,69 @@ class PhysicalRounds(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"未确认"):self.session.handle(self.rid)
         # An ACK without matched playback is not authority to interrupt another player.
         self.assertEqual([c for c in self.link.calls if c[0]=="preset"],[("preset",1002,False)])
+
+    def test_panel_wave_ack_does_not_claim_playback_or_standstill(self):
+        self.session.venue=True;decision(self.root,self.rid,"wave")
+        self.link.stationary=lambda:False
+        out=self.session.handle(self.rid)
+        self.assertEqual((out["phase"],out["stopped"]),("accepted",False))
+        self.assertEqual([c for c in self.link.calls if c[0]=="preset"],[("preset",1002,False)])
+
+    def test_panel_gesture_then_direction_reaches_velocity_during_playback(self):
+        self.session.venue=True;decision(self.root,self.rid,"wave");self.session.handle(self.rid)
+        self.link.player.player_state.value=2
+        self.link.standing_confirmed=lambda:False
+        rid="c"*32;case=decision(self.root,rid,"forward")
+        def release():
+            if self.link.n==3: atomic(case/"drive-end.json",dict(id=rid,reason="release"))
+        self.link.on_spin=release
+        out=self.session.handle(rid)
+        self.assertEqual((out["phase"],out["stopped"],out["end"]),("released",False,"release"))
+        self.assertLessEqual(self.link.n,4)
+        speeds=[v[1:] for v in self.link.calls if v[0]=="velocity"]
+        self.assertGreater(speeds[0][0],0)
+        self.assertEqual(speeds[1:],[(0.,0.)])
+
+    def test_panel_rejected_gesture_is_not_a_failed_link(self):
+        self.session.venue=True;decision(self.root,self.rid,"wave")
+        self.link.preset=Mock(return_value=ack(42))
+        out=self.session.handle(self.rid)
+        self.assertEqual((out["phase"],out["end"],out["stopped"]),("not_started","preset_rejected",False))
+        self.link.preset.assert_called_once_with(PRESETS["wave"])
+
+    def test_panel_ordinary_release_does_not_wait_for_native_stand(self):
+        self.session.venue=True
+        case=decision(self.root,self.rid,"backward")
+        self.link.standing_confirmed=lambda:False
+        def release():
+            if self.link.n==3:atomic(case/"drive-end.json",dict(id=self.rid,reason="release"))
+        self.link.on_spin=release
+        out=self.session.handle(self.rid)
+        self.assertEqual((out["phase"],out["stopped"],out["end"]),("released",False,"release"))
+        self.assertEqual(self.link.n,3)
+        self.assertEqual(self.link.calls[-1],("velocity",0.,0.))
+
+    def test_release_waits_for_late_stand_and_never_resends_velocity(self):
+        case=decision(self.root,self.rid,"backward")
+        self.link.standing_confirmed=lambda:self.link.n>=82
+        def lift():
+            if self.link.n==3:atomic(case/"drive-end.json",dict(id=self.rid,reason="release"))
+        self.link.on_spin=lift
+        self.assertEqual(self.session.handle(self.rid)["phase"],"completed")
+        self.assertGreaterEqual(self.link.n,87)
+        vs=[v[1:] for v in self.link.calls if v[0]=="velocity"]
+        self.assertEqual(vs[vs.index((0.,0.)):],[(0.,0.)])
+
+    def test_frozen_odometry_after_release_is_not_stopped(self):
+        case=decision(self.root,self.rid,"backward")
+        def lift():
+            if self.link.n==3:atomic(case/"drive-end.json",dict(id=self.rid,reason="release"))
+            if self.link.n==7:self.last_odom=self.link.odom
+            if self.link.n>=7:self.link.odom=self.last_odom
+        self.link.on_spin=lift
+        with self.assertRaisesRegex(RuntimeError,"未确认真机停稳"):self.session.handle(self.rid)
+        self.assertEqual(load(case/"guard-rejection.json")["gate"],"drive_settle")
+
     def test_stop_cancels_a_playing_gesture_only_once(self):
         case=decision(self.root,self.rid,"wave")
         def stop():
@@ -348,6 +411,45 @@ class HandoffEvidence(unittest.TestCase):
         self.assertIsNotNone(self.f.ready_reason(idle=True,gate="standby"))
         self.now+=.01;self.frame(name="rc",mode="LOCOMOTION_DEFAULT")
         self.assertIsNotNone(self.f.ready_reason(gate="drive"))
+
+    def test_wave_chest_heading_is_not_a_playback_veto_or_standstill_proof(self):
+        self.quiet()
+        self.f.mc[1].motion_status.player_state.value=2
+        # Field wave: PLAYING, standing FSM 4, planar speed .001737 m/s, raw yaw 0.
+        # Derived heading was not logged on the old receiver. Test both possibilities.
+        for derived in (.08,None):
+            self.f.odom=(self.now,.001737,0.,*self.f.odom[3:5],derived)
+            self.assertIsNone(self.f.ready_reason(gate="preset_playback"))
+            self.assertFalse(self.f.stationary())
+            self.assertIsNotNone(self.f.ready_reason(idle=True))
+        for speed,yaw in ((.08,0.),(.001737,.08)):
+            self.f.odom=(self.now,speed,yaw,*self.f.odom[3:5],0.)
+            self.assertIsNotNone(self.f.ready_reason(gate="preset_playback"))
+
+    def test_passive_preset_tail_is_not_authority_to_start_or_ignore_protection(self):
+        self.quiet()
+        self.now+=.01; self.frame(speed=.06)
+        self.assertIsNone(self.f.ready_reason(gate="preset_settle"))
+        self.assertFalse(self.f.stationary())
+        self.assertIsNotNone(self.f.ready_reason(idle=True))
+        self.assertIsNotNone(self.f.ready_reason(gate="preset_playback"))
+        self.f.mc[1].motion_status.player_state.value=2
+        self.assertIsNotNone(self.f.ready_reason(gate="preset_settle"))
+        self.now+=.01; self.frame(fsm=6)
+        self.assertIn("SAFE",self.f.ready_reason(gate="preset_settle"))
+        self.now+=1.
+        self.assertIsNotNone(self.f.ready_reason(gate="preset_settle"))
+
+    def test_panel_input_accepts_player_not_stale_feedback_or_safe_mode(self):
+        self.quiet(); self.f.mc[1].motion_status.player_state.value=2
+        self.assertIsNone(self.f.ready_reason(gate="panel_input"))
+        self.assertIsNotNone(self.f.ready_reason(idle=True))
+        self.f.mc[1].motion_status.player_state.value=8
+        self.assertIsNotNone(self.f.ready_reason(gate="panel_input"))
+        self.now+=.01; self.frame(fsm=6)
+        self.assertIn("SAFE",self.f.ready_reason(gate="panel_input"))
+        self.now+=1.
+        self.assertIsNotNone(self.f.ready_reason(gate="panel_input"))
 
     def test_unseen_selection_is_not_a_veto_but_a_known_priority_conflict_is(self):
         self.quiet(name="");self.assertIsNone(self.f.rc_priority)

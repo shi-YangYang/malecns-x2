@@ -63,15 +63,15 @@ class RecordedDrive(unittest.TestCase):
         s.end=lambda: "release" if link.ms>=release else None
         return link,s
 
-    def test_renew_during_confirmed_entry_not_switching_then_wait_for_real_settle(self):
+    def test_renew_during_confirmed_entry_not_switching_then_release_without_settle(self):
         l,s=self.prepare();result=s.drive("forward",{"created_mono":l.clock()})
-        self.assertEqual(result["phase"],"completed")
+        self.assertEqual((result["phase"],result["stopped"]),("released",False))
         self.assertEqual(l.writes,[(0,.2,0.),(180,.2,0.),(280,.2,0.),(381,0.,0.)])
-        self.assertGreaterEqual(l.ms,2080+450)  # not the earlier 5/STAND_DEFAULT frame
+        self.assertEqual(l.ms,381)  # release receipt does not wait for the 2080 ms standing frame
 
     def test_release_during_first_200_cannot_resume(self):
         l,s=self.prepare(release=80);result=s.drive("forward",{"created_mono":l.clock()})
-        self.assertEqual(result["phase"],"stopped")
+        self.assertEqual((result["phase"],result["stopped"]),("released",False))
         self.assertEqual(l.writes,[(0,.2,0.),(80,0.,0.)])
 
     def test_entry_is_bounded_without_retries(self):
@@ -145,7 +145,8 @@ class RecordedDrive(unittest.TestCase):
                 ("forward",0,"stopped")):
             with self.subTest(key=key,body_sign=body_sign):
                 l,s=self.prepare(release=1180,transform=hold);l.body_sign=body_sign
-                self.assertEqual(s.drive(key,{"created_mono":l.clock()})["phase"],expected)
+                out=s.drive(key,{"created_mono":l.clock()})
+                self.assertEqual((out["phase"],out["measured"]),("released",expected=="completed"))
                 writes=[ms for ms,v,w in l.writes if v or w]
                 self.assertGreaterEqual(len(writes),9);self.assertLess(max(writes),1180)
                 self.assertEqual(l.writes[-1][1:],(0.,0.));self.doCleanups()
@@ -173,7 +174,7 @@ class RecordedDrive(unittest.TestCase):
                         self.assertGreaterEqual(w,old);self.assertLessEqual(w-old,(cap-entry)*(at-t)/1000+1e-10)
                     self.assertEqual(l.writes[-1][1:],(0.,0.))
                     if body==1:
-                        self.assertEqual((result["end"],result["phase"]),("release","completed"))
+                        self.assertEqual((result["end"],result["phase"]),("release","released"))
                     else:
                         end="turn_stalled" if turn else "linear_stalled"
                         self.assertEqual((result["end"],result["phase"]),(end,"stopped"))

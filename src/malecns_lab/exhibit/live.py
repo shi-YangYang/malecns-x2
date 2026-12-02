@@ -256,7 +256,7 @@ class LiveExhibit:
             dev=self.mode=="dev"
             root=self.output/(("live-" if dev else "robot-")+key); root.mkdir(mode=0o700); (root/"requests").mkdir()
             atomic(root/"bridge_registration.json",dict(mode="interactive",target=self.mode,simulation_only=dev,run_id=root.name,
-                   session_id=key,graph_sha256=self.brain.graph_hash,environment=self.environment,
+                   session_id=key,graph_sha256=self.brain.graph_hash,environment=self.environment,panel_commands=dev,
                    transport="pc2-client" if self.pc2_client else "sim" if dev else "wired"))
             (root/"heartbeat").touch()
             self.stream=(root/"launch.log").open("x")
@@ -508,16 +508,33 @@ class LiveExhibit:
             self._end_drive("release",input_cause=cause if isinstance(cause,str) and cause in INPUT_CAUSES else None)
             return True
 
+    def _released_input(self):
+        return bool(self.grip and self.grip.ended=="release" and
+                    self.state["current"].get("input_cause") in NORMAL_RELEASES and not self.change)
+
     def submit_from_panel(self,session,cue,rid,*,previous=None,**kwargs):
         with self.cv:
             if not session or session!=self.state["session"]: raise Unavailable("连接已更新，请重新点选动作")
-            if self.state.get("face_busy"): raise Unavailable("表情播放中，请稍后再试。")
+            if cue not in DIRECTIONS and self.state.get("face_busy"): raise Unavailable("表情播放中，请稍后再试。")
             if previous is not None:
                 if kwargs.get("suggestion") is not None: raise ValueError("建议不能接续方向")
                 if rid in self.seen:
                     if self.seen[rid]!=cue: raise ValueError("请求编号已用于其他动作")
                     return False
                 return self._reserve_direction(previous,cue,rid,kwargs.get("grip"))
+            # The transport has one command slot. Serialize only its dispatch/UP
+            # receipt, never the physical playback or a standstill observation.
+            # A DOWN gets no positive lease before its HTTP response: a late UP
+            # therefore cannot revive it. Never cross a new session or takeover.
+            if self.active and (self._released_input() or
+                    (cue in DIRECTIONS and self.state["current"]["cue"] in PRESETS)):
+                prior=self.active
+                peer,gen=self.press_pc2,self.press_generation
+                self.cv.wait_for(lambda:self.active!=prior or self.state["halted"] or self.closing.is_set(),2.)
+                link=self._robot_frame() if self.mode=="real" else {}
+                if (self.active or self.state["current"].get("id")!=prior or self.state["session"]!=session or self.change or
+                        (peer,gen)!=(link.get("pc2_session"),link.get("handset_generation"))):
+                    raise Unavailable("执行端暂不可用")
             return self.submit(cue,rid,**kwargs)
 
     def submit(self,cue,rid,*,grip=None,suggestion=None):
@@ -535,7 +552,7 @@ class LiveExhibit:
                 if (not item or item["id"]!=suggestion or item["cue"]!=cue or
                         time.monotonic()>=self.suggestion_until or self._suggestion_key(cue,link)!=self.suggestion_source):
                     raise Unavailable("这条建议已失效")
-            if self.state.get("face_busy") or not self._available(link) or self.active or self.change or self.state["halted"]:
+            if (cue not in DIRECTIONS and self.state.get("face_busy")) or not self._available(link) or self.active or self.change or self.state["halted"]:
                 raise Unavailable("执行端未就绪、正在执行，或已停止")
             if self.environment=="production" and cue not in (*DIRECTIONS,*PRESETS):
                 raise Unavailable("不在展台动作目录")
@@ -629,14 +646,17 @@ class LiveExhibit:
             with self.cv:
                 if dispatched:
                     (case/self.stop_marker).touch(); (root/"shutdown").touch()
-                    self.state["halted"]=True
+                    # Seal this failed round and retire its worker. A paired kiosk
+                    # admits a NEW press only after the next PC2 session reports ready
+                    # (idle player, standing and fresh odometry). Never unlatch manual Stop.
+                    if not self.pc2_client: self.state["halted"]=True
                     self._sim_status("closing" if self.proc and self.proc.poll() is None else "error","动作反馈未确认，需要重新连接")
                 self._finish(rid,"failed",str(e),**({"end":"link_lost"} if isinstance(e,WirelessOutcomeUnknown) else {}))
         finally:
             with self.cv:
                 cur=self.state["current"]
                 ordinary=(self.grip and self.grip.ended=="release" and cur.get("input_cause") in NORMAL_RELEASES
-                          and cur["phase"] in ("neutral","completed","cancelled","stopped") and not self.stop_flag.is_set())
+                          and cur["phase"] in ("released","neutral","completed","cancelled","stopped") and not self.stop_flag.is_set())
                 if ordinary:
                     self.last_direction=(rid,self.grip.key,self.state["session"],self.press_generation,self.press_pc2,
                                          time.monotonic()+SWITCH_WINDOW)
@@ -714,6 +734,16 @@ class LiveExhibit:
                     self._end_drive(HANDSET_TAKEOVER)
                     self._finish(rid,phase,done["message"],end=HANDSET_TAKEOVER,stopped=False,handset_generation=gen)
                     return
+                if phase in ("released","accepted","not_started"):
+                    finish=done.get("end")
+                    allowed=({"released":{"release"},"not_started":{"no_gait"}} if decoded in DIRECTIONS else
+                             {"accepted":{"preset_accepted"},"not_started":{"preset_rejected"}} if decoded in PRESETS else {})
+                    if (self.environment!="production" or finish not in allowed.get(phase,()) or done.get("stopped") is not False
+                            or (phase=="released" and (not self.grip or self.grip.ended!="release"))):
+                        raise RuntimeError("动作指令回执不匹配")
+                    self._finish(rid,phase,done["message"],end=finish,stopped=False,
+                                 **({"measured":done.get("measured") is True} if phase=="released" else {}))
+                    return
                 if phase=="failed": raise RuntimeError(done["message"])
                 if phase not in ("completed","stopped","cancelled") or (phase!="cancelled" and done.get("stopped") is not True):
                     raise RuntimeError("真机未确认停稳")
@@ -756,6 +786,9 @@ class LiveExhibit:
         if body.get("drive_end")=="direction_change" and done["exit_code"]==0 and not body["failure"]:
             self._neutral_result(rid,body);return
         end=body.get("drive_end")
+        if (end=="release" and body.get("input_released") is True and done["exit_code"]==0 and not body["failure"]
+                and body["request_id"]==rid and self.grip and self.grip.ended=="release"):
+            self._finish(rid,"released","方向输入已结束。",end=end,stopped=False);return
         if (done["exit_code"]!=0 or body["failure"] or end not in ("release","expired",HEADING_GUARD,stall_reason(key))
                 or body.get("request_id")!=rid or (body["sent_motion"] and not body["final_stop"])):
             raise RuntimeError("仿真未确认收步："+str(body["failure"] or "缺少停稳反馈"))
@@ -815,6 +848,11 @@ class LiveExhibit:
         if body["outcome"]=="not_sent" and self.stop_flag.is_set() and body["sent_at"] is None:
             self._finish(rid,"cancelled","已停止。本次预设没有发出。");return
         ack=body["ack"]
+        if body["outcome"] in ("accepted","rejected") and ack and ack.get("request_id")==rid:
+            if body["outcome"]=="accepted" and (ack["code"],ack["state"])==(0,400):
+                self._finish(rid,"accepted","运控已接受本次动作。",end="preset_accepted",stopped=False);return
+            if body["outcome"]=="rejected" and ack["code"]!=0:
+                self._finish(rid,"not_started","运控未接受本次动作。",end="preset_rejected",stopped=False);return
         if not ack or ack["code"]!=0 or ack["state"]!=400 or not body["settled"]:
             raise RuntimeError("只有服务应答，未获得归稳的身体证据")
         peak=max(body["measured_peak_rad"].values())
@@ -844,6 +882,7 @@ class LiveExhibit:
         key=cur.get("decoded")
         if metrics.get("end")=="link_lost": line="无线连接断了，没有收到机器人最后的回执。"
         elif metrics.get("receipt_recovered") and metrics.get("stopped"): line="机器人已回报停稳。连接恢复后可以重新点选。"
+        elif phase in ("accepted","released","not_started"): line=message
         elif phase=="neutral": line="方向键回中了。"
         elif self.mode=="real" and phase=="completed" and key in DIRECTIONS:
             line="收到运动反馈，松手后机器人停稳了。"
@@ -903,7 +942,7 @@ class LiveExhibit:
                 raise Unavailable("需现场确认，表情没有发送。")
             if sid!=self.state["session"] or (self.mode=="real" and not self._media_session(sid)):
                 raise Unavailable("连接已更新，表情没有发送。请等控制页就绪。")
-            if self.active or self.change or self.state.get("face_busy"):
+            if (self.active and not self._released_input()) or self.change or self.state.get("face_busy"):
                 raise Unavailable("当前互动尚未结束，请稍后再试。")
             if self.mode=="real" and not self._available():
                 raise Unavailable("机器人尚未就绪，表情没有发送。")
@@ -914,11 +953,12 @@ class LiveExhibit:
             self._event("system",face_busy=True)
         try:
             if self.mode=="dev": return {"status":"preview"}
-            accepted=self.media.request(sid,"face",face=face)
+            receipt=self.media.request(sid,"face",face=face,voice_receipt=True)
+            accepted=receipt.get("accepted") if isinstance(receipt,dict) else receipt
             with self.cv:
                 if not self._media_session(sid) or accepted is not True:
                     raise Unavailable("没收到播放回执，请先看一下机器人头屏。")
-            return {"status":"accepted"}
+            return {"status":"accepted","speech_accepted":isinstance(receipt,dict) and receipt.get("speech_accepted") is True}
         finally:
             with self.cv: self.face_until=time.monotonic()+3.
 

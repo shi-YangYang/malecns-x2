@@ -68,7 +68,7 @@ def chat(server, body, *, emit=None, transient=False):
         if voice and not answer.get("error"):
             # Speak the committed answer, not its token deltas or a restored history page.
             if spoken_face:
-                voice.cue(voice_ticket, spoken_face)
+                if server.app.mode == "dev": voice.cue(voice_ticket, spoken_face)
             else:
                 voice.say(voice_ticket, answer["text"])
         return 200, answer
@@ -96,6 +96,8 @@ def _perform_intent(app, state, body, answer, emit):
                 answer["text"] = choose(lang, "已把表情预览发到控制屏。", "I sent the expression preview to the control screen.")
             else:
                 answer["text"] = choose(lang, "头屏已接收这次表情请求。", "The head display accepted the expression request.")
+            if result.get("speech_accepted") is False:
+                answer["text"] = choose(lang, "头屏已接收表情，语音未确认。", "Expression accepted; audio was not confirmed.")
             return face if result["status"] in ("preview", "accepted") else None
         elif app.mode == "real":
             app.offer_suggestion(cue, state["seq"])

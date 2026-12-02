@@ -22,14 +22,19 @@ class OfflineDeck(LiveExhibit):
             with self.cv:
                 self._expire_drive()
                 self._expire_face()
+    def release_drive(self,rid,key,cause=None):
+        if rid==getattr(self,"delayed_up_id",None):
+            self.up_entered.set()
+            self.up_ack.wait(1)
+        return super().release_drive(rid,key,cause)
     def _await_feedback(self,rid,case,root,decoded):
         if not self.grip:
-            self.gesture_done.wait(5)
-            with self.cv: self._finish(rid,"completed","fixture gesture finished",stopped=True)
+            self.gesture_ack.wait(5)
+            with self.cv: self._finish(rid,"accepted","fixture gesture acknowledged; playback still active",end="preset_accepted",stopped=False)
             return
         with self.cv:
             self.cv.wait_for(lambda:self.grip.ended or self.closing.is_set(),5)
-            self._finish(rid,"stopped","offline fixture",end="release",stopped=True)
+            self._finish(rid,"released","direction input ended",end="release",stopped=False)
 
 
 def readout(brain,decoder,cue,**kw):
@@ -42,7 +47,7 @@ def check():
         app=OfflineDeck("no-model","no-prefix","no-executor",Path(tmp)/"out",auto_start=False)
         app.simroot=Path(tmp)/"fixture";(app.simroot/"requests").mkdir(parents=True)
         app.proc=Mock();app.proc.poll.return_value=None
-        app.brain=Mock(graph_hash="fixture");app.decoder=None;app.gesture_done=Event()
+        app.brain=Mock(graph_hash="fixture");app.decoder=None;app.gesture_ack=Event()
         app.state.update(brain="ready",sim="ready",session=uuid4().hex)
         server=Server(0,app,agent_env="/nonexistent/fixture.env");Thread(target=server.serve_forever,daemon=True).start()
         try:
@@ -84,16 +89,31 @@ def check():
                 key("keyUp","ArrowRight");sent("backward")
                 key("keyUp","ArrowDown");idle()
                 print("keyboard: backward → opposite ignored → backward+right → backward → released")
-                js("faceTab.click();faceActions.firstElementChild.click()")
-                until(lambda:js("!facePreview.hidden && forward.getAttribute('aria-disabled')==='true'"),"face did not lock pad")
-                js("closePreview.click(); gestureTab.click(); wave.click()")
-                assert app.active is None and app.state["face_busy"]
-                idle();assert not app.state["face_busy"]
-                print("face: preview close/tab switch did not unlock playback; controls restored at end")
+                touch("touchStart","forward");sent("forward")
+                app.delayed_up_id=app.active;app.up_entered=Event();app.up_ack=Event()
+                js("""faceTab.click();window.addEventListener('pointerup',()=>{
+                  window.faceEnabledAtLift=!faceActions.firstElementChild.disabled;
+                  faceActions.firstElementChild.click();
+                },{once:true})""")
+                touch("touchEnd")
+                assert app.up_entered.wait(.5) and js("window.faceEnabledAtLift")
+                assert not app.state["face_busy"]
+                app.up_ack.set()
+                print("release → face: clickable on UP; the following click does not overtake the release request")
+                until(lambda:js("!facePreview.hidden && !forward.hasAttribute('aria-disabled')"),"face blocked pad")
+                touch("touchStart","forward");sent("forward")
+                assert app.state["face_busy"]
+                touch("touchEnd");idle()
+                js("closePreview.click();gestureTab.click()")
+                until(lambda:not app.state["face_busy"] and js("!wave.hasAttribute('aria-disabled')"),"face did not end")
+                print("face → direction: direction dispatched while face playback remains active")
                 js("wave.click()");sent("wave")
-                assert js("forward.getAttribute('aria-disabled')==='true' && faceActions.firstElementChild.disabled")
-                app.gesture_done.set();idle()
-                print("gesture: directions and face buttons blocked until completion")
+                assert js("!forward.hasAttribute('aria-disabled') && faceActions.firstElementChild.disabled")
+                touch("touchStart","forward")
+                until(lambda:js("forward.hasAttribute('data-held')"),"direction press ignored during gesture")
+                app.gesture_ack.set();sent("forward")
+                touch("touchEnd");idle()
+                print("gesture → direction: press during gesture dispatch; direction delivered without waiting for playback")
         finally:
             app.closing.set();server.shutdown();server.server_close();app.monitor.join(1);app.journal.close()
 

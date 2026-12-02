@@ -2,7 +2,7 @@ import { mountLocale } from './shared/locale.js';
 import { $, show, text } from './shared/dom.js';
 import { createExhibitClient } from './api/exhibit-client.js';
 import { watchExhibitEvents } from './api/exhibit-events.js';
-import { setupCockpit, panelConnection } from './components/control/cockpit.js';
+import { setupCockpit, panelConnection, actionNotice, panelLocks } from './components/control/cockpit.js';
 import { bindDrivePad } from './components/control/drive-pad.js';
 import { bindConfirmation } from './components/control/agent-confirm.js';
 import { createActionMenu } from './components/control/action-menu.js';
@@ -30,7 +30,7 @@ let state,
   submission = null,
   atlas = null,
   source = null;
-const cockpit = setupCockpit(post,render);
+const cockpit = setupCockpit(postPanelInput,render);
 const connector =
   $('baseActions') &&
   panelConnection(
@@ -47,7 +47,7 @@ const connector =
 document.addEventListener('visibilitychange', () => connector?.sync());
 const interruptible = new Set(['stimulus', 'decoded', 'sent', 'measured']);
 const inFlight = new Set([...interruptible, 'stopping']);
-let padOwner = null;
+let padOwner = null, pendingLift = null;
 const normalKeyUp = new Set(['pointer_up', 'key_up', 'direction_change']);
 let seenRequest = null;
 function isArc(cue) { return /^(forward|backward)_(left|right)$/.test(cue); }
@@ -58,6 +58,18 @@ function cueLabel(cue) {
 function busy() {
   return inFlight.has(state?.current?.phase);
 }
+function inputLocks() {
+  const cur=state.current, remote=busy(), pending=submission;
+  const isDrive=k=>kind[k]==='基础动作'||isArc(k);
+  return panelLocks({
+    localHeld:!!padOwner?.down,
+    localReleased:!!padOwner&&!padOwner.down&&padOwner.id===cur?.id,
+    remoteDrive:remote&&isDrive(cur.cue),
+    normalRelease:cur?.phase==='stopping'&&cur.stop_reason==='release',
+    preset:(remote&&!isDrive(cur.cue))||!!(pending&&!isDrive(pending.cue)),
+    face:!!(state.face_busy||cockpit?.pending),
+  });
+}
 function myDirection() {
   const c = state?.current,
     p = padOwner;
@@ -66,7 +78,7 @@ function myDirection() {
     p.session === state.session &&
     connected &&
     !state.halted &&
-    (!busy() ||
+    (!busy() || (p.down && p.id===submission?.id) ||
       ((kind[c.cue] === '基础动作' || isArc(c.cue)) &&
         (c.phase !== 'stopping' || (c.stop_reason === 'release' && normalKeyUp.has(c.input_cause))))) &&
     (p.id === submission?.id ||
@@ -103,9 +115,26 @@ const agentChat = bindAgentChat({
   endSession: (session) => post('agent/reset', {session}, true),
   discard: feed.discardTurn,
 });
+// A click immediately after UP must not overtake its release HTTP request.
+async function postPanelInput(route, payload) {
+  const lift = pendingLift;
+  if (lift && (route === 'cue' || route === 'face')) {
+    const reply = await lift.request;
+    if (!reply.matched || document.hidden || !connected || state.halted || payload.session !== state.session ||
+        padOwner?.down || performance.now() - lift.start > 750) {
+      throw new Error('当前还不能执行，请查看控制页状态。');
+    }
+  }
+  return post(route, payload);
+}
 const driveTransport = {
   renew: ({ id, grip }, seq) => post('renew', { id, grip, seq }),
-  release: ({ id, grip, cause }) => post('release', { id, grip, cause }, true),
+  release: ({ id, grip, cause }) => {
+    const request = post('release', { id, grip, cause }, true);
+    if (id !== padOwner?.id || !['key_up','pointer_up'].includes(cause)) return request;
+    const lift = pendingLift = { request, start: performance.now() };
+    return request.finally(() => { if (pendingLift === lift) pendingLift = null; });
+  },
   renewMs: 150,
 };
 const approval = bindConfirmation({
@@ -148,12 +177,12 @@ function render() {
     padOwner = null;
     drivePad?.end(); // Do not let a held finger renew into a different control session.
   }
-  const steering = myDirection();
+  const steering = myDirection(), locks=inputLocks();
   const nextCue = steering && cur && padOwner.down && padOwner.previous?.id === cur.id ? padOwner.cue : null;
   for (const b of document.querySelectorAll('[data-cue]')) {
     const presetLocked = state.mode === 'real' && b.closest('#presetActions') && !state.real_presets_ready;
     const drive=b.closest('#baseActions');
-    setKeyLock(b, unavailable || !!presetLocked, !!faceLocked || (drive && drivePad?.conflicts(b.dataset.cue)) || (locked && !(steering && drive)));
+    setKeyLock(b, unavailable || !!presetLocked, drive ? (drivePad?.conflicts(b.dataset.cue) || (locks.drive && !steering)) : locks.preset);
     const selected=nextCue ?? (active ? cur.cue : null);
     b.classList.toggle('chosen', selected === b.dataset.cue ||
       (drive && isArc(selected) && selected.split('_').includes(b.dataset.cue)));
@@ -162,30 +191,10 @@ function render() {
   document.body.dataset.phase = cur?.phase ?? 'idle';
   if ($('atlas'))
     document.body.toggleAttribute('data-atlas-idle', connected && state.brain === 'ready' && !pending);
-  cockpit?.sync(state, connected, !!submission || pending || !!padOwner?.down);
+  cockpit?.sync(state, connected, locks.face);
   connector?.sync(ready);
   agentChat?.sync(connected);
   approval?.sync(state, connected && !unavailable && !locked, connected && !unavailable);
-}
-function directionNotice(d) {
-  const reason = d?.message;
-  if (d?.end === 'link_lost') return '无线连接中断，没收到机器人最后的回执。正在自动重连。';
-  if (d?.receipt_recovered && d?.stopped) return '机器人已回报停稳。无线连接正在恢复。';
-  if (d?.phase === 'yielded') return '手柄已接管。等机器人站稳，再重新按方向键。';
-  if (
-    d?.phase !== 'failed' &&
-    ['pointer_cancel', 'lost_capture', 'contact_lost', 'left_key', 'focus_lost', 'page_hidden'].includes(
-      d?.input_cause,
-    )
-  )
-    return '触摸或焦点已离开，本次按住已结束。松开后重新按住。';
-  if (state.mode === 'real' && typeof reason === 'string') {
-    if (reason.includes('起步') || reason.includes('持续行走')) return '机器人没能持续行走，本轮已结束。';
-    if (reason.includes('首条指令未收到')) return '机器人没有确认本次控制权，本轮已结束。';
-    if (reason.includes('偏航')) return '机器人偏离了开始时的朝向，已停止发送方向指令。';
-    if (reason.startsWith('已停稳，未确认')) return reason;
-  }
-  return d?.phase === 'failed' ? '这次没能确认动作完成，请稍后再试。' : '';
 }
 function apply(ev) {
   if (ev.instance !== state.instance) {
@@ -240,7 +249,7 @@ function apply(ev) {
       approval?.end(rid);
       c.phase = d.phase;
       c.result = d;
-      const notice = directionNotice(d);
+      const notice = actionNotice(state.mode, d);
       if ($('baseActions') && notice) {
         const failed = d.phase === 'failed' || d.end === 'link_lost' || d.end === 'heading_guard';
         (failed ? message.error : message.info)(notice, { key: 'action' });
@@ -250,13 +259,13 @@ function apply(ev) {
   render();
 }
 const canPress = (b) =>
-  !!b && !b.disabled && !b.hidden && !b.hasAttribute('aria-disabled') && !submission && !busy() && !cockpit?.pending && !state?.face_busy && connected;
+  !!b && !b.disabled && !b.hidden && !b.hasAttribute('aria-disabled') && connected && !inputLocks().preset;
 async function beginRound(route, payload) {
   const req = { id: payload.id, cue: payload.cue, session: state.session, from: state.seq, accepted: false };
   submission = req;
   render();
   try {
-    await post(route, { ...payload, session: state.session });
+    await postPanelInput(route, { ...payload, session: req.session });
     req.accepted = true;
   } catch (e) {
     if (submission === req) {
@@ -275,7 +284,7 @@ const drivePad = bindDrivePad($('baseActions'), {
     !b.hidden &&
     !b.hasAttribute('aria-disabled') &&
     connected &&
-    ((!submission && !busy()) || myDirection()),
+    (!inputLocks().drive || myDirection()),
   press: async ({ cue, id, grip }) => {
     const last = padOwner,
       prior = last?.request ? last : last?.waitingOn;

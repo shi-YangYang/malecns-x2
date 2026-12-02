@@ -237,7 +237,11 @@ def main():
 
     def admit():
         if standing(): return True
+        if (permit and permit.read() and registration.get("panel_commands") is True
+                and core.ready_reason(allow_empty_source=True) is None and core.mc.mode=="STAND_DEFAULT"):
+            return True
         if not permit or not permit.read() or not own_gait(): return False
+        if registration.get("panel_commands") is True: return True
         try: hand=json.loads((session/"gait-pass.json").read_text())
         except (ValueError,OSError): return False
         return (hand.get("next")==args.request and hand.get("session")==registration["session_id"] and
@@ -365,7 +369,8 @@ def main():
                                                       until=time.monotonic()+SWITCH_WINDOW)))
                     marker.replace(session/"gait-pass.json")
                     return True
-                wait(observed_end, 14, "Final stop unconfirmed", stopping=True)
+                if registration.get("panel_commands") is not True or drive_end!="release" or failure:
+                    wait(observed_end, 14, "Final stop unconfirmed", stopping=True)
                 if next_id: drive_end="direction_change"
             else:
                 tick(stopping=True)
@@ -379,6 +384,7 @@ def main():
             records.append(dict(skill=active, start=start, end=time.monotonic(), forward_m=f,
                                 lateral_m=side, yaw_rad=angle, body_forward_m=path.distance if path else f, stopped=stopped()))
         (root/"base-feedback.json").write_text(json.dumps(dict(actions=records, failure=failure, interrupted=interrupt_state,
+            input_released=bool(permit and drive_end=="release" and registration.get("panel_commands") is True),
             sent_motion=sent_motion, drive_end=drive_end, trip_yaw_rad=trip_yaw, request_id=args.request,
             next_id=next_id, entry_mode=entry_mode, stopped=False if next_id else stopped(),
             closed_at=time.monotonic(),

@@ -206,7 +206,8 @@ class PhysicalFeedback:
         return dict(mc_stamp_ns=stamp_ns(m), body=m.body_status.value, mode=m.action_info.action_desc,
                     status=m.action_info.status.value, fsm=fsm_state(m), player=m.motion_status.player_state.value,
                     selected=m.input_source.name, own=self.source,
-                    vxy=self.odom[1] if self.odom else None, yaw_rate=self.odom[2] if self.odom else None)
+                    vxy=self.odom[1] if self.odom else None, yaw_rate=self.odom[2] if self.odom else None,
+                    chest_heading_rate=self.odom[5] if self.odom else None)
 
     def _odom(self, msg):
         if not self.profile_ok: return
@@ -244,9 +245,11 @@ class PhysicalFeedback:
         if not self.stationary(): self.still_since = None
         elif self.still_since is None or not old or now-old[0]>FRESH: self.still_since=now
 
+    def base_twist_quiet(self):
+        return self.odom is not None and self.odom[1] < .025 and abs(self.odom[2]) < .04
+
     def stationary(self):
-        return (self.odom is not None and self.odom[1] < .025 and abs(self.odom[2]) < .04
-                and self.odom[5] is not None and abs(self.odom[5]) < .04)
+        return self.base_twist_quiet() and self.odom[5] is not None and abs(self.odom[5]) < .04
 
     def owns(self):
         return bool(self.source and self.mc and self.mc[1].input_source.name == self.source)
@@ -276,8 +279,8 @@ class PhysicalFeedback:
             return "等待单台 X2 的新鲜运控和腿部里程计反馈"
         m = self.mc[1]
         if gate == "await_owner": gate = "drive_start" if self.owns() else "standby"
-        if gate not in ("standby","drive_start","drive","drive_settle","preset","preset_playback"): return "未知实机请求"
-        passive = gate in ("drive_start", "drive_settle") and self.owns() and not idle
+        if gate not in ("panel_input","standby","drive_start","drive","drive_settle","preset","preset_playback","preset_settle"): return "未知实机请求"
+        passive = gate in ("panel_input","drive_start", "drive_settle") and self.owns() and not idle
         locomotion = not idle and (passive or gate == "drive") and self.owns()
         fsm = fsm_state(m)
         if fsm == SAFE: return f"X2 运控报告 SAFE（{SAFE}），动作未放行"
@@ -303,15 +306,20 @@ class PhysicalFeedback:
         if why: return why
         # Playback is observation after an admitted, non-interrupting one-shot. Unlike
         # velocity, the factory player doesn't acquire the locomotion input source.
-        if gate not in ("standby","preset_playback") and not self.owns():
+        if gate not in ("panel_input","standby","preset_playback","preset_settle") and not self.owns():
             return "预设需要本场已确认的控制源" if gate == "preset" else "本场未持有速度控制权"
-        if (idle or gate not in ("preset","preset_playback")) and m.motion_status.player_state.value != 0:
+        if gate=="panel_input" and m.motion_status.player_state.value not in (0,1,2):
+            return "播放器状态异常"
+        if (idle or gate not in ("panel_input","preset","preset_playback")) and m.motion_status.player_state.value != 0:
             return "等待机器人结束当前动作"
         if gate == "drive" and not self.moving_confirmed():
             return "未收到行走运行确认，不续发速度"
         still_for = SOURCE_TIMEOUT_MS/1000. + .20 if prior else STILL_FOR
-        if gate=="preset_playback" and not self.stationary(): return "预设期间底盘未停稳"
-        if (idle or (prior and gate!="preset_playback")) and (not self.stationary() or self.still_since is None or self.stand_since is None
+        # An accepted venue preset is observed, never re-sent. The chest IMU
+        # can turn with the gesture. Require quiet base twist throughout, but
+        # require the chest to settle at admission and completion, not mid-wave.
+        if gate=="preset_playback" and not self.base_twist_quiet(): return "预设期间底盘未停稳"
+        if (idle or (prior and gate not in ("preset_playback","preset_settle"))) and (not self.stationary() or self.still_since is None or self.stand_since is None
                      or min(self.mc[0]-self.stand_since, self.odom[0]-self.still_since) < still_for):
             return "等待机器人持续站稳"
         return None

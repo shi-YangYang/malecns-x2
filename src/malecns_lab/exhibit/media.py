@@ -85,7 +85,12 @@ def serve_media(sock, backend, *, receipt=None, frames_only=False):
     elif op == "receipt" and receipt and ident(req.get("peer")) and ident(req.get("id")):
         send(sock, {"done": receipt(req["peer"], req["id"])}, due)
     elif op == "face" and isinstance(req.get("face"), str) and req["face"] in FACES:
-        send(sock, {"accepted": backend.play(req["face"]) is True}, due)
+        accepted = backend.play(req["face"]) is True
+        reply = {"accepted": accepted}
+        if req.get("voice_receipt") is True:
+            speak = getattr(backend, "speak_cue", None)
+            reply["speech_accepted"] = bool(accepted and speak and speak(req["face"]))
+        send(sock, reply, due)
     else: raise ValueError("未知媒体请求")
 
 
@@ -164,7 +169,7 @@ class MediaClient:
             sent=time.monotonic()  # setup happened before this frame was sampled
             send(sock, {"protocol":VERSION,"op":op,**({"reuse":True} if reuse else {}),**kw}, due)
             msg=receive(sock,due)
-            if op=="face": return msg.get("accepted") is True
+            if op=="face": return msg if kw.get("voice_receipt") else msg.get("accepted") is True
             if op=="receipt": return msg.get("done")
             n,ms=msg.get("size"),msg.get("age_ms")
             if type(n) is not int or not 0<=n<=MAX_JPEG: return None

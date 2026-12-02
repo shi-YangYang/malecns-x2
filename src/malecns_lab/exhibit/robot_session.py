@@ -8,7 +8,7 @@ import time
 from .contract import PRESETS, read_robot_decision
 from .drive import DIRECTIONS, DrivePermit, SWITCH_WINDOW, heading_tripped, stall_reason, switch_ticket
 from .live import atomic, load
-from .handoff import ACK_WINDOW, HANDSET_TAKEOVER, STILL_FOR, WALK_ENTRY_WINDOW, heading_delta
+from .handoff import ACK_WINDOW, FRESH, HANDSET_TAKEOVER, STILL_FOR, WALK_ENTRY_WINDOW, heading_delta
 from .joystick import BodyTravel, DriveStick
 
 
@@ -41,6 +41,36 @@ def result(phase, message, **kwargs):
 class HandsetTakeover(Exception):
     """Expected manual preemption, not a robot failure or a stop confirmation."""
 
+class _StopObservation:
+    """Read-only tail of a round. A delayed native transition never renews a command."""
+    # Give the first confirmed transition room for sensor settling and several MC
+    # samples, even when it lands at the end of the original wait. Bounded, once.
+    TAIL_SECONDS = 2.
+
+    def __init__(self, deadline, hold):
+        self.deadline, self.hold = deadline, hold
+        self.returned_at = self.first = self.last = None
+        self.span = 0.
+
+    def returned(self, now):
+        if self.returned_at is None:
+            self.returned_at = now
+            self.deadline = max(self.deadline, now + self.TAIL_SECONDS)
+
+    def confirmed(self, now, stamps, quiet):
+        if (not quiet or self.returned_at is None or min(stamps)<self.returned_at
+                or any(not 0<=now-t<=FRESH for t in stamps)):
+            self.first = self.last = None
+            self.span = 0.
+            return False
+        if self.last is None or any(not 0<=t-prev<=FRESH for t,prev in zip(stamps,self.last)):
+            self.first = stamps
+        self.last = stamps
+        # Only the overlapping interval of both actual sample streams counts.
+        self.span = max(0., min(stamps)-max(self.first))
+        return self.span >= self.hold
+
+
 class RobotSession:
     def __init__(self, root, sid, link, *, clock=time.monotonic, tx_fence=nullcontext):
         self.root, self.sid, self.link, self.clock = root, sid, link, clock
@@ -54,6 +84,7 @@ class RobotSession:
         self.epoch = None
         self.press_generation = None
         self.walk_ticket=None
+        self.panel_epoch=None  # only after our own acknowledged preset or ordinary release
         self.warm_start=False
         self.reported_ready=False;self.reported_generation=None
 
@@ -66,12 +97,17 @@ class RobotSession:
         if self.permit and not self.permit.read(): return self.permit.ended or "expired"
         return None
 
+    def panel_input(self):
+        return self.venue and self.panel_epoch==(self.link.rc.epoch,self.link.rc.handset_generation)
+
     def tick(self):
         self.link.spin()
         now = self.clock()
         gen=self.link.rc.handset_generation
         if now-self.last_status >= .18 or (self.reported_ready and gen!=self.reported_generation):
-            why = self.link.reason(idle=self.case is None,gate=self.gate)
+            panel_idle=self.case is None and self.panel_input()
+            why = self.link.reason(idle=self.case is None and not panel_idle,
+                                   gate="panel_input" if panel_idle else self.gate)
             standing_ready=self.case is None and not why
             next_only=None
             if self.case is None and self.walk_ticket:
@@ -104,9 +140,10 @@ class RobotSession:
         if self.press_generation is not None and self.link.rc.handset_generation != self.press_generation:
             raise HandsetTakeover()
 
-    def reject(self, why, *, idle=False):
+    def reject(self, why, *, idle=False, observation=None):
         atomic(self.case/"guard-rejection.json",dict(request_id=self.case.name, gate=self.gate,
-               idle=idle, t=self.clock(), reason=why, frame=self.link.rejection_frame()))
+               idle=idle, t=self.clock(), reason=why, frame=self.link.rejection_frame(),
+               **({"settle":observation} if observation is not None else {})))
         raise RuntimeError(why)
 
     def before_send(self, d):
@@ -117,7 +154,7 @@ class RobotSession:
             if not self._warm_allowed() or self.walk_ticket[0]!=self.case.name:
                 self.reject("换向时的行走反馈已变化")
             self.guard()
-        else: self.guard(idle=True)
+        else: self.guard(idle=self.gate!="panel_input")
 
     def _healthy_gait(self):
         now=self.clock()
@@ -182,6 +219,7 @@ class RobotSession:
             if axis is None: return 0.
             return sum((v-p)*a for v,p,a in zip(pose[4],xy0,axis))
         frame=self.link.mc[0]; first=self.clock(); limit=first+ACK_WINDOW
+        offered_during_playback=self.panel_input() and self.link.mc[1].motion_status.player_state.value in (1,2)
         end=None; measured=False; saw_entry=False; sent=0; zero_sent=False
         if self.end(): raise InterruptedError()
         try:
@@ -190,12 +228,16 @@ class RobotSession:
             if not self.publish_held(forward,turn): raise InterruptedError()
             self.walk_ticket=None;self.warm_start=False
             sent+=1
-            self.gate="await_owner"
+            self.gate="panel_input" if self.panel_input() else "await_owner"
             while True:
                 self.tick()
                 self.check_handset()
                 end=end or self.end()
+                if self.venue and end=="release": break
                 if self.clock() >= limit:
+                    if offered_during_playback:
+                        self.guard()
+                        return result("not_started","运控未确认起步。",end="no_gait")
                     self.reject("首条指令未收到本场控制源确认，本次不重发")
                 if self.link.mc and self.link.mc[0] > frame and self.link.owns():
                     self.gate="drive_start"
@@ -204,6 +246,16 @@ class RobotSession:
             while True:
                 end=end or self.end()
                 if end: self.gate="drive_settle"
+                if self.venue and end=="release": break
+                # A preset can still own the physical player. Offer only the initial
+                # leased input; no ramp until the MC actually reports a running gait.
+                if (offered_during_playback and self.gate in ("panel_input","drive_start") and not saw_entry and not end
+                        and self.link.mc and self.link.mc[1].motion_status.player_state.value in (1,2)):
+                    self.gate="panel_input";self.guard()
+                    if self.clock()-first>=WALK_ENTRY_WINDOW:
+                        return result("not_started","运控未确认起步。",end="no_gait")
+                    self.tick();continue
+                if self.gate=="panel_input" and not end: self.gate="drive_start"
                 self.guard()
                 progress=travel()
                 displaced=stick.measured(progress,yaw)
@@ -211,6 +263,8 @@ class RobotSession:
                     self.reject("检测到偏航，已停止发送速度")
                 if self.gate=="drive_start":
                     if self.clock()-first >= WALK_ENTRY_WINDOW:
+                        if self.panel_input() and not self.link.moving_confirmed():
+                            return result("not_started","运控未确认起步。",end="no_gait")
                         self.reject("未在起步时限内确认持续行走，本轮已结束")
                     if self.link.moving_confirmed():
                         self.gate="drive"
@@ -246,15 +300,20 @@ class RobotSession:
                               travel_m=round(math.dist(xy0,self.link.odom[4]),4),yaw_deg=round(math.degrees(yaw),2))
                 self.tick()
         finally:
-            if sent and self.may_stop_own_command() and self.link.mc[1].motion_status.player_state.value==0:
-                self.link.velocity(0.,0.);zero_sent=True
+            with self.tx_fence():
+                if sent and self.may_stop_own_command() and (self.venue or self.link.mc[1].motion_status.player_state.value==0):
+                    self.link.velocity(0.,0.);zero_sent=True
         # Do not keep publishing zero over somebody else's control. Confirm the
         # stop using independent fresh samples; no branch here can re-arm the grip.
-        stopped_at=self.clock(); deadline=stopped_at+8.; quiet=None
+        if self.venue and end=="release":
+            self.check_handset()
+            if zero_sent: self.panel_epoch=(self.epoch,self.press_generation)
+            return result("released","方向输入已结束。",end="release",measured=measured)
+        stopped_at=self.clock(); stop=_StopObservation(stopped_at+8.,STILL_FOR)
         if end==stalled:
             atomic(self.case/"feedback.json",dict(request_id=self.case.name,t=stopped_at,measured=measured,
                    drive_end=stalled,gate=self.gate,nonzero_sent=sent,yaw_deg=round(math.degrees(yaw),2)))
-        while self.clock()<deadline:
+        while self.clock()<stop.deadline:
             self.tick(); self.guard()
             displaced=stick.measured(travel(),yaw)
             sample=min(self.link.mc[0],self.link.odom[0])
@@ -264,27 +323,47 @@ class RobotSession:
                     if ticket and self.end()=="release" and self._healthy_gait():
                         self.walk_ticket=(ticket["next"],self.epoch,self.press_generation,self.clock()+SWITCH_WINDOW)
                         return result("neutral","上一方向已回中。",end="direction_change",next_id=ticket["next"])
-            if sample>stopped_at and self.link.stationary() and self.link.standing_confirmed():
-                if quiet is None:quiet=sample
-                if sample-quiet>=STILL_FOR:
-                    if self.end()=="stop":end="stop"
-                    completed=end=="release" and measured and displaced
-                    message=("真机已反馈停稳。" if completed or end!="release" else
-                             "已停稳，未确认持续位移。" if forward else "已停稳，未确认向所选方向转动。")
-                    if end==stalled: message="未确认持续向所选方向移动，已停稳。请松开方向键。"
-                    return result("completed" if completed else "stopped",message,end=end)
-            else:quiet=None
-        raise RuntimeError("未确认真机停稳")
+            now=self.clock(); standing=self.link.standing_confirmed()
+            if self.link.mc[0]>stopped_at and standing: stop.returned(now)
+            if stop.confirmed(now,(self.link.mc[0],self.link.odom[0]),standing and self.link.stationary()):
+                if self.end()=="stop":end="stop"
+                completed=end=="release" and measured and displaced
+                message=("真机已反馈停稳。" if completed or end!="release" else
+                         "已停稳，未确认持续位移。" if forward else "已停稳，未确认向所选方向转动。")
+                if end==stalled: message="未确认持续向所选方向移动，已停稳。请松开方向键。"
+                return result("completed" if completed else "stopped",message,end=end)
+        self.reject("未确认真机停稳",observation=dict(standing_seen=stop.returned_at is not None,
+                    quiet_seconds=stop.span, required_seconds=stop.hold, end=end))
+
+    def panel_preset(self,key,d):
+        # This is a command receipt, not a claim that the gesture has finished.
+        with self.tx_fence():
+            self.before_send(d)
+            reply=self.link.preset(PRESETS[key])
+        deadline=self.clock()+2.
+        while not reply.done():
+            if self.clock()>=deadline: raise RuntimeError("预设应答超时")
+            self.tick();self.check_handset()
+            if not self.alive(): raise RuntimeError("连接已结束，未收到动作回执")
+        ack=reply.result().response
+        if ack.header.code!=0:
+            return result("not_started","运控未接受本次动作。",end="preset_rejected")
+        if ack.state.value!=400: raise RuntimeError("预设应答无效")
+        self.check_handset()
+        self.panel_epoch=(self.epoch,self.press_generation)
+        return result("accepted","运控已接受本次动作。",end="preset_accepted")
 
     def gesture(self, key, d):
+        if self.venue: return self.panel_preset(key,d)
         row=PRESETS[key]; names=[j["joint"] for j in row["feedback"]]
         baseline=[p for p,_ in self.link.joint_values(names)]
         with self.tx_fence():
             self.before_send(d)
             reply=self.link.preset(row)  # interrupt=False; never replace an existing performance.
-        self.gate="preset_playback" if self.venue else "preset"
-        started=self.clock(); limit=started+row["duration_ms"]/1000+8
-        cancel=None; cancel_at=None; interrupted_at=None; playing=moved=False; quiet=None; stop_requested=False
+        self.gate="preset"
+        started=self.clock(); stop=_StopObservation(started+row["duration_ms"]/1000+8,.5)
+        cancel=None; cancel_at=None; interrupted_at=None; playing=moved=False
+        saw_player_end=False
         def matches(m):
             return (m.control_area.value==row["area"] and m.type.value==1 and
                     Path(m.motion).name in (str(row["motion"]),row["asset"],Path(row["asset"]).stem))
@@ -300,16 +379,11 @@ class RobotSession:
                 cancel_at=self.clock()   # never send an interrupt twice, even on timeout
                 cancel=self.link.preset(row,cancel=True)
         try:
-            while self.clock()<limit:
+            while self.clock()<stop.deadline:
                 self.tick()
                 self.check_handset()
                 if self.end() and cancel_at is None:
-                    if self.venue:
-                        # The player's interrupt targets a body area, not this task ID.
-                        # Never interrupt someone else's performance on the public console.
-                        stop_requested=True
-                        if not self.alive(): raise RuntimeError("连接已结束，未确认原厂动作停稳")
-                    else: interrupt()
+                    interrupt()
                 self.guard()
                 for future,since in ((reply,started),(cancel,cancel_at)):
                     if future is None: continue
@@ -331,19 +405,25 @@ class RobotSession:
                 joints=self.link.joint_values(names)
                 moved |= playing and any(abs(p-b)>.045 for (p,_),b in zip(joints,baseline))
                 self.feedback(bool(moved))
-                idle=(self.link.mc[0]>started and player==0 and self.link.stationary()
-                      and all(abs(v)<.09 for _,v in joints))
-                if idle and reply.done() and ((interrupted_at is not None and cancel.done()
-                        and cancel.result().response.task_id!=reply.result().response.task_id
-                        and self.link.mc[0]>interrupted_at) or (cancel_at is None and playing and moved)):
-                    if quiet is None: quiet=self.clock()
-                    if self.clock()-quiet>=.5:
-                        return result("stopped" if stop_requested or cancel is not None else "completed",
-                                      "播放器已结束，关节已停稳。")
-                else: quiet=None
+                saw_player_end |= playing and moved and self.link.mc[0]>started and player==0
+                ended=(player==0 and self.link.mc[0]>started and reply.done() and
+                       ((interrupted_at is not None and cancel.done()
+                         and cancel.result().response.task_id!=reply.result().response.task_id
+                         and self.link.mc[0]>interrupted_at) or (cancel_at is None and playing and moved)))
+                now=self.clock()
+                if ended: stop.returned(now)
+                joint_speed=max(abs(v) for _,v in joints)
+                if stop.confirmed(now,(self.link.mc[0],self.link.odom[0]),
+                                  ended and self.link.stationary() and joint_speed<.09):
+                    return result("stopped" if cancel is not None else "completed",
+                                  "播放器已结束，关节已停稳。")
+            if saw_player_end:
+                self.reject("动作已播放，未确认机器人停稳",observation=dict(player_ended=True,
+                            quiet_seconds=stop.span,required_seconds=stop.hold,joint_speed=joint_speed))
+            if playing and moved: raise RuntimeError("已检测到动作，未收到播放器结束反馈")
             raise RuntimeError("未确认真机预设结束")
         except BaseException:
-            if not self.venue and self.may_stop_own_command():
+            if self.may_stop_own_command():
                 interrupt()  # scoped to this source and area; no mode switch or global stop
                 self.link.spin()
             raise
@@ -355,6 +435,7 @@ class RobotSession:
         self.permit=DrivePermit(case,rid) if key in DIRECTIONS else None
         self.gate="preset" if key in PRESETS and not self.venue else "standby"
         self.warm_start=bool(self.permit and self._warm_allowed() and self.walk_ticket[0]==rid)
+        if self.panel_input(): self.gate="panel_input"
         if self.warm_start: self.gate="drive_start"
         else: self.walk_ticket=None
         self.epoch=self.link.rc.epoch
@@ -363,7 +444,8 @@ class RobotSession:
         try:
             self.before_send(d)
             if key=="idle": return result("completed","真机保持静止。")
-            if not self.warm_start: self.register(d)
+            if not (self.warm_start or (self.panel_input() and self.link.registered and self.link.owns())):
+                self.register(d)
             return self.drive(key,d) if key in DIRECTIONS else self.gesture(key,d)
         except HandsetTakeover:
             return result("yielded","手柄已接管，展台已停止发送。",end=HANDSET_TAKEOVER,
@@ -386,6 +468,8 @@ class RobotSession:
             self.seen.add(rid)
             try: out=self.handle(rid)
             except Exception as exc: out=result("failed",str(exc))
+            if self.venue and out["phase"] in ("released","accepted","not_started"):
+                self.last_status=-math.inf;self.tick()
             atomic(self.root/"requests"/rid/"done.json",dict(request_id=rid,session=self.sid,target="real",**out))
             if out["phase"]=="failed":
                 atomic(self.root/"failure.json",{"error":out["message"]})

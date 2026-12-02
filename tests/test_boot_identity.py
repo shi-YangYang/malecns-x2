@@ -54,6 +54,19 @@ class BootIdentity(unittest.TestCase):
         self.assertIsNone(fb.mc);self.assertIsNone(fb.odom);self.assertIsNone(fb.stand_since)
         self.assertEqual(json.loads((self.dir/"enrollment.json").read_text()),self.pin)
 
+    def test_changed_runtime_hash_accepts_existing_enrollment_without_rewriting_it(self):
+        self.proof["build"] = "f"*64
+        self.write("current.json", self.rec)
+        with patch.object(verifier, "local_ids", return_value=(self.pin["robot"], self.pin["pc2"])), \
+             patch.object(verifier, "host_key", return_value=bytes.fromhex(self.pin["host_key"])):
+            current = verifier.stable(self.proof)
+        self.assertEqual(self.w.pin, current)
+        self.assertTrue(self.w.matches(self.node))
+        self.assertEqual(json.loads((self.dir/"enrollment.json").read_text()), self.pin)
+        # A fresh enrollment works as well as the older shape containing "build".
+        self.write("enrollment.json", current)
+        self.assertEqual(verifier.enrollment(self.dir), self.w.pin)
+
     def test_no_receipt_never_falls_back_to_legacy_or_unique_graph(self):
         self.write(".x2-mc-wire.json",dict(profile=PROFILE,**pair(10,'01')))
         self.assertFalse(self.w.matches(self.node))
@@ -64,7 +77,7 @@ class BootIdentity(unittest.TestCase):
         for key,value in cases:
             with self.subTest(key=key,value=value):
                 self.write("current.json",{**self.rec,key:value});self.assertFalse(self.w.matches(self.node))
-        for key,value in (("robot","e"*64),("board","e"*64),("build","e"*64),("firmware","new"),
+        for key,value in (("robot","e"*64),("board","e"*64),("build","malformed"),("firmware","new"),
                           ("pid",11),("odom",None)):
             with self.subTest(key=key):
                 self.write("current.json",{**self.rec,"proof":{**self.proof,key:value}})
