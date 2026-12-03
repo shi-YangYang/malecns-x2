@@ -14,6 +14,7 @@ from ..chat_context import ContextBusy, ContextStale, ContextStore
 from ..chat_history import TurnFailure
 from ..frontend_assets import FrontendAssets
 from .routes import COMMANDS, READS
+from .routes.projection import WallView
 
 
 class Server(ThreadingHTTPServer):
@@ -24,6 +25,7 @@ class Server(ThreadingHTTPServer):
         self.agent = VisitorAgent(agent_env)
         self.chat_contexts = ContextStore(db_path=chat_db)
         self.assets = FrontendAssets()
+        self.wall = WallView()
         self.token = secrets.token_urlsafe(32)
         self.chat_token = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
@@ -31,6 +33,16 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def handle_one_request(self):
+        # A keep-alive socket can disappear while waiting for the next request line.
+        self.raw_requestline = b""
+        try:
+            super().handle_one_request()
+        except ConnectionResetError:
+            if self.raw_requestline:
+                raise  # A request had started; keep route and upstream errors visible.
+            self.close_connection = True
 
     def log_message(self, *args):
         pass
@@ -127,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "-1"))
             chat = self.path == "/api/agent/chat"
             # Transport envelope, not a per-question character or model output budget.
-            if self.headers.get_content_type() != "application/json" or not 0 < length <= (256 * 1024 if chat else 4096):
+            if self.headers.get_content_type() != "application/json" or not 0 < length <= (768 * 1024 if self.path == "/api/projection" else 256 * 1024 if chat else 4096):
                 self.close_connection = True
                 raise ValueError("请求格式不符")
             body = json.loads(self.rfile.read(length))

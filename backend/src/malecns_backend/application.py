@@ -45,7 +45,7 @@ def serve(options, root):
             signal.signal(sig, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
         base = f"http://127.0.0.1:{server.server_port}"
         target = "MuJoCo" if options.mode == "dev" else "X2 实机"
-        print(f"{options.environment} · {target}\n{base}/control\n{base}/display\n{output}", flush=True)
+        print(f"{options.environment} · {target}\n触摸板：{base}/display\n壁挂大屏：{base}/wall\n{output}", flush=True)
         try:
             server.serve_forever(poll_interval=.2)
         finally:

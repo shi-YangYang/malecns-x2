@@ -12,7 +12,7 @@ case "$mode/$action" in
   *) usage >&2; exit 2;;
 esac
 [[ $# -le 2 ]] || { usage >&2; exit 2; }
-screens() { printf '控制屏：http://127.0.0.1:8765/control\n展示屏：http://127.0.0.1:8765/display\n'; }
+screens() { printf '触摸板首页：http://127.0.0.1:8765/display\n壁挂大屏：http://127.0.0.1:8765/wall\n'; }
 check_host() {
   [[ $(uname -s) == Linux && $(uname -m) == x86_64 && $EUID != 0 ]] ||
     die "请在 Ubuntu x86-64 展台主机上用普通用户运行。打包镜像可在 Mac 上用 pc2 build。"

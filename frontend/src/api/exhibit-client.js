@@ -19,7 +19,7 @@ async function faceFailure(response) {
 export function createExhibitClient() {
   let token;
   async function snapshot(display) {
-    const response = await fetch(display ? '/api/state?view=display' : '/api/state', {signal: AbortSignal.timeout(6500)});
+    const response = await fetch(display === 'wall' ? '/api/state?view=wall' : display ? '/api/state?view=display' : '/api/state', {signal: AbortSignal.timeout(6500)});
     if (!response.ok) throw new Error('控制服务未连接');
     const { token: viewToken, ...state } = await response.json();
     token = viewToken;
@@ -76,7 +76,15 @@ export function createExhibitClient() {
     if (!r.ok) throw new Error('chat_history');
     return r.json();
   }
-  return { snapshot, events, post, chat:readStream('chat'), follow:readStream('follow'), history };
+  async function projection(since,signal) {
+    const res=await fetch('/api/projection?since='+since,{signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),cache:'no-store'});
+    if(!res.ok)throw Error('projection');return res.json();
+  }
+  function project(body,signal){
+    return fetch('/api/projection',{method:'POST',headers:{'Content-Type':'application/json','X-Exhibit-Token':token},
+      body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(4500)])});
+  }
+  return { projection, project, snapshot, events, post, chat:readStream('chat'), follow:readStream('follow'), history };
 }
 
 export function cameraFrame(real, session, signal) {

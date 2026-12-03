@@ -307,6 +307,15 @@ export async function createAtlas(canvas,url=nativeURL){
   }
   draw();
   return {
+    publicView(){return {graph:a.graph_sha256,pose:[target.yaw,target.pitch,target.zoom],...explorer.publicView()};},
+    applyPublicView(s){
+      if(s.graph!==a.graph_sha256)return;
+      const [yaw,pitch,zoom]=s.pose;
+      if(target.yaw!==yaw||target.pitch!==pitch||target.zoom!==zoom){
+        Object.assign(target,{yaw,pitch,zoom});poseChanged();
+      }
+      explorer.applyPublicView(s);
+    },
     openNeuron(bodyId){
       if(!alive||!/^\d{1,16}$/.test(bodyId))return false;
       const i=lookup.get(Number(bodyId));

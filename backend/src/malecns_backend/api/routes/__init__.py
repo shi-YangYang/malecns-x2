@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from typing import Callable
 
-from . import control, guide, media, state
+from . import control, guide, media, projection, state
 
 
 @dataclass(frozen=True)
@@ -12,6 +12,7 @@ class Command:
 
 
 READS = {
+    "/api/projection": projection.view,
     "/api/state": state.snapshot,
     "/api/events": state.events,
     "/api/frame.png": media.simulation_frame,
@@ -19,6 +20,7 @@ READS = {
 }
 
 COMMANDS = {
+    "/api/projection": Command(projection.publish, display_token=True),
     "/api/connect": Command(control.connect),
     "/api/start": Command(control.connect),  # Existing clients.
     "/api/cue": Command(control.cue),

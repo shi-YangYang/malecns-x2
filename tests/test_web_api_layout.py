@@ -37,7 +37,7 @@ class WebLayout(unittest.TestCase):
 
     def test_each_page_loads_the_complete_module_graph(self):
         seen, pending = set(), set()
-        for page in ("/control", "/display"):
+        for page in ("/", "/control", "/display", "/wall"):
             status, mime, html = self.get(page)
             self.assertEqual((status, mime), (200, "text/html"))
             scripts = re.findall(rb'<script\b[^>]*\bsrc="([^"]+)"', html)

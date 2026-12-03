@@ -11,6 +11,8 @@ def screen_snapshot(server):
 
 def snapshot(handler, query):
     server = handler.server
+    if query.get("view")==["wall"]:
+        return handler.reply(200,{**screen_snapshot(server),"cloud_chat":False})
     key = server.chat_token if query.get("view") == ["display"] else server.token
     return handler.reply(200, {**screen_snapshot(server), "token": key, "cloud_chat": server.agent.cloud})
 

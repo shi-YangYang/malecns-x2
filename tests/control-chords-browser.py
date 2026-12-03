@@ -62,6 +62,11 @@ def check():
                     x,y,w=js(f"(()=>{{const r=document.getElementById('{k}').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,r.width]}})()")
                     xy[k]=dict(x=x,y=y,id=i)
                 assert js("gestureTab.getBoundingClientRect().bottom < forward.getBoundingClientRect().top")
+                assert js("""(()=>{
+                    const [f,l,b,r]=['forward','left','backward','right'].map(id=>document.getElementById(id).getBoundingClientRect());
+                    return f.bottom<=b.top && Math.abs(f.left-b.left)<1 && l.right<=b.left && b.right<=r.left
+                        && Math.abs(l.top-b.top)<1 && Math.abs(b.top-r.top)<1;
+                })()"""), "D-pad must show forward above left / backward / right without overlap"
                 print(f"layout: gestures above D-pad, key width {w:.0f} CSS px at 1512x860")
                 def touch(typ,*keys):
                     result=cdp("Input.dispatchTouchEvent",type=typ,touchPoints=[xy[k] for k in keys])

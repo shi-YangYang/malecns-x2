@@ -42,7 +42,7 @@ class FrontendAssets:
         self.aliases = {old: new for old, new in manifest["aliases"].items() if new in self.entries}
 
     def serve(self, handler, path):
-        name = {"/": "control.html", "/control": "control.html", "/display": "display.html"}.get(path)
+        name = {"/": "display.html", "/wall": "display.html", "/control": "control.html", "/display": "display.html"}.get(path)
         if name is None and path.startswith("/static/"):
             name = path.removeprefix("/static/")
         if name in self.aliases:

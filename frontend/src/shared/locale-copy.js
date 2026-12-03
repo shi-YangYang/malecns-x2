@@ -1,5 +1,6 @@
 // Visitor-facing exhibit copy; identifiers, data, visitor input and agent replies are not translated.
 const copy = new Map(Object.entries({
+  '探索脑图':'Explore brain','控制机器人':'Robot controls',
   '看果蝇中枢 · 果蝇游乐场':'Neural atlas · Fly Arcade','玩机器人 · 果蝇游乐场':'Robot controls · Fly Arcade',
   '果蝇中枢展示屏':'Fly neural atlas','可旋转的果蝇中枢神经系统':'Interactive fly nervous system',
   '果蝇中枢总览，拖动或用方向键旋转，加减键缩放，双击或 Home 键复位':'Fly atlas. Drag or use arrow keys to rotate. Use + or − to zoom. Double-click or press Home to reset.',

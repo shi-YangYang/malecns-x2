@@ -580,7 +580,25 @@ export function mountLensMap(host,scene,onPick){
   window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
   reduced.addEventListener('change',motionSetting);document.addEventListener('visibilitychange',motionSetting);
   const obs=new ResizeObserver(()=>render());obs.observe(host);render();
-  return {directory:region?directory:null,refresh:()=>render(true),dismiss:()=>inspector.dismiss(true),destroy(){
+  function publicView(){
+    const edge=inspector.pinned && inspector.active.edge;
+    return {pose:[cam.zoom,cam.x,cam.y,pose.yaw,pose.pitch],page,edge:edge?[edge.a,edge.b]:[]};
+  }
+  function applyPublicView(v){
+    const [z,x,y,yaw,pitch]=v.pose;
+    if(page!==v.page&&!region){page=v.page;render(true);}
+    if(!layout)return;
+    if(cam.zoom!==z||cam.x!==x||cam.y!==y||pose.yaw!==yaw||pose.pitch!==pitch){
+      travel=null;applyView({zoom:z,x,y,yaw,pitch});queue();
+    }
+    const prev=inspector.pinned&&inspector.active.edge;
+    if(!v.edge.length){if(prev)inspector.dismiss();return;}
+    const [a,b]=v.edge;
+    if(prev&&prev.a===a&&prev.b===b)return;
+    const edge=pairs.get(Math.min(a,b)+':'+Math.max(a,b));
+    if(edge)pickFromDirectory({edge});
+  }
+  return {publicView,applyPublicView,directory:region?directory:null,refresh:()=>render(true),dismiss:()=>inspector.dismiss(true),destroy(){
     dead=true;travel=null;obs.disconnect();cancelAnimationFrame(raf);pointers.clear();inspector.destroy();zoom.destroy();
     reduced.removeEventListener('change',motionSetting);document.removeEventListener('visibilitychange',motionSetting);
     for(const [type,fn] of handlers)host.removeEventListener(type,fn);

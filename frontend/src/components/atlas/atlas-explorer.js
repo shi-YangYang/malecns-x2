@@ -67,7 +67,7 @@ function createHelp(scene,win,context,settle){
   for(const b of [whole,lens]){b.disabled=false;b.addEventListener("click",open,opts);}
   dismiss.addEventListener("click",close,opts);dialog.addEventListener("close",closed,opts);dialog.addEventListener("click",outside,opts);
   window.addEventListener("resize",place,opts);
-  return {refresh,close,destroy(){close();observer.disconnect();events.abort();}};
+  return {refresh,close,get shown(){return dialog.open;},setShown(on,inLens){if(on&&!dialog.open)open({currentTarget:inLens?lens:whole});else if(!on)close();},destroy(){close();observer.disconnect();events.abort();}};
 }
 
 // The kiosk can be browsed without typing. Search narrows the whole regional
@@ -134,7 +134,10 @@ function createRegionFinder(trigger,getSource){
   // Keep the twelve painted rows for the visual exit; the native dialog has
   // already released focus. The next open replaces the rows before showing.
   dialog.addEventListener("close",()=>{if(!dialog.open){source=null;visible=[];trigger.setAttribute("aria-expanded","false");}},opts);
-  return {close,destroy(){close();events.abort();}};
+  return {close,view(){return dialog.open&&source?{...source.state,query:source.state.query.slice(0,256)}:null;},
+    show(v){if(!v){close();return;}open();if(source&&(source.state.page!==v.page||source.state.query!==v.query||source.state.kind!==v.kind)){
+      Object.assign(source.state,v);input.value=v.query;render();
+    }},destroy(){close();events.abort();}};
 }
 
 export function createExplorer(canvas,atlas,positions,project,forms,centers){
@@ -291,7 +294,7 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
     foot.append(notes,go);sheet.append(map,foot);deck.append(sheet);
     const graph=mountLensMap(map,data,(i,at)=>selectCell(i,at));
     const sweep=element("i","lens-sweep");sweep.setAttribute("aria-hidden","true");map.append(sweep);
-    return {sheet,sweep,directory:graph.directory,dismiss:graph.dismiss,refresh(){graph.refresh();},dispose(){graph.destroy();sheet.remove();}};
+    return {sheet,sweep,graph,directory:graph.directory,dismiss:graph.dismiss,refresh(){graph.refresh();},dispose(){graph.destroy();sheet.remove();}};
   }
   function describeHeader(entry){
     const isCell=Number.isInteger(entry.i),k=isCell?where[entry.i]:entry.k;
@@ -408,7 +411,31 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
   }
   const relabel=()=>{active?.refresh();help.refresh();if(lastView)update(lastView);};
   window.addEventListener('exhibit:language',relabel);
-  return {update,openRegion,openCell,vncSignal(on){buttons.get("vnc").classList.toggle("has-spikes",on);},formsChanged(){if(active){active.refresh();describeHeader(stack.at(-1));}help.refresh();},
+  function publicView(){
+    const e=stack.at(-1),v=e?.view;
+    return {region:stack[0]?.k??null,path:stack.slice(1).map(row=>row.i),
+      basis:v?[v.cy,v.sy,v.cp,v.sp]:null,map:active?.graph.publicView()??null,
+      help:help.shown,finder:finder.view()};
+  }
+  function applyPublicView(s){
+    const e=stack.at(-1),path=stack.slice(1).map(row=>row.i);
+    if(!s.region){
+      if(stack.length){help.close();exitNow();}
+    }else if(stack[0]?.k!==s.region||path.length!==s.path.length||s.path.some((i,n)=>i!==path[n])||
+        s.basis.some((v,i)=>v!==[e.view.cy,e.view.sy,e.view.cp,e.view.sp][i])){
+      if(!regions[s.region]||s.path.some(i=>!positions[i]))return;
+      stopped();help.close();finder.close();active?.dispose();
+      const [cy,sy,cp,sp]=s.basis,view={cy,sy,cp,sp},origin={x:.5,y:.5};
+      const entry={k:s.region,view,origin};
+      stack=[entry,...s.path.map(i=>({...entry,i}))];visited.clear();s.path.forEach(i=>visited.add(i));
+      opener=buttons.get(s.region)||canvas;closing=false;win.inert=false;
+      if(!root.open)root.showModal();scene.classList.add("lens-open");pins.inert=canvas.inert=true;
+      describeHeader(stack.at(-1));active=createSheet(stack.at(-1));
+    }
+    if(active&&s.map)active.graph.applyPublicView(s.map);
+    finder.show(s.finder);help.setShown(s.help,!!stack.length);
+  }
+  return {publicView,applyPublicView,update,openRegion,openCell,vncSignal(on){buttons.get("vnc").classList.toggle("has-spikes",on);},formsChanged(){if(active){active.refresh();describeHeader(stack.at(-1));}help.refresh();},
     get isOpen(){return !!stack.length;},destroy(){
     window.removeEventListener("exhibit:language",relabel);finder.destroy();help.destroy();stopped();active?.dispose();mark?.remove();pins.replaceChildren();scene.classList.remove("lens-open");pins.inert=canvas.inert=false;if(root.open)root.close();
     backButton.removeEventListener("click",back);closeButton.removeEventListener("click",close);shade.removeEventListener("click",close);

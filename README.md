@@ -2,10 +2,10 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Control an AgiBot X2 on one screen and explore the [fruit fly connectome](https://male-cns.janelia.org/) on the other. Choosing a movement stimulates the fly brain model. The X2 performs the movement only if the action decoded from neural activity matches your choice.
+Use one touchscreen to control the AgiBot X2 or explore the [fruit fly connectome](https://male-cns.janelia.org/) on a wall display. Choosing a movement stimulates the fly brain model. The X2 performs the movement only if the action decoded from neural activity matches your choice.
 
-- **Control screen:** Hold a direction to move or turn, then release to stop. Choose a gesture such as a wave or a heart, or change the robot’s facial expression. The left pane shows the simulator or the robot’s camera.
-- **Brain display:** Drag to rotate the brain, open a region and follow connections between neurons. You can also ask Pip the fruit fly, “Why did the left side light up just now?”
+- **Touchscreen · Robot controls:** Hold a direction to move or turn, then release to stop. Choose a gesture such as a wave or a heart, or change the robot’s facial expression. The left pane shows the simulator or the robot’s camera.
+- **Touchscreen · Brain atlas:** Drag to rotate the brain, open a region and follow connections between neurons. You can also ask Pip the fruit fly, “Why did the left side light up just now?”
 
 ## Quick start
 
@@ -25,13 +25,13 @@ cd malecns-x2
 
 ### Start the two screens
 
-From the project root, choose one command below. **No `npm install` is needed.** Open both links on the computer running the service, one per screen.
+From the project root, choose one command below. **No `npm install` is needed.** Open both links on the computer running the service, with the desktop in extended mode: open Home on the touchscreen and Wall on the non-touch display. Switch between Robot controls and Explore brain on the touchscreen; the wall stays on the atlas and continues to show neural activity.
 
-| Mode | Start command | Control screen | Brain display |
+| Mode | Start command | Touchscreen home | Wall display |
 |---|---|---|---|
-| Local development (no physical robot) | `npm run dev` | [Controls · 8766](http://127.0.0.1:8766/control) | [Brain atlas · 8766](http://127.0.0.1:8766/display) |
-| Venue · Wi-Fi to X2 | `npm run prod` | [Controls · 8765](http://127.0.0.1:8765/control) | [Brain atlas · 8765](http://127.0.0.1:8765/display) |
-| Venue · dedicated Ethernet to X2 | `npm run prod:wired` | [Controls · 8765](http://127.0.0.1:8765/control) | [Brain atlas · 8765](http://127.0.0.1:8765/display) |
+| Local development (no physical robot) | `npm run dev` | [Home · 8766](http://127.0.0.1:8766/display) | [Wall · 8766](http://127.0.0.1:8766/wall) |
+| Venue · Wi-Fi to X2 | `npm run prod` | [Home · 8765](http://127.0.0.1:8765/display) | [Wall · 8765](http://127.0.0.1:8765/wall) |
+| Venue · dedicated Ethernet to X2 | `npm run prod:wired` | [Home · 8765](http://127.0.0.1:8765/display) | [Wall · 8765](http://127.0.0.1:8765/wall) |
 
 A Mac can run both pages. To see the X2 move in the official MuJoCo simulator, use an x86-64 Ubuntu host with the vendor’s simulation runtime, motion controller and ROS 2 Humble. At the venue, use the original handset to stand the X2 upright before opening the controls. Without npm, use `./run dev`, `./run prod` or `./run prod:wired`, respectively.
 
@@ -55,4 +55,4 @@ To ask questions by voice, see the [voice chat setup guide (Chinese)](specs/spec
 
 ## Talk to Pip
 
-Type “Open DNd01” on the brain display to try a command without a cloud model. For open-ended questions, run `cp -n .env.example .env`, enter the full Chat Completions endpoint, model name and API key using the [configuration template](.env.example), then start the service. When Pip suggests moving the physical robot, the player has 60 seconds to confirm on the control screen before the request expires.
+Type “Open DNd01” on the touchscreen’s brain page to try a command without a cloud model. For open-ended questions, run `cp -n .env.example .env`, enter the full Chat Completions endpoint, model name and API key using the [configuration template](.env.example), then start the service. When Pip suggests moving the physical robot, the player has 60 seconds to confirm on the control screen before the request expires.

@@ -1,3 +1,4 @@
+import { mountProjection } from './components/display/projection.js';
 import { mountLocale } from './shared/locale.js';
 import { $, show, text } from './shared/dom.js';
 import { createExhibitClient } from './api/exhibit-client.js';
@@ -12,7 +13,19 @@ import { mountIcons } from './components/shared/icons.js';
 import { mountCredits } from './components/shared/credits-dialog.js';
 import { message } from './components/shared/message.js';
 
-mountLocale();
+const wall=location.pathname==='/wall';
+document.documentElement.toggleAttribute('data-wall',wall);
+if(wall){
+  // Native dialogs escape inert ancestors. Block local input also in their top layer.
+  for(const event of ['pointerdown','pointerup','click','dblclick','keydown','wheel','cancel','beforeinput']){
+    window.addEventListener(event,e=>{
+      if(e.key==='F5'||e.key==='F11'||e.ctrlKey||e.metaKey)return;
+      e.preventDefault();e.stopImmediatePropagation();
+    },{capture:true,passive:false});
+  }
+}
+let stopProjection;
+const setLanguage=mountLocale({wall});
 mountIcons();
 mountCredits();
 message.mount();
@@ -100,7 +113,7 @@ function setKeyLock(b, unavailable, locked) {
     b.removeAttribute('tabindex');
   }
 }
-const agentChat = bindAgentChat({
+const agentChat = !wall ? bindAgentChat({
   stream: client.chat,
   history: client.history,
   follow: client.follow,
@@ -114,7 +127,7 @@ const agentChat = bindAgentChat({
   clearAll: feed.clearAll,
   endSession: (session) => post('agent/reset', {session}, true),
   discard: feed.discardTurn,
-});
+}) : null;
 // A click immediately after UP must not overtake its release HTTP request.
 async function postPanelInput(route, payload) {
   const lift = pendingLift;
@@ -157,8 +170,10 @@ function adoptSnapshot(s) {
     seenRequest = null;
   }
   state = s;
-  if (s.current) beginTurn(s.current.id, s.current.cue);
-  for (const part of s.messages || []) appendNarration(part.request_id, part, true);
+  if (!wall) {
+    if (s.current) beginTurn(s.current.id, s.current.cue);
+    for (const part of s.messages || []) appendNarration(part.request_id, part, true);
+  }
   if (oldId !== s.current?.id) atlas?.clear();
   if (busy() && cur.frames?.length) atlas?.setFrame(cur.frames.at(-1));
 }
@@ -214,7 +229,7 @@ function apply(ev) {
     if (rid === submission?.id) submission = null;
     seenRequest = rid;
     state.current = { id: rid, cue: d.cue, phase: 'stimulus', frames: [], decoded: null, feedback: null };
-    beginTurn(rid, d.cue, true);
+    if (!wall) beginTurn(rid, d.cue, true);
     atlas?.clear();
     message.dismiss('action');
   } else if (ev.kind === 'stop') {
@@ -228,7 +243,7 @@ function apply(ev) {
     if (state.current?.id === rid)
       Object.assign(state.current, { phase: 'stopping', stop_reason: d.reason, input_cause: d.input_cause });
   } else if (ev.kind === 'message') {
-    appendNarration(rid, d);
+    if (!wall) appendNarration(rid, d);
   } else if (rid && state.current?.id === rid) {
     const c = state.current;
     if (ev.kind === 'activity') {
@@ -343,7 +358,7 @@ function reportLinkLoss() {
   message.error('展台连接中断，正在重新连接。', { key: 'link' });
 }
 async function main() {
-  const s = await client.snapshot(!!$('agentForm'));
+  const s = await client.snapshot(wall?'wall':!!$('agentForm'));
   if (leaving) return;
   show('cloudNote', !!s.cloud_chat);
   adoptSnapshot(s);
@@ -369,6 +384,8 @@ async function main() {
     try {
       const { createAtlas } = await import('./components/atlas/atlas.js');
       atlas = await createAtlas($('atlas'));
+      if(leaving){atlas.destroy();return;}
+      stopProjection=mountProjection({wall,atlas,client,feed,setLanguage});
       const latest = state.current?.frames?.at(-1);
       if (busy() && latest) atlas.setFrame(latest);
     } catch {
@@ -413,6 +430,7 @@ window.addEventListener('pagehide', () => {
   connector?.destroy();
   feed.destroy();
   source?.close();
+  stopProjection?.();
   atlas?.destroy();
   cockpit?.destroy();
   message.destroy();

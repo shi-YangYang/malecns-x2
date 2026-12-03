@@ -7,7 +7,7 @@ let selected = 'zh';
 export const getLocale = () => selected;
 export const t = value => selected === 'en' ? english(value) : value;
 
-export function mountLocale() {
+export function mountLocale({wall=false}={}) {
   const root = document.documentElement;
   const toggle = document.querySelector('[data-locale-toggle]');
   const words = new WeakMap(), attributes = new WeakMap();
@@ -62,7 +62,7 @@ export function mountLocale() {
       for (const el of document.querySelectorAll(captions)) {
         const {left,width} = el.getBoundingClientRect();
         if (width) animations.push(el.animate([
-          {opacity:.42,clipPath:'inset(0 88% 0 0)'},{opacity:1,clipPath:'inset(0 0 0 0)'}
+          {opacity:0,clipPath:'inset(0 100% 0 0)'},{opacity:1,clipPath:'inset(0 0 0 0)'}
         ],{delay:Math.max(0,left/innerWidth)*250,duration:210,fill:'backwards',easing:'ease-out'}));
       }
       animations.push(sweep.animate([{transform:'translateX(-101%)',opacity:0},
@@ -80,7 +80,7 @@ export function mountLocale() {
     change(next);
   });
   window.addEventListener('storage', e => {
-    if (e.key === key || e.key === null) change(e.newValue === 'en' ? 'en' : 'zh');
+    if (!wall && (e.key === key || e.key === null)) change(e.newValue === 'en' ? 'en' : 'zh');
   });
   new MutationObserver(records => {
     if (selected !== 'en') return;
@@ -90,4 +90,5 @@ export function mountLocale() {
       else if (!r.target.closest?.(skip)) for (const n of r.addedNodes) scan(n);
     }
   }).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:names});
+  return change;
 }
