@@ -26,7 +26,7 @@ def follow(server, body, *, emit=None):
     return 200, server.chat_contexts.follow(body.get("session"), body.get("turn"), emit, body.get("offset", 0))
 
 
-def chat(server, body, *, emit=None, transient=False):
+def chat(server, body, *, emit=None, transient=False, voice_ticket=None):
     # Legacy clients are stateless. Never use the shared exhibit/display token
     # or the robot session as the visitor's conversation identity.
     contexts = server.chat_contexts if "session" in body else None
@@ -36,7 +36,9 @@ def chat(server, body, *, emit=None, transient=False):
     ticket = contexts.begin(body["session"], turn=body.get("turn") if resumable else None,
                             question=body.get("text"), transient=transient) if contexts else None
     voice = getattr(server, "voice", None)
-    voice_ticket = voice.begin(body.get("session")) if voice else None
+    if voice and voice_ticket is None:
+        voice_ticket = voice.begin(body.get("session"), thinking=True)
+    queued_speech = False
     spoken_face = None
     failure = "chat_error"
     try:
@@ -60,6 +62,8 @@ def chat(server, body, *, emit=None, transient=False):
             # Reset and committing an effect for this conversation are ordered;
             # a delayed tool result must not act on behalf of the next visitor.
             with contexts.guard(ticket) if ticket else nullcontext():
+                if voice and "face" in answer:
+                    voice.finish_thinking(voice_ticket)
                 spoken_face = _perform_intent(app, state, body, answer, publish if emit else None)
         if ticket:
             keep = not answer.get("error") and remember_turn(body["text"], answer["text"])
@@ -70,7 +74,7 @@ def chat(server, body, *, emit=None, transient=False):
             if spoken_face:
                 if server.app.mode == "dev": voice.cue(voice_ticket, spoken_face)
             else:
-                voice.say(voice_ticket, answer["text"])
+                queued_speech = voice.say(voice_ticket, answer["text"])
         return 200, answer
     except (ProviderError, TurnFailure) as exc:
         failure = exc.code
@@ -79,6 +83,8 @@ def chat(server, body, *, emit=None, transient=False):
         failure = "visitor_gone"
         raise
     finally:
+        if voice and not queued_speech:
+            voice.finish_thinking(voice_ticket)
         if ticket:
             contexts.cancel(ticket, failure)
 

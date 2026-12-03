@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT/"frontend/public/faces"
 SYSTEM = ROOT/"assets/head-screen/system"
 IDS = ("wink", "curious", "starry", "hearts")
+AUTO = {"thinking":36}  # Silent, bounded 1.5 s state film; never a visitor button.
 # Ambient/touch timing matches the measured factory blink, calm and happy slots.
 NATIVE_FRAMES = {"idle_blink":40, "idle_calm":35, "head_touch":65}
 
@@ -23,7 +24,7 @@ def render(key, options):
     dest=SYSTEM if native else DEST
     dest.mkdir(parents=True,exist_ok=True)
     canvas=eyes.SCREEN
-    fps,count=(25,NATIVE_FRAMES[key]) if native else (24,72)
+    fps,count=(25,NATIVE_FRAMES[key]) if native else (24,AUTO.get(key,72))
     video=dest/(key+".mp4")
     poster=dest/(key+".png")
     # An interrupted export must not truncate a film that the control page is serving.
@@ -36,13 +37,13 @@ def render(key, options):
             for i in range(count):
                 frame = eyes.frame(key,i/fps,canvas)
                 enc.stdin.write(frame.tobytes())
-                if not native and i == eyes.POSTER_FRAME:
+                if key in IDS and i == eyes.POSTER_FRAME:
                     frame.resize((320,192), eyes.LANCZOS).save(work/poster.name)
                 if options.study_dir and not native: preview.append(frame)
             enc.stdin.close()
             if enc.wait(): raise SystemExit("H.264 编码失败")
         (work/video.name).replace(video)
-        if not native: (work/poster.name).replace(poster)
+        if key in IDS: (work/poster.name).replace(poster)
     if preview:
         eyes.animated_preview(preview,options.study_dir/(key+"-preview.gif"))
     print(key,video.stat().st_size,flush=True)
@@ -51,11 +52,11 @@ def render(key, options):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--ffmpeg",default="ffmpeg");p.add_argument("--encoder",default="libx264")
-    p.add_argument("--only",choices=(*IDS,*NATIVE_FRAMES),nargs="+",help="Render only the named films and their button posters.")
+    p.add_argument("--only",choices=(*IDS,*AUTO,*NATIVE_FRAMES),nargs="+",help="Render only the named films and their button posters.")
     p.add_argument("--study-dir",type=Path,help="Also export matching GIFs; include Curious to export the full pose sheet.")
     p.add_argument("--study-font",type=Path,help="Chinese font for the optional design sheet only.")
     a=p.parse_args();DEST.mkdir(parents=True,exist_ok=True)
-    selected=tuple(dict.fromkeys(a.only or (*IDS,*NATIVE_FRAMES)))
+    selected=tuple(dict.fromkeys(a.only or (*IDS,*AUTO,*NATIVE_FRAMES)))
     for key in selected: render(key,a)
     if a.study_dir and "curious" in selected:
         eyes.study_sheet(a.study_dir/"expression-poses.png",a.study_font)

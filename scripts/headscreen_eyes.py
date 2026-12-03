@@ -14,7 +14,7 @@ N, UNIT = 368, 154  # Supersampled local lens surface; u points toward the templ
 LANCZOS = Image.Resampling.LANCZOS
 POSTER_FRAME = 34
 SCREEN = (800, 480)
-EYE_SCALE = 1.10 * 1.50  # Linear scale relative to the previously installed 1.10 rig.
+EYE_SIZE = 1.20  # Enlarge each aperture about its centre; keep placement and gaze travel.
 
 
 def ease(t, a, b):
@@ -53,59 +53,45 @@ def points(poly, cx=0, cy=0, w=1, h=1):
     return [(round(N/2+UNIT*(cx+u*w)),round(N/2+UNIT*(cy+v*h))) for u,v in poly]
 
 
-# Flattened inner hinge and round outer temple, like a pair of folded wings.
-LENS = curve((-.92,-.44), [
-    (-.87,-.86,-.51,-1.015,-.16,-1.035),(.24,-1.075,.67,-.976,.866,-.66),
-    (1.13,-.28,1.017,.31,.787,.66),(.54,1.035,.04,1.105,-.31,.91),
-    (-.65,.72,-.85,.34,-.922,-.005),(-.96,-.18,-.95,-.32,-.92,-.44)])
-PUPIL = curve((-.81,-.68), [
-    (-.59,-1.02,.07,-1.16,.49,-.91),(.91,-.66,1.02,-.11,.91,.29),
-    (.78,.79,.27,1.07,-.16,1.00),(-.67,.91,-.98,.52,-.97,.04),
-    (-.99,-.23,-.94,-.50,-.81,-.68)])
-WINDOW = curve((-.96,-.13), [
-    (-1,-.62,-.58,-1.05,-.06,-1),(.47,-.96,.94,-.68,.91,-.26),
-    (.88,.05,.50,.36,.09,.70),(-.46,1.15,-.96,.62,-.96,-.13)])
-HEART = curve((0,.95), [
-    (-.19,.88,-1,.29,-1,-.32),(-1,-1.00,-.31,-1.16,0,-.58),
-    (.37,-1.15,1,-.98,1,-.37),(1,.16,.47,.64,0,.95)])
-STAR = curve((0,-1), [
-    (.12,-.28,.19,-.16,.84,-.03),(.24,.08,.17,.27,.035,1),
-    (-.11,.34,-.14,.19,-.86,.10),(-.25,-.08,-.14,-.19,0,-1)])
+# In local coordinates +u is the temple on both eyes. A near-vertical inner
+# cheek and a swept outer corner echo the physical visor, without drawing it.
+LENS = curve((-.80,-.52), [
+    (-.79,-.85,-.49,-1.02,-.09,-1.02),(.32,-1.02,.71,-.94,.84,-.61),
+    (.95,-.31,.92,.23,.70,.56),(.49,.87,.19,1.01,-.14,.97),
+    (-.54,.94,-.77,.74,-.81,.40),(-.85,.14,-.84,-.28,-.80,-.52)])
+HEART = curve((0,.94), [
+    (-.14,.93,-.98,.32,-.98,-.26),(-.98,-.78,-.40,-1.02,0,-.56),
+    (.42,-1.03,1,-.76,.98,-.24),(.96,.19,.45,.64,0,.94)])
+# Rounded rays with a substantial centre stay readable across the room.
+STAR = curve((0,.99), [
+    (-.12,1.00,-.18,.47,-.36,.31),(-.56,.13,-.98,.12,-.98,-.015),
+    (-.98,-.14,-.52,-.21,-.36,-.36),(-.19,-.52,-.12,-1.03,0,-1.03),
+    (.14,-1.02,.21,-.51,.37,-.34),(.53,-.18,.98,-.15,.98,-.01),
+    (.98,.12,.52,.19,.36,.34),(.20,.51,.12,1.00,0,.99)])
 
 
 @lru_cache(maxsize=2)
-def material(side):
-    ice=Image.new('RGB',(N,N));pupil=Image.new('RGB',(N,N))
-    surface=ice.load();core=pupil.load()
-    color=[(-1.22,(207,255,251)),(-.78,(139,247,250)),(-.28,(72,223,240)),
-           (.22,(43,193,225)),(.62,(32,153,204)),(1.20,(29,86,153))]
+def emitter(warm):
+    # Broad enamel-like emission, not an iris, pupil or painted specular blob.
+    stops = ([(-1.2,(255,222,199)),(-.35,(255,165,171)),(.45,(249,103,145)),(1.2,(201,69,128))]
+             if warm else [(-1.2,(216,255,246)),(-.42,(152,247,228)),(.40,(76,218,208)),(1.2,(34,155,184))])
+    img=Image.new('RGB',(N,N));p=img.load()
     for y in range(N):
         v=(y-N/2)/UNIT
-        row=ramp(color,v)
-        core_row=ramp([(-1.2,(5,16,35)),(-.23,(4,24,47)),(.17,(8,39,68)),(.60,(16,71,109)),(1.2,(23,91,130))],v)
         for x in range(N):
             u=(x-N/2)/UNIT
-            window=math.exp(-((u+.32*side)**2/.60+(v+.65)**2/.36))
-            kicker=math.exp(-((u-.78)**2/.30+(v-.49)**2/.26))
-            surface[x,y]=(min(255,round(row[0]+24*window)),min(255,round(row[1]+8*window-12*kicker)),min(255,round(row[2]+13*kicker)))
-            core[x,y]=core_row
-    # A broad, translucent studio-light reflection, embedded in the lens rather than
-    # outlined around it. Its position stays put while the pupil turns underneath.
-    glint=curve((-.65,-.75),[(-.48,-.925,-.15,-1.015,.12,-.90),
-                (.18,-.865,.15,-.815,.055,-.83),(-.17,-.88,-.40,-.805,-.57,-.71),
-                (-.65,-.665,-.72,-.685,-.65,-.75)])
-    ImageDraw.Draw(ice,'RGBA').polygon(points(glint,w=side),fill=(235,255,254,98))
-    mask=Image.new('L',(N,N));ImageDraw.Draw(mask).polygon(points(LENS), fill=255)
-    # A few broad cells only at the temple. With the gaze at rest the facets almost disappear.
-    glazed=ice.copy(); facets=ImageDraw.Draw(glazed,'RGBA')
-    cells=[(.51,-.50,0),(.81,-.69,1),(.81,-.33,2),(1.11,-.51,0),
-           (.51,-.14,2),(.81,.025,0),(1.11,-.15,1),(.81,.38,1)]
-    for u,v,shade in cells:
-        verts=[(u+.205*math.cos(k*math.pi/3),v+.205*math.sin(k*math.pi/3)) for k in range(6)]
-        pp=points(verts)
-        facets.polygon(pp,fill=[(191,254,250,63),(48,142,183,53),(150,247,246,47)][shade])
-        facets.line(pp[2:5],fill=(207,255,251,105),width=2)
-    return ice,glazed,pupil,mask
+            p[x,y]=ramp(stops,.82*v+.30*u)
+    facets=ImageDraw.Draw(img,'RGBA')
+    # One offset row of three adjoining ommatidia. Keep the inner two thirds
+    # quiet; no freestanding LEDs that could be mistaken for extra sensors.
+    radius=.232
+    for u,v,shade in [(.48,.32,0),(.48+1.5*radius,.32-.866*radius,1),
+                       (.48+1.5*radius,.32+.866*radius,2)]:
+        ring=points([(u+radius*math.cos(k*math.pi/3),v+radius*math.sin(k*math.pi/3))
+                      for k in range(6)])
+        facets.polygon(ring, fill=[(245,255,251,62),(14,80,112,65),(235,255,254,101)][shade])
+        facets.line(ring[2:5], fill=(247,255,248,120),width=2)
+    return img
 
 
 @lru_cache(maxsize=4)
@@ -138,11 +124,15 @@ class Beat(NamedTuple):
     gaze: float=0.
     blink: float=0.
     inspect: float=0.
-    weight: float=0.   # Neutral to the approved poster pose.
+    weight: float=0.   # Neutral to the expression silhouette.
     pulse: float=0.    # Local secondary movement, never a whole-screen flash.
 
 
 def performance(pose,t,near):
+    if pose=='thinking':
+        # A shared upward glance; one lid narrows as three facets catch light in turn.
+        look=hold(t,0.,.31,1.12,1.49)
+        return Beat(gaze=.94*look,inspect=.70*look,weight=look)
     if pose=='curious':
         gaze=(hold(t,.36,.63,1.82,2.17)-.107*hold(t,.17,.31,.33,.48)-
               .085*hold(t,2.04,2.17,2.25,2.41))
@@ -161,7 +151,7 @@ def performance(pose,t,near):
         glint=hold(clock,.60,.86,.92,1.19)+.62*hold(clock,1.52,1.74,1.80,2.09)
         return Beat(weight=lit,pulse=glint)
     if pose=='hearts':
-        # Inflate and float inside the lenses. Neither the background nor the head moves.
+        # The emitters themselves inflate and float. Neither the background nor the head moves.
         clock=t-(.07 if near else 0.)
         warm=hold(clock,.34,1.02,2.01,2.61)
         beat=hold(clock,.62,.89,.92,1.20)+.80*hold(clock,1.54,1.80,1.85,2.15)
@@ -182,105 +172,65 @@ def performance(pose,t,near):
     raise ValueError("Unknown face: "+pose)
 
 
-def warm_surface(core,v,weight):
-    warm=Image.new('RGB',(N,N));w=ImageDraw.Draw(warm)
-    for y in range(N):
-        rgb=ramp([(-.9,(75,36,70)),(-.36,(136,50,84)),(.03,(196,68,103)),
-                  (.35,(242,113,143)),(.78,(255,176,182))],(y-N/2)/UNIT-v)
-        w.line([(0,y),(N,y)],fill=rgb)
-    return Image.blend(core,warm,weight)
+def paint_eye(side,pose,beat,t=0.):
+    heart=beat.weight if pose=='hearts' else 0.
+    star=beat.weight if pose=='starry' else 0.
+    smile=beat.weight if pose=='head_touch' else 0.
+    outline=morph(LENS,HEART,heart) if heart else morph(LENS,STAR,star)
+    mask=Image.new('L',(N,N));ImageDraw.Draw(mask).polygon(points(outline),fill=255)
 
-
-def paint_eye(side,pose,beat):
-    # Iris and corneal glint move under a separate eyelid mask; a wink is not a flattened eyeball.
-    ice,glazed,core,hull=material(side)
-    gaze,blink,inspect,weight,pulse=beat
-    raise_eye=side==1
-    heart=weight if pose=='hearts' else 0.
-    star=weight if pose=='starry' else 0.
-    social=weight if pose=='head_touch' else 0.
-    img=Image.blend(ice,glazed,.17+.58*inspect+.37*social+(.20*pulse if pose=='idle_calm' else 0.))
-    u=lerp(-.085,-.155,heart)+side*.36*gaze;v=-.035-.075*inspect-.085*heart
-    span=.451+.045*star; height=lerp(.61,.52,heart)
-    if heart:
-        v-=.083*pulse
-        span*=1+.16*pulse;height*=1+.12*pulse
-    iris=Image.new('L',(N,N))
-    ImageDraw.Draw(iris).polygon(points(morph(PUPIL,HEART,heart),u,v,span,height),fill=255)
-    optics=img.copy()
-    optics.paste(warm_surface(core,v,heart) if heart else core,(0,0),iris)
-    d=ImageDraw.Draw(optics,'RGBA')
-    if star:
-        w=lerp(.148,.34,star)*(1+.23*pulse);h=lerp(.115,.46,star)*(1+.17*pulse)
-        d.polygon(points(morph(WINDOW,STAR,star),u-side*lerp(.145,.016,star),
-                         v-lerp(.25,0.,star),w,h),fill=(229,255,251,255))
-        spark=ease(star,.40,.98)*(1+.32*pulse)
-        if spark>0:
-            d.polygon(points(STAR,u+(.26+.035*pulse)*side,v-.36-.035*pulse,
-                             .094*spark,.122*spark),fill=(137,242,246,255))
-    else:
-        tint=tuple(round(lerp(a,b,heart)) for a,b in zip((234,255,251),(255,222,228)))
-        d.polygon(points(WINDOW,u-side*lerp(.145,.19,heart),v-lerp(.25,.27,heart),
-                         lerp(.148,.087,heart),lerp(.115,.054,heart)),fill=tint+(255,))
-    if social:
-        # Two rose facets at the temple, underneath the lid, never a full-screen flash.
-        for i,(x,y) in enumerate(((.72,.08),(.89,-.03))):
-            vertices=[(x+.105*math.cos(k*math.pi/3),y+.11*math.sin(k*math.pi/3)) for k in range(6)]
-            d.polygon(points(vertices),fill=(255,159+i*25,181+i*15,round(180*social)))
-    img=Image.blend(img,optics,1-ease(blink,.46,.93)*(1-.15*social))
-    smile=social or (heart if pose=='hearts' else .38*weight if pose=='wink' and side<0 else 0)
-    seam=lambda a:lerp(-.11+.38*(a+.06)**2-.11*a, -.20+.62*a*a, social)
-    top=[];bottom=[]
-    for j in range(67):
-        a=-1.2+j*2.4/66
-        above=lerp(-1.29,-.83+.34*a*a+.11*a,0 if raise_eye else inspect)
-        below=lerp(1.2,.68+.52*a*a,smile)-(.14*inspect if not raise_eye else 0)
-        top.append((a,lerp(above,seam(a),blink)))
-        bottom.append((a,lerp(below,seam(a)+.015+.095*max(0,1-a*a),blink)))
-    shutters=Image.new('L',(N,N))
-    ImageDraw.Draw(shutters).polygon(points(top+bottom[::-1]),fill=255)
-    aperture=ImageChops.multiply(hull,shutters)
-    # Soften the two lid corners without blurring the entire outline.
-    if blink<.85 and (smile or inspect):
-        aperture=aperture.filter(ImageFilter.GaussianBlur(4)).point(lambda p: max(0,min(255,6*(p-106))))
-    # A cut-glass edge, thin enough that the eye still reads as one shape from across the room.
-    edge=ImageChops.subtract(aperture,aperture.filter(ImageFilter.MinFilter(3)))
-    img.paste((176,255,252),(0,0,N,N),edge.point(lambda p:p*.64))
-    img.putalpha(aperture)
-    if side<0:img=img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-    return img
+    # Two lids converge on a softly tapered arc: even fully closed, it must
+    # survive the size of a head viewed across the exhibit.
+    upper=[];lower=[]
+    for i in range(65):
+        u=-1.2+2.4*i/64
+        arc=-.23+.52*u*u-.11*u
+        half=.014+.11*max(0,1-(u/.92)**2)
+        brow=-1.20 + ((.60+.27*u*u+.09*u)*beat.inspect if side<0 else 0)
+        upper.append((u,lerp(brow,arc-half,beat.blink)))
+        lower.append((u,lerp(1.16-.13*smile,arc+half,beat.blink)))
+    lids=Image.new('L',(N,N));ImageDraw.Draw(lids).polygon(points(upper+lower[::-1]),fill=255)
+    mask=ImageChops.multiply(mask,lids)
+    eye=Image.blend(emitter(False),emitter(True),heart) if heart else emitter(False).copy()
+    if pose=='thinking':
+        facets=ImageDraw.Draw(eye,'RGBA')
+        for i,(u,v) in enumerate(((.48,.32),(.828,.119),(.828,.521))):
+            clock=t-i*.20
+            light=hold(clock,.19,.40,.51,.81)
+            if light:
+                ring=points([(u+.212*math.cos(k*math.pi/3),v+.212*math.sin(k*math.pi/3)) for k in range(6)])
+                facets.polygon(ring,fill=(226,255,246,round(215*light)))
+    eye.putalpha(mask)
+    return eye.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if side<0 else eye
 
 
 def frame(pose, t=1.42, canvas=SCREEN):
-    # Both playback paths use one native canvas; scale the eyes about the screen centre.
+    # Neutral 800x480 placement is relative to active glass, not the entire
+    # helmet. No baked panel, camera dots, mouth or reflections on the glass.
     width,height=canvas
-    scale=min(width,height)/512*EYE_SCALE
-    screen=Image.new('RGB',(2*width,2*height),(0,0,0))
+    scale=min(width/SCREEN[0],height/SCREEN[1])
+    screen=Image.new('RGB',(width*2,height*2))
     for side in (-1,1):
-        near=side==1;beat=performance(pose,t,near)
-        inspect=beat.inspect
-        lift=inspect if near else -.39*inspect
-        eye=paint_eye(side,pose,beat)
-        h=76+18*lift;w=83+(3 if near else -2)*inspect
-        tilt=side*(4+(-11 if near else 7)*inspect)
-        cx=256+side*94+4*inspect;cy=255+(-8 if near else 4)*inspect
-        if pose=='wink':
-            tilt+=side*4*beat.weight;cy+=(-2 if near else 1)*beat.weight
-            h+=(4 if near else 1)*beat.pulse
-        elif pose=='starry':
-            h+=(6 if near else 3)*beat.weight
-        elif pose=='hearts':
-            h-=4*beat.weight;tilt+=side*5*beat.weight
-        elif pose=='head_touch':
-            cy-=5*beat.weight;tilt+=side*4*beat.weight
-        cx=width/2+(cx-256)*scale;cy=height/2+(cy-256)*scale
-        w*=scale;h*=scale
-        # Render at double output size; the moving edges can cross subpixels without wobble.
-        eye=eye.resize((round(2*w*N/UNIT),round(2*h*N/UNIT)),LANCZOS)
+        near=side==1
+        b=performance(pose,t,near)
+        wink=b.weight if pose=='wink' else 0.
+        star=b.weight if pose=='starry' else 0.
+        heart=b.weight if pose=='hearts' else 0.
+        touch=b.weight if pose=='head_touch' else 0.
+        lift=b.inspect*(1 if near else -.40)
+        cx=side*166+22*b.gaze
+        cy=4-12*lift-5*touch-5*heart*b.pulse-(31*b.weight if pose=='thinking' else 0)
+        w=102+4*lift+4*star*b.pulse+5*heart*b.pulse
+        h=102+11*lift+5*star+7*heart*b.pulse+2*wink*b.pulse
+        tilt=side*(4-5*lift+4*touch-3*heart)
+        eye=paint_eye(side,pose,b,t)
+        eye=eye.resize((round(2*w*scale*N/UNIT*EYE_SIZE),round(2*h*scale*N/UNIT*EYE_SIZE)),LANCZOS)
         eye=eye.rotate(tilt,Image.Resampling.BICUBIC,expand=True)
-        x=round(2*cx-eye.width/2);y=round(2*cy-eye.height/2)
+        x=round(width+2*cx*scale-eye.width/2); y=round(height+2*cy*scale-eye.height/2)
+        # Only local edge spill. The video must disappear into the unlit black visor.
         alpha=eye.getchannel('A')
-        screen.paste((9,48,62),(x,y,x+eye.width,y+eye.height),alpha.filter(ImageFilter.GaussianBlur(14)))
+        spill=tuple(round(lerp(c,d,heart)) for c,d in zip((9,47,50),(55,22,36)))
+        screen.paste(spill,(x,y,x+eye.width,y+eye.height),alpha.filter(ImageFilter.GaussianBlur(8*scale)))
         screen.paste(eye,(x,y),alpha)
     return screen.resize(canvas,LANCZOS)
 

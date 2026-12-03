@@ -36,6 +36,7 @@ class RosMedia:
                     return data.tobytes() if ok and data.size < len(jpeg) else jpeg
                 self.encoder = pack
             except ImportError: pass
+        self.thought_request = None
         self.audio_file = None
         self.retry_at = self.last_view = 0.
 
@@ -88,6 +89,7 @@ class RosMedia:
             def on_image(msg):
                 receive_compressed(self.cache, msg, node.get_clock().now().nanoseconds)
             while not self.stop.is_set() and ctx.ok():
+                if self.audio is not None:self._tick_thinking()
                 viewing = time.monotonic()-self.last_view < 2.5 and self.last_view > 0
                 if viewing and sub is None and CompressedImage is not None:
                     sub = node.create_subscription(CompressedImage, CAMERA_TOPIC, on_image, qos_profile_sensor_data)
@@ -102,7 +104,7 @@ class RosMedia:
         except Exception as exc:
             print(f"媒体接口未就绪：{exc}", file=sys.stderr, flush=True)
         finally:
-            self.ros = self.audio_file = None
+            self.ros = self.audio_file = self.thought_request = None
             if audio:audio.close()
             if executor: executor.shutdown()
             if node: node.destroy_node()
@@ -129,20 +131,43 @@ class RosMedia:
         except Exception:
             return False
 
+    def _tick_thinking(self):
+        # A missing film or unavailable head service must not interrupt camera or microphone.
+        try:
+            if self.thought_request:
+                client,future,deadline=self.thought_request
+                if not future.done():
+                    if time.monotonic()<deadline:return
+                    client.remove_pending_request(future)
+                self.thought_request=None
+            self.audio.show_thinking_if_due(self._submit_thinking)
+        except Exception:
+            self.thought_request=None
+
+    def _submit_thinking(self):
+        request=self._start_video("thinking")
+        if request:self.thought_request=(*request,time.monotonic()+.85)
+
+    def _start_video(self, face):
+        """Enqueue one known silent video without waiting on the ROS executor."""
+        if face not in (*FACES,"thinking") or not self.ros or self.stop.is_set():return None
+        node,typ,clients=self.ros
+        client=next((c for c in clients if c.service_is_ready()),None)
+        if not client:return None
+        req=typ.Request()
+        req.header.header.stamp=node.get_clock().now().to_msg()
+        req.video_path=f"{PC3_DIR}/{face}.mp4"
+        req.mode,req.priority=1,1
+        return client,client.call_async(req)
+
     def play(self, face):
         if face not in FACES or not self.playing.acquire(blocking=False): return False
         try:
             self.wake()
-            ros = self.ros
-            if not ros or self.stop.is_set(): return False
-            node, typ, clients = ros
-            client = next((c for c in clients if c.service_is_ready()), None)
-            if not client: return False
-            req = typ.Request()
-            req.header.header.stamp = node.get_clock().now().to_msg()
-            req.video_path = f"{PC3_DIR}/{face}.mp4"
-            req.mode, req.priority = 1, 1
-            future = client.call_async(req)
+            if self.audio:self.audio.suppress_thinking(3.)
+            request=self._start_video(face)
+            if not request:return False
+            client,future=request
             done = threading.Event(); future.add_done_callback(lambda _: done.set())
             if not done.wait(.85):
                 client.remove_pending_request(future); return False

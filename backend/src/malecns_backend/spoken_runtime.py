@@ -27,7 +27,8 @@ class PairedAudio:
             if sid:
                 try:
                     with self.app.media.connection(sid,time.monotonic()+1.2) as sock:
-                        host_stream(sock,self.speaker,self.dialog,self.stop,lambda:self.app.audio_session()==sid)
+                        host_stream(sock,self.speaker,self.dialog,self.stop,lambda:self.app.audio_session()==sid,
+                                    thinking_ticket=self.dialog.server.voice.thinking_ticket)
                 except (OSError,EOFError,ValueError,KeyError):pass
             self.stop.wait(2.)
 

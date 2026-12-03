@@ -90,6 +90,8 @@ class LocalNarrator:
         self.clips, self.synth, self.player = Path(clips), synth, player
         self.cv = threading.Condition()
         self.generation = 0
+        self._thinking = None
+        self.synthesis_available = synth is not None
         self.owner = None
         self.pending = self.playing = self.processing = None
         self.closed = False
@@ -98,10 +100,11 @@ class LocalNarrator:
             self.thread = threading.Thread(target=self._run, name="pip-local-speech", daemon=True)
             self.thread.start()
 
-    def begin(self, owner=None):
+    def begin(self, owner=None, *, thinking=False):
         with self.cv:
             self.owner = owner
             self.generation += 1
+            self._thinking = self.generation if thinking else None
             self.pending = None
             if self.playing:
                 with suppress(ProcessLookupError):
@@ -109,6 +112,15 @@ class LocalNarrator:
                 self.playing = None
             self.cv.notify_all()
             return self.generation
+
+    def thinking_ticket(self):
+        with self.cv:
+            return self._thinking
+
+    def finish_thinking(self, ticket):
+        with self.cv:
+            if ticket == self._thinking:
+                self._thinking = None
 
     def reset(self, owner):
         with self.cv:
@@ -119,6 +131,7 @@ class LocalNarrator:
         with self.cv:
             if self.closed or ticket != self.generation:
                 return None
+            self.finish_thinking(ticket)
             try:
                 return self.player(path)
             except OSError:
@@ -144,9 +157,11 @@ class LocalNarrator:
 
     def say(self, ticket, text):
         with self.cv:
-            if self.synth is not None and not self.closed and ticket == self.generation:
+            if self.synthesis_available and not self.closed and ticket == self.generation:
                 self.pending = ticket, text
                 self.cv.notify_all()
+                return True
+            return False
 
     def _run(self):
         try:
@@ -163,12 +178,19 @@ class LocalNarrator:
                     self._speak(ticket, text)
                 finally:
                     with self.cv:
+                        self.finish_thinking(ticket)  # Empty answer, failed render, or no player.
                         self.processing = None
                         self.cv.notify_all()
         except (OSError, ValueError, TimeoutError, EOFError):
             if not self.closed:
                 LOG.warning("本地动态语音不可用；文字与预制表情仍可使用")
         finally:
+            with self.cv:
+                self.synthesis_available = False
+                if self.pending:
+                    self.finish_thinking(self.pending[0])
+                    self.pending = None
+                self.cv.notify_all()
             self.synth.stop()
 
     def _speak(self, ticket, text):

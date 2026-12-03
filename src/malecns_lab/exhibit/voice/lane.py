@@ -39,6 +39,8 @@ class BoardAudio:
         self.lock=threading.RLock();self.clock=clock;self.active=False;self.out=None
         self.capture=deque();self.total=0;self.gap=False;self.tapped=False;self.latched=False
         self.touch_at=-1e10
+        self.thought=None;self.thought_seen=self.thought_due=self.face_until=0.
+        self.muted_thought=None
 
     @contextmanager
     def lease(self):
@@ -47,11 +49,13 @@ class BoardAudio:
             if owns:
                 self.active=True; self.capture.clear();self.total=0;self.gap=False
                 self.tapped=self.latched=False;self.touch_at=-1e10
+                self.thought=self.muted_thought=None
         try:yield owns
         finally:
             if owns:
                 with self.lock:
                     self.active=False;self.capture.clear();self.total=0;self.tapped=False
+                    self.thought=None
                     if self.out:self.out.stop()
 
     def input(self,pcm):
@@ -71,12 +75,32 @@ class BoardAudio:
             t=self.clock()
             if (not self.latched or kind in (4,5,6)) and t-self.touch_at>=1.25:
                 self.tapped=True;self.touch_at=t
+                self.suppress_thinking(2.6)
             self.latched=True
 
-    def step(self,token,data):
+    def suppress_thinking(self, duration):
+        with self.lock:
+            self.face_until=self.clock()+duration
+            self.muted_thought=self.thought
+
+    def show_thinking_if_due(self, submit):
+        # Called by the ROS executor. Submission is async; never wait here for a service ACK.
+        with self.lock:
+            now=self.clock()
+            if (not self.active or self.thought is None or self.thought==self.muted_thought or
+                now-self.thought_seen>.55 or now<max(self.thought_due,self.face_until)):
+                return
+            self.thought_due=now+1.5  # Exactly one short, silent film. No persistent robot-side loop.
+            submit()
+
+    def step(self,token,data,thinking=None):
         with self.lock:
             if not self.active:raise ValueError('inactive audio lease')
             now=self.clock()
+            if token is not None:thinking=None
+            if thinking!=self.thought:
+                self.thought=thinking;self.thought_due=now+.30
+            self.thought_seen=now
             while self.capture and now-self.capture[0][0]>.55:
                 self.total-=len(self.capture.popleft()[1]);self.gap=True
             audio=b''.join(p for _,p in self.capture)
@@ -98,11 +122,12 @@ def serve_audio(sock,board,stop):
         while not stop.is_set():
             due=time.monotonic()+1
             msg,buf=read_block(sock,due,HOP)
-            token=msg.get('id')
+            token=msg.get('id');thinking=msg.get('thinking')
             if (type(msg.get('seq')) is not int or msg['seq']!=seq or
+                (thinking is not None and (type(thinking) is not int or not 0<thinking<2**63)) or
                 (token is not None and not ident(token)) or (buf and not token)):
                 raise ValueError('invalid audio round')
-            reply,mic=board.step(token,buf)
+            reply,mic=board.step(token,buf,thinking)
             send_block(sock,dict(seq=seq,**reply),mic,due);seq+=1
 
 
@@ -147,7 +172,7 @@ class Speaker:
             return None,b''
 
 
-def host_stream(sock,speaker,dialog,stop,valid=lambda:True):
+def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lambda:None):
     # A second TCP connection is used for audio; camera and motion are independent.
     from ..media import VERSION
     send(sock,{'protocol':VERSION,'op':'audio'},time.monotonic()+1)
@@ -159,7 +184,10 @@ def host_stream(sock,speaker,dialog,stop,valid=lambda:True):
         while not stop.is_set() and valid():
             start=time.monotonic();due=start+.85
             token,pcm=speaker.next(last_id,state)
-            send_block(sock,{'seq':seq,'id':token},pcm,due)
+            head={'seq':seq,'id':token}
+            thought=thinking_ticket()
+            if not token and thought is not None:head['thinking']=thought
+            send_block(sock,head,pcm,due)
             reply,mic=read_block(sock,due,MAX_IN)
             if (type(reply.get('seq')) is not int or reply['seq']!=seq or reply.get('state') not in STATES or
                 type(reply.get('touch')) is not bool or type(reply.get('gap')) is not bool):

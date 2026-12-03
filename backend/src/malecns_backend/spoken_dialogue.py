@@ -81,26 +81,33 @@ class Dialogue:
                 self.cv.wait_for(lambda: self.closed or self.pending is not None)
                 if self.closed:return
                 epoch,clip,heard=self.pending; self.pending=None; self.processing=True
+                # Before wake verification this may just be another visitor talking nearby.
+                voice=self.server.voice
+                ticket=voice.begin(self.sid,thinking=True) if self.sid and heard<self.until else None
             try:
                 text=self.asr.transcribe(clip)
-                if meaningful(text):self._turn(epoch,text,heard)
+                if meaningful(text) and self._turn(epoch,text,heard,ticket):
+                    ticket=None  # The reply / first TTS playback now owns the indicator.
             except (ContextBusy, ContextStale): pass
             except Exception as exc:
                 # Don't log visitor audio, transcripts, replies, or provider credentials.
                 LOG.warning('语音回合中断：%s',type(exc).__name__)
                 self.on_event('error',code=type(exc).__name__)
             finally:
+                if ticket is not None:voice.finish_thinking(ticket)
                 with self.cv:
                     self.processing=False
                     self.cv.notify_all()
 
-    def _turn(self,epoch,text,heard):
+    def _turn(self,epoch,text,heard,ticket=None):
         wake,question=peel_wake(text)
         with self.cv:
             if self.closed or epoch!=self.epoch:return
             if self.sid and heard>=self.until:self._retire()
             if not self.sid and not wake:return
-            if wake and self.sid: self._retire()
+            if wake and self.sid:
+                self._retire()
+                ticket=None
             if not self.sid:self.sid=secrets.token_hex(16)
             sid=self.sid
             self.until=self.clock()+self.window
@@ -116,14 +123,20 @@ class Dialogue:
             cur=state.get('current') or {}
             body.update({'round':cur.get('id'),'windows':len(cur.get('frames') or [])})
             self.on_event('heard',text=question)
+            if ticket is None:ticket=self.server.voice.begin(sid,thinking=True)
         # Same server-side prompt, memory, tool guards and real-motion confirmation as typing.
         # ContextStore tombstones the SID on disconnect, even if this thread has not called begin yet.
-        _,answer=guide.chat(self.server,body,transient=True)
+        try:
+            _,answer=guide.chat(self.server,body,transient=True,voice_ticket=ticket)
+        except BaseException:
+            self.server.voice.finish_thinking(ticket)
+            raise
         with self.cv:
             if self.closed or epoch!=self.epoch or self.sid!=sid:return
             self.topic=answer.get('topic',self.topic)
             self.until=self.clock()+self.window
             self.on_event('reply',text=answer['text'],topic=self.topic,open=answer.get('open'))
+            return True
 
     def close(self):
         with self.cv:

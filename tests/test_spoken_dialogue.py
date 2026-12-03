@@ -90,9 +90,10 @@ class SpeechRoutes(unittest.TestCase):
         self.assertIn('60 秒',self.v.say.call_args.args[1])
         app.expression=Mock(return_value={'status':'rejected'})
         media.expression(self.server,{'face':'wink','session':'robot'});self.v.cue.assert_not_called()
-        app.expression.return_value={'status':'accepted'}
-        media.expression(self.server,{'face':'wink','session':'robot'});self.assertEqual(self.v.cue.call_args.args[1],'wink')
-        self.d.touch();self.d.touch();self.assertEqual(self.v.cue.call_count,2)
+        # A real accepted face speaks from PC3; the host must not play a second cue.
+        app.expression.return_value={'status':'accepted','speech_accepted':True}
+        media.expression(self.server,{'face':'wink','session':'robot'});self.v.cue.assert_not_called()
+        self.d.touch();self.d.touch();self.assertEqual(self.v.cue.call_count,1)
         self.assertEqual(self.v.cue.call_args.args[1],'head_touch')
 
 
