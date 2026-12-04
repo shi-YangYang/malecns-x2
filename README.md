@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 Use one touchscreen to control the AgiBot X2 or explore the [fruit fly connectome](https://male-cns.janelia.org/) on a wall display. Choosing a movement stimulates the fly brain model. The X2 performs the movement only if the action decoded from neural activity matches your choice.
 
-- **Touchscreen · Robot controls:** Hold a direction to move or turn, then release to stop. Choose a gesture such as a wave or a heart, or change the robot’s facial expression. The left pane shows the simulator or the robot’s camera.
+- **Touchscreen · Robot controls:** Hold a direction to move or turn, then release to stop. Choose a gesture such as a wave or a heart, or choose from 28 expressions in four groups. The left pane shows the simulator or the robot’s camera.
 - **Touchscreen · Brain atlas:** Drag to rotate the brain, open a region and follow connections between neurons. You can also ask Pip the fruit fly, “Why did the left side light up just now?”
 
 ## Quick start
@@ -45,7 +45,7 @@ Before power-on, place X2 on the centre mark, facing along the **4 m axis**. Kee
 VENUE_VOICE_BUNDLE=/absolute/path/to/asr-bundle npm run prod
 ```
 
-**Development preview:** Without an X2, you can preview the six bundled clips. To read new replies locally in the cartoon-boy voice (B), run this once:
+**Development preview:** Without an X2, you can preview the bundled expression, touch and wake-up clips. To read new replies locally in the cartoon-boy voice (B), run this once:
 
 ```sh
 npm run voice:setup

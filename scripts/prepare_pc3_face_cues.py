@@ -1,4 +1,4 @@
-"""Stage the four release-tracked WAVs with the names used by PC3 PlayAudioFile."""
+"""Stage the release-tracked expression WAVs with the names used by PC3 PlayAudioFile."""
 from pathlib import Path
 import argparse
 import shutil

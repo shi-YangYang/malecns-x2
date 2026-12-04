@@ -513,8 +513,8 @@ body[data-view="display"] #credits article{background:var(--display-panel);borde
 .pilot-bank .gesture-grid{--puck:clamp(44px,min(24cqi,24cqb),96px);grid-auto-rows:minmax(calc(var(--puck) + 32px),1fr);align-items:center;gap:8px;align-self:stretch;margin:0;padding:6px 3px}
 .pilot-bank .preset-choice{font-size:clamp(.85rem,1vw,1.1rem)}
 .pilot-bank .preset-choice>.key-face{gap:5px}
-#faceShelf{grid-template-rows:minmax(0,1fr)}
-.face-grid[role=group]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:8px;min-height:0;overflow:auto;overscroll-behavior:contain;margin:0;padding:3px;box-shadow:none}
+.face-grid[role=tabpanel]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:8px;min-height:0;overflow:auto;overscroll-behavior:contain;margin:0;padding:3px;box-shadow:none}
+.face-grid .face-key[hidden]{display:none}
 .face-grid .face-key{border-radius:12px;min-height:56px}
 .face-key .key-face{--key-pad:5px 8px;display:flex;gap:8px;justify-content:flex-start;background:linear-gradient(125deg,#173049,#11374b);font-size:clamp(.85rem,1.02vw,1.06rem)}
 .face-key img{height:clamp(35px,3.2vw,56px);width:auto;aspect-ratio:5/3;object-fit:contain;flex:none;border-radius:9px}

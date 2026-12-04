@@ -1,5 +1,6 @@
 // Visitor-facing exhibit copy; identifiers, data, visitor input and agent replies are not translated.
 const copy = new Map(Object.entries({
+  '表情分类':'Expression groups','招牌':'Signature','好心情':'Upbeat','小情绪':'Feelings','小剧场':'Playful',
   '活动区俯视图':'Play area, top view','活动区':'Play area','开机原点':'Origin',
   '↑ 前':'↑ Fwd','图上方为开机朝向':'Up is the initial heading',
   '等待定位':'No position','实时定位':'Tracking','已在界外':'Outside area','缓冲区':'Buffer zone',
@@ -143,6 +144,11 @@ const templates = [
   [/^([\w.'-]+) (.*(?:神经元|细胞))$/, (n,g)=>n+' · '+english(g)],
   [/^(错误|提示|完成)：(.+)$/, (n,s)=>english(n)+': '+english(s)],
 ];
+
+// The live catalogue owns these translations, including names inside preview titles and receipts.
+export function registerFaceLabels(items) {
+  for (const {label,label_en} of items) if (label && label_en) copy.set(label,label_en);
+}
 
 export function english(input) {
   if (typeof input !== 'string' || !input || !/[\u3400-\u9fff]/.test(input)) return input;

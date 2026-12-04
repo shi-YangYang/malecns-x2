@@ -19,7 +19,8 @@ from .codec import observe_action
 from .drive import (CHORDS, DIRECTIONS, Grip, DirectionChange, HEADING_GUARD, TURN_STALLED, LINEAR_STALLED,
                     LEASE_SECONDS, SWITCH_WINDOW, heading_tripped, stall_reason)
 from .handoff import HANDSET_TAKEOVER
-from .media import FACES, MediaClient
+from .face_catalog import FACES, LIBRARY
+from .media import MediaClient
 from .pc2_wire import LINK_WINDOW
 from .session_history import exit_receipt
 from .arena_view import layout, to_wire
@@ -73,7 +74,7 @@ class LiveExhibit:
         self.seq = 0
         self.state = dict(instance=uuid.uuid4().hex, mode=mode, environment=self.environment, brain="warming", sim="off", halted=False,
                           current=None, messages=[], graph=None, session=None, sim_error=None, face_busy=False,
-                          faces=[dict(key=k,label=v) for k,v in FACES.items()],
+                          faces=[dict(key=f.key, label=f.zh, label_en=f.en.capitalize(), group=f.group) for f in LIBRARY],
                           catalog=MENU)
         if self.pc2_client: self.state["wireless_connected"]=False
         self.journal = (self.output/"events.jsonl").open("x", buffering=1)

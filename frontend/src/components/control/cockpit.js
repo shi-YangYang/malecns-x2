@@ -1,3 +1,4 @@
+import {mountFaceShelf} from './face-shelf.js';
 import {setupArenaMap} from './arena-map.js';
 import { t } from '../../shared/locale.js';
 import {cameraFrame, FaceRequestError} from '../../api/exhibit-client.js';
@@ -87,6 +88,7 @@ export function setupCockpit(post,onBusyChange){
   if(!$('camera'))return null;
   const arenaMap=setupArenaMap($('arenaMap'));
   let state,online=false,available=false,instance,session,tab='gestures',faceEpoch=0,faceBusy=false;
+  let revealFace=()=>{};
   const faceClipMs=3000;
   let previewEpoch=0, motionBusy=false, clipTimer, previewTimer;
   let channel='',epoch=0,request,objectUrl,expiry,discard,recovered,displayed=false;
@@ -98,7 +100,7 @@ export function setupCockpit(post,onBusyChange){
     message.dismiss('face-preview');
   }
   $('closePreview').onclick=()=>{closePreview();if(!document.activeElement||document.activeElement===$('closePreview')||document.activeElement===document.body)
-    $('faceActions').querySelector('button:enabled')?.focus({preventScroll:true});};
+    $('faceActions').querySelector('button:enabled:not([hidden])')?.focus({preventScroll:true});};
   function pick(which){
     tab=which;
     for(const [key,panel,button] of [['gestures','gestureShelf','gestureTab'],['faces','faceShelf','faceTab']]){
@@ -137,7 +139,7 @@ export function setupCockpit(post,onBusyChange){
   function agentPreview(event){
     const item=state?.faces?.find(x=>x.key===event.face);
     if(!item||event.session!==state.session||event.expires*1000<=Date.now()||document.hidden)return;
-    pick('faces');playPreview(item);
+    pick('faces');revealFace(item.key);playPreview(item);
   }
   async function choose(item) {
     if (faceBusy || motionBusy || state.face_busy || !online || (state.mode === 'real' && !available)) return;
@@ -162,12 +164,7 @@ export function setupCockpit(post,onBusyChange){
     }
   }
   function mount(){
-    $('faceActions').replaceChildren(...(state.faces||[]).map(item=>{
-      const b=document.createElement('button'),face=document.createElement('span'),pic=document.createElement('img'),name=document.createElement('span');
-      b.type='button';b.dataset.face=item.key;b.className='arcade-key face-key';face.className='key-face';
-      pic.alt='';pic.src='/static/faces/'+item.key+'.png';name.textContent=item.label;face.append(pic,name);b.append(face);
-      b.onclick=()=>choose(item);return b;
-    }));
+    revealFace=mountFaceShelf(state.faces||[],choose);
     pick('gestures');
   }
   function clearFrame(){

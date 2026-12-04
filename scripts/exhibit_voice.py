@@ -68,7 +68,7 @@ def main():
     b.add_argument("--output", type=Path, required=True)
     b.add_argument("--text", action="append", help="可添加多句；每句单独测量")
     b.add_argument("--prepare-cues", type=Path, help="同一常驻模型顺便生成固定台词")
-    f = sub.add_parser("prepare", help="预先生成四个表情、摸头和唤醒台词")
+    f = sub.add_parser("prepare", help="预先生成点播表情、摸头和唤醒台词")
     f.add_argument("--output", type=Path, default=CLIPS)
     e = sub.add_parser("extract", help="从原版 C3/N10 导出固定音色及精简合成底座")
     e.add_argument("--output", type=Path, required=True, help="新的精简包目录，不覆盖原包")

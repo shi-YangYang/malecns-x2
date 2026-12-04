@@ -5,11 +5,10 @@ from pathlib import Path
 import re
 
 from .agent_policy import choose
-from .media import FACES
+from .face_catalog import FACE_EN, FACES, LIBRARY
 
 REGION_NAMES = {"left": ("左视叶", "left optic lobe"), "right": ("右视叶", "right optic lobe"),
                 "central": ("中央脑", "central brain"), "vnc": ("腹神经索", "ventral nerve cord")}
-FACE_EN = {"wink": "wink", "curious": "curious peek", "starry": "starry eyes", "hearts": "heart bubbles"}
 CELL_NAME = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_./+-]{0,39}")
 CELL_ID = re.compile(r"[1-9][0-9]{0,15}")
 DENIAL = re.compile(r"不要|不许|别让|不想|如果|假如|而不是|而非|只(?:是)?(?:聊|问|解释)|怎么(?:样才能|让)|"
@@ -87,10 +86,11 @@ def local_call(q, cue, opening):
     tour = re.fullmatch(r"(?:我想)?(?:仔细)?(?:看看|探索)(?:果蝇的)?\s*([a-z0-9_./+\-]+?)(?:神经元|细胞)?[,，](?:能)?带我(?:过去|看看)(?:吗|吧)?",text)
     if tour:
         return "find_neurons",{"query":tour[1]}
-    for key, cn in FACES.items():
-        name = rf"(?:{cn}|{key}|{FACE_EN[key]})"
-        if re.fullmatch(rf"(?:把表情|将表情)?(?:给我看|播放|做个|来个|切换成|换成|显示|打开)?(?:表情)?[「【]?{name}[」】]?(?:表情|吧)?|(?:play|show|try) (?:the )?{name}(?: face| expression)?",text):
-            return "play_expression",{"face":key}
+    for face in LIBRARY:
+        names = "|".join(re.escape(n) for n in (face.zh, face.key, face.en, *face.aliases))
+        name = rf"(?:{names})"
+        if re.fullmatch(rf"(?:把表情|将表情)?(?:给我看|播放|做个|来个|切换成|换成|显示|打开)?(?:一个)?(?:表情)?[「【]?{name}[」】]?(?:的?表情)?(?:吧)?|(?:play|show|try) (?:the |a |an )?{name}(?: face| expression)?", text, re.I):
+            return "play_expression", {"face": face.key}
     cell = re.fullmatch(r"(打开|看看|找找|查找|搜索|open |show |find |search )\s*(?:the )?(?:(?:编号|神经元|细胞|neuron|cell|#)\s*)*"
                         r"([a-z0-9_][a-z0-9_./+\-]{0,39})(?:\s*(?:的|这个|号|神经元|细胞|窗口|neuron|cell))*",text)
     if cell:

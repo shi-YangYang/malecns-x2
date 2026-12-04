@@ -127,6 +127,29 @@ class FaceSkinTests(unittest.TestCase):
         (private/'thinking.mp4').write_bytes(b'bad')
         with self.assertRaisesRegex(ValueError,'Private film changed'):change(old,self.pack)
 
+    def test_public_library_upgrades_without_a_new_factory_backup(self):
+        import shutil
+        old=self.root/'old';shutil.copytree(self.pack,old)
+        folder=self.pack/'library';folder.mkdir()
+        plan=json.loads((self.pack/'skin.json').read_bytes());plan['library']={}
+        for k in theme.EXTRA_BUTTONS:
+            name=k+'.mp4';data=('pip-'+k).encode()
+            (folder/name).write_bytes(data);plan['library'][name]=theme.digest(data)
+        (self.pack/'skin.json').write_text(json.dumps(plan))
+        # Prior installations can have both an operator's own file and absent files.
+        first=theme.BUTTONS/(theme.EXTRA_BUTTONS[0]+'.mp4')
+        self.put(first,b'previous-project-film')
+        def change(a,b):theme.switch(self.archive,b,from_pack=a,where=self.where,write=self.write,playlist=self.api)
+        theme.switch(self.archive,old,where=self.where,write=self.write,playlist=self.api)
+        change(old,self.pack)
+        for k in theme.EXTRA_BUTTONS:
+            self.assertEqual(self.where(theme.BUTTONS/(k+'.mp4')).read_bytes(),('pip-'+k).encode())
+        change(self.pack,old)
+        self.assertEqual(self.where(first).read_bytes(),b'previous-project-film')
+        for k in theme.EXTRA_BUTTONS[1:]:self.assertFalse(self.where(theme.BUTTONS/(k+'.mp4')).exists())
+        self.assertEqual(self.where(self.guard).read_bytes(),self.files[self.guard])
+        self.assertEqual(self.lists,[theme.FLY_IDS])
+
     def test_partial_asset_failure_rolls_back_before_selecting_idle(self):
         write=self.write; count=0
         def full_disk(p,h,b):

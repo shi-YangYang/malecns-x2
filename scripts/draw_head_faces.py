@@ -12,7 +12,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT/"frontend/public/faces"
 SYSTEM = ROOT/"assets/head-screen/system"
-IDS = ("wink", "curious", "starry", "hearts")
+IDS = ("wink", "curious", "starry", "hearts", *eyes.repertoire.POSES)
 AUTO = {"thinking":36}  # Silent, bounded 1.5 s state film; never a visitor button.
 # Ambient/touch timing matches the measured factory blink, calm and happy slots.
 NATIVE_FRAMES = {"idle_blink":40, "idle_calm":35, "head_touch":65, "voice_listen":70, "voice_think":60}

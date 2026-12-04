@@ -1,4 +1,6 @@
 // Voice and text share this one-use touch-display ticket. Expiry never starts an action.
+import {registerFaceLabels} from '../../shared/locale-copy.js';
+
 const $=id=>document.getElementById(id);
 export function bindConfirmation({post,onError}){
   const box=$('agentSuggestion');if(!box)return null;
@@ -31,6 +33,7 @@ export function bindConfirmation({post,onError}){
     close();
     if(!(item.expires*1000>Date.now())){ignored=item.id;return;}
     shown={...item,session:state.session}; deadline=performance.now()+Math.min(60000,item.expires*1000-Date.now());
+    if(data.label_en)registerFaceLabels([data]);
     title.textContent='让 X2「'+data.label+'」？';
     note.textContent=['left','right'].includes(item.cue)?'原地转约 90°。':
         ['forward','backward'].includes(item.cue)?'短走 2 秒，实际距离因步态而异。':'点「执行」开始；不选择就不会执行。';

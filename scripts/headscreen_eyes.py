@@ -10,6 +10,11 @@ from typing import NamedTuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+if __package__:
+    from . import headscreen_repertoire as repertoire
+else:
+    import headscreen_repertoire as repertoire
+
 N, UNIT = 368, 154  # Supersampled local lens surface; u points toward the temple.
 LANCZOS = Image.Resampling.LANCZOS
 POSTER_FRAME = 34
@@ -95,7 +100,7 @@ def emitter(warm):
     return img
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=32)
 def contour(poly):
     """Corresponding points measured clockwise from the bottom tip of a closed glyph."""
     ring=list(poly[:-1])
@@ -130,6 +135,8 @@ class Beat(NamedTuple):
 
 
 def performance(pose,t,near):
+    if pose in repertoire.POSES:
+        return Beat(weight=repertoire.act(pose,t,1 if near else -1)[0])
     if pose=='thinking':
         # Glance at the thought bubble: one inquisitive lid, the other eye open.
         look=hold(t,0.,.16,1.33,1.49)
@@ -173,11 +180,17 @@ def performance(pose,t,near):
     raise ValueError("Unknown face: "+pose)
 
 
+expression_shape = lru_cache(maxsize=None)(repertoire.shape)
+
+
 def paint_eye(side,pose,beat,t=0.):
     heart=beat.weight if pose=='hearts' else 0.
     star=beat.weight if pose=='starry' else 0.
     smile=beat.weight if pose=='head_touch' else 0.
     outline=morph(LENS,HEART,heart) if heart else morph(LENS,STAR,star)
+    if pose in repertoire.POSES and beat.weight:
+        plan=repertoire.POSES[pose]
+        outline=morph(LENS, expression_shape(plan.left if side<0 else plan.right), beat.weight)
     mask=Image.new('L',(N,N));ImageDraw.Draw(mask).polygon(points(outline),fill=255)
 
     # Two lids converge on a softly tapered arc: even fully closed, it must
@@ -246,6 +259,9 @@ def frame(pose, t=1.42, canvas=SCREEN):
         w=102+4*lift+4*star*b.pulse+5*heart*b.pulse
         h=102+11*lift+5*star+7*heart*b.pulse+2*wink*b.pulse
         tilt=side*(4-5*lift+4*touch-3*heart)
+        if pose in repertoire.POSES:
+            _,dx,dy,roll,stretch=repertoire.act(pose,t,side)
+            cx+=dx;cy+=dy;tilt+=side*roll;h*=stretch
         eye=paint_eye(side,pose,b,t)
         eye=eye.resize((round(2*w*scale*N/UNIT*EYE_SIZE),round(2*h*scale*N/UNIT*EYE_SIZE)),LANCZOS)
         eye=eye.rotate(tilt,Image.Resampling.BICUBIC,expand=True)
@@ -255,6 +271,8 @@ def frame(pose, t=1.42, canvas=SCREEN):
         spill=tuple(round(lerp(c,d,heart)) for c,d in zip((9,47,50),(55,22,36)))
         screen.paste(spill,(x,y,x+eye.width,y+eye.height),alpha.filter(ImageFilter.GaussianBlur(8*scale)))
         screen.paste(eye,(x,y),alpha)
+    if pose in repertoire.POSES:
+        repertoire.accents(screen,scale,pose,t)
     if pose == "thinking":
         thought_bubble(screen,scale,t)
     # Crop the supersampled drawing before its only downsample. A shared upper-quarter

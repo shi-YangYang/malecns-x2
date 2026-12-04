@@ -16,6 +16,7 @@
     "components/control/arena-map.js",
     "components/control/cockpit.js",
     "components/control/drive-pad.js",
+    "components/control/face-shelf.js",
     "components/display/activity-feed.js",
     "components/display/agent-chat.js",
     "components/display/chat-history.js",

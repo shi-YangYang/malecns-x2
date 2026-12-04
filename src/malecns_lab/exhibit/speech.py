@@ -7,6 +7,8 @@ import re
 import sys
 import wave
 
+from .face_catalog import LIBRARY
+
 VOICE = "feiyu-gentle-C3-N10"
 KOKORO_PROFILE = "pip_toon_b_v1"
 DEFAULT_VOICE = f"kokoro-v1.1-zh-int8-{KOKORO_PROFILE}"
@@ -15,10 +17,7 @@ CHECKPOINT_SHA = "69f43bd545131c30e98947fb360ea8b4dc9916d8e83dded7757c7ea4f5a249
 REFERENCE_TEXT = "我刚刚把桌子收拾了一下，也给自己倒了一杯温水。现在可以坐下来，安安静静地听你说话了。"
 CUES = {
     "wake": "我在，你想聊什么？",
-    "curious": "咦，你发现什么啦？",
-    "wink": "眨眨眼，我们对上暗号啦。",
-    "starry": "哇，我的眼睛亮起来啦！",
-    "hearts": "送你一颗爱心泡泡。",
+    **{f.key: f.cue for f in LIBRARY},
     "head_touch": "嘿嘿，你摸到我的小脑袋啦。",
 }
 

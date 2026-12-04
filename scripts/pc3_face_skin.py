@@ -19,7 +19,13 @@ BUNDLE = APP / 'bin/app/aarch64-generic'
 STOCK = BUNDLE / 'assets/mp4'
 BUTTONS = Path('/var/tmp/malecns-x2/faces')
 CONFIG = Path('/agibot/data/var/face_ui/app_config.yaml')
-BUTTON_KEYS = ('wink', 'curious', 'starry', 'hearts')
+# The core four already existed when the immutable factory archive was made. New
+# project-owned films use a separate snapshot which can represent absent files.
+CORE_BUTTONS = ('wink', 'curious', 'starry', 'hearts')
+EXTRA_BUTTONS = ('joy','giggle','cheer','proud','blush','cuddle','fond','touched',
+                 'sad','teary','sympathy','grumpy','furious','serious','puzzled','startled',
+                 'sleepy','nap','bored','dizzy','peek','focus','mischief','pixel')
+BUTTON_KEYS = CORE_BUTTONS + EXTRA_BUTTONS
 # Only verified social slots are writable. Leave the original neutral and all status clips intact.
 # slot: (our silent film, original audio for this experience, duration in 25 Hz frames)
 SOCIAL = {'idle_cute1': ('idle_blink', 'idle_blink', 40),
@@ -42,7 +48,7 @@ def stock(name):
 
 def fixtures():
     return {**{stock(slot):'native/'+slot+'.mp4' for slot in SOCIAL},
-            **{BUTTONS/(k+'.mp4'):'buttons/'+k+'.mp4' for k in BUTTON_KEYS}}
+            **{BUTTONS/(k+'.mp4'):'buttons/'+k+'.mp4' for k in CORE_BUTTONS}}
 
 
 def require(ok, message):
@@ -60,7 +66,7 @@ def key(path):
 
 def backup(folder):
     clips=sorted(STOCK.glob('emoji_x2_*.mp4'))
-    paths=(*clips, *METADATA, *(BUTTONS/(k+'.mp4') for k in BUTTON_KEYS))
+    paths=(*clips, *METADATA, *(BUTTONS/(k+'.mp4') for k in CORE_BUTTONS))
     require(all(stock(n) in clips for n in (*SOCIAL, 'idle_blink', 'idle_calm1')), 'Unexpected factory slots')
     require(all(p.is_file() and not p.is_symlink() for p in paths), 'Unexpected file type')
     folder.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -107,22 +113,23 @@ def inspect_pack(pack):
                 ==('h264','yuv420p',fps,n),'Unrecognized video format: '+name)
 
 
-    for name in private_films(pack) or {}:
-        raw=subprocess.check_output(['ffprobe','-v','error','-show_entries',
-            'stream=codec_name,pix_fmt,width,height,r_frame_rate,nb_frames','-of','json',str(pack/'private'/name)])
-        streams=json.loads(raw)['streams']; _,fps,n=PRIVATE[name[:-4]]
-        require(len(streams)==1,'Expected a silent video: '+name)
-        v=streams[0]
-        require((v.get('width'),v.get('height'),v.get('codec_name'),v.get('pix_fmt'),v.get('r_frame_rate'),int(v.get('nb_frames',0)))
-                ==(800,480,'h264','yuv420p',f'{fps}/1',n),'Invalid private video: '+name)
+    for group, keys in (('private',PRIVATE),('library',EXTRA_BUTTONS)):
+        for name in project_films(pack,group,keys) or {}:
+            raw=subprocess.check_output(['ffprobe','-v','error','-show_entries',
+                'stream=codec_name,pix_fmt,width,height,r_frame_rate,nb_frames','-of','json',str(pack/group/name)])
+            streams=json.loads(raw)['streams']; fps,n=PRIVATE[name[:-4]][1:] if group=='private' else (24,72)
+            require(len(streams)==1,'Expected a silent video: '+name)
+            v=streams[0]
+            require((v.get('width'),v.get('height'),v.get('codec_name'),v.get('pix_fmt'),v.get('r_frame_rate'),int(v.get('nb_frames',0)))
+                    ==(800,480,'h264','yuv420p',f'{fps}/1',n),'Invalid project video: '+name)
 
 
-def private_films(pack):
-    plan=json.loads((pack/'skin.json').read_text()).get('private')
+def project_films(pack,group,keys):
+    plan=json.loads((pack/'skin.json').read_text()).get(group)
     if plan is None:return None  # Earlier authenticated packs remain valid rollback sources.
-    require(set(plan)=={k+'.mp4' for k in PRIVATE},'Incomplete private face set')
-    films={n:(pack/'private'/n).read_bytes() for n in plan}
-    require(all(digest(b)==plan[n] for n,b in films.items()),'Private film changed')
+    require(set(plan)=={k+'.mp4' for k in keys},'Incomplete '+group+' face set')
+    films={n:(pack/group/n).read_bytes() for n in plan}
+    require(all(digest(b)==plan[n] for n,b in films.items()),f'{group.capitalize()} film changed')
     return films
 
 
@@ -131,22 +138,22 @@ def current_film(path):
     return path.read_bytes() if path.exists() else None
 
 
-def private_originals(archive,where):
+def project_originals(archive,where,group,keys):
     # Keep a first-install snapshot of project-only paths (including absent ones).
     # Never rewrite the immutable factory backup or add project files to it.
-    folder=archive.with_name(archive.name+'-private-films')
+    folder=archive.with_name(archive.name+'-'+group+'-films')
     if not folder.exists():
         with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
             stage=Path(tmp)/'snapshot';stage.mkdir(mode=0o700)
             plan={}
-            for k in PRIVATE:
+            for k in keys:
                 name=k+'.mp4'; data=current_film(where(BUTTONS/name))
                 plan[name]=digest(data) if data is not None else None
                 if data is not None:(stage/name).write_bytes(data)
             (stage/'files.json').write_text(json.dumps(plan))
             stage.rename(folder)
     plan=json.loads((folder/'files.json').read_text())
-    require(set(plan)=={k+'.mp4' for k in PRIVATE},'Incomplete project film backup')
+    require(set(plan)=={k+'.mp4' for k in keys},'Incomplete project film backup')
     saved={k:(folder/k).read_bytes() if sha is not None else None for k,sha in plan.items()}
     require(all(b is None or digest(b)==plan[k] for k,b in saved.items()),'Project film backup changed')
     return saved
@@ -185,7 +192,7 @@ def prepare(archive, project, pack, ffmpeg):
                 return subprocess.check_output([ffmpeg,'-v','error','-nostdin','-i',str(p),
                     '-map','0:a?','-vn','-c','copy','-f','hash','-hash','sha256','-'])
             require(audio(donor)==audio(dest), 'Audio changed: '+slot)
-    for k in BUTTON_KEYS:
+    for k in CORE_BUTTONS:
         buf=(project/'frontend/public/faces'/(k+'.mp4')).read_bytes()
         (pack/files[BUTTONS/(k+'.mp4')]).write_bytes(buf)
     (pack/'private').mkdir(); private={}
@@ -193,9 +200,13 @@ def prepare(archive, project, pack, ffmpeg):
         data=(project/source).read_bytes()
         (pack/'private'/(name+'.mp4')).write_bytes(data)
         private[name+'.mp4']=digest(data)
-    (pack/'skin.json').write_text(json.dumps(dict(backup=meta['archive_sha256'],private=private,
+    (pack/'library').mkdir(); library={}
+    for k in EXTRA_BUTTONS:
+        name=k+'.mp4'; data=(project/'frontend/public/faces'/name).read_bytes()
+        (pack/'library'/name).write_bytes(data);library[name]=digest(data)
+    (pack/'skin.json').write_text(json.dumps(dict(backup=meta['archive_sha256'],private=private,library=library,
         files={key(p):digest((pack/f).read_bytes()) for p,f in files.items()}),indent=2)+'\n')
-    print('Prepared 5 native clips, 4 button films and 3 automatic expressions; factory audio matched')
+    print(f'Prepared {len(SOCIAL)} native clips, {len(BUTTON_KEYS)} button films and {len(PRIVATE)} automatic expressions; factory audio matched')
 
 
 # Executed as the original media owner, not as root. Never take arbitrary target paths for a privileged write.
@@ -313,10 +324,12 @@ def switch(archive,pack,restore=False,*,from_pack=None,where=lambda p:p,write=sw
             require(current==h,'Unexpected file: '+r)
     require(checked.keys()==skin.keys(),'Original backup is missing media')
     require(ids() in ([FLY_IDS] if previous else [ORIGINAL_IDS,FLY_IDS]),'Default playlist changed outside the exhibit')
-    new_private=private_films(pack); old_private=private_films(from_pack) if from_pack else None
     plan={}
-    if new_private is not None or old_private is not None:
-        saved=private_originals(archive,where)
+    for group,keys in (('private',PRIVATE),('library',EXTRA_BUTTONS)):
+        new_private=project_films(pack,group,keys)
+        old_private=project_films(from_pack,group,keys) if from_pack else None
+        if new_private is None and old_private is None:continue
+        saved=project_originals(archive,where,group,keys)
         for n,base in saved.items():
             path=where(BUTTONS/n); actual=current_film(path)
             installed=(old_private or (new_private if restore else None) or saved)[n]
