@@ -1,3 +1,4 @@
+import { mountKioskGestures } from './shared/kiosk-gestures.js';
 import { mountProjection } from './components/display/projection.js';
 import { mountLocale } from './shared/locale.js';
 import { $, show, text } from './shared/dom.js';
@@ -13,6 +14,7 @@ import { mountIcons } from './components/shared/icons.js';
 import { mountCredits } from './components/shared/credits-dialog.js';
 import { message } from './components/shared/message.js';
 
+mountKioskGestures();
 const wall=location.pathname==='/wall';
 document.documentElement.toggleAttribute('data-wall',wall);
 if(wall){

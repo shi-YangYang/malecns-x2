@@ -14,26 +14,21 @@ function bindComposer(form, {state, ask, voiceRequest, voiceTurns}) {
   const welcome = $('chatWelcome'), starters = [...welcome.querySelectorAll('.starter-prompt')];
   let composing = false, edits = 0;
   const mic = bindChatVoice($('agentVoice'),voiceRequest,sync,voiceTurns);
-  const keyboard = bindTouchKeyboard(input,$('agentKeyboard'),sync);
+  bindTouchKeyboard(input);
   function sync() {
     const {online, busy} = state();
     mic?.sync(online, busy);
     const blocked = busy || !!mic?.locked();
     if (!online || blocked) composing = false;
     input.disabled = !online || blocked;
-    keyboard?.sync(input.disabled);
-    send.disabled = input.disabled || keyboard?.composing() || composing || !input.value.trim();
+    send.disabled = input.disabled || composing || !input.value.trim();
     reset.disabled = blocked; // An idle visitor can clear the conversation even offline.
     for (const button of starters) button.disabled = input.disabled;
     form.setAttribute('aria-busy', String(blocked));
   }
-  function fit() {
-    input.style.removeProperty('height');
-    if (input.value) input.style.height = input.scrollHeight + 'px';
-  }
   function setDraft(text) {
     input.value = text;
-    fit(); sync();
+    sync();
   }
   form.addEventListener('submit', e => {
     e.preventDefault();
@@ -47,8 +42,7 @@ function bindComposer(form, {state, ask, voiceRequest, voiceTurns}) {
       void ask(button.textContent.trim());
     });
   }
-  input.addEventListener('input', () => { edits++; fit(); sync(); });
-  window.addEventListener('resize', fit);
+  input.addEventListener('input', () => { edits++; sync(); });
   input.parentElement.addEventListener('click', e => {
     if (e.target === e.currentTarget && !input.disabled) input.focus();
   });

@@ -10,7 +10,7 @@ const copy = new Map(Object.entries({
   '思考过程':'Pip’s thoughts','刷新':'Reset','刷新，清空当前对话':'Reset conversation','清空对话，重新开始':'Clear this conversation',
   '嗨，我是点点！':'Hi, I’m Pip!','我是一只小果蝇。想看看我的大脑吗？':'I’m a fruit fly. Want to explore my brain?',
   '没有收到可显示的提问，请再点一次麦克风。':'No question came through. Tap the microphone to try again.',
-  '屏幕键盘':'On-screen keyboard','空格':'Space','收起':'Done','大写':'Shift','退格':'Backspace',
+  '点这里，输入你的问题…':'Tap to type your question…',
   '试试这样问':'Try asking','你的触角能闻到什么？':'What can your antennae smell?','带我看看左视叶':'Show me the left optic lobe',
   '你和小果蝇点点的对话':'Your conversation with Pip','和点点聊天':'Chat with Pip','向点点提问':'Ask Pip','输入你的问题…':'Ask a question…','发送':'Send',
   '语音提问':'Talk to Pip','聆听中':'Listening','回答中':'Speaking','语音未连接':'Voice offline','语音使用中':'Voice in use','正在唤醒':'Waking up',

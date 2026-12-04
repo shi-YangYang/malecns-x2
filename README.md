@@ -61,4 +61,6 @@ One tap records one question. The microphone overlay closes as soon as you finis
 
 ## Talk to Pip
 
+On Ubuntu, run `sh deploy/install-venue-launchers.sh` as the signed-in desktop user. Open the exhibit from its shortcut and tap the chat field to use the built-in on-screen keyboard and Chinese input method. No separate keyboard is needed.
+
 Type “Open DNd01” on the touchscreen’s brain page to try a command without a cloud model. For open-ended questions, run `cp -n .env.example .env`, enter the full Chat Completions endpoint, model name and API key using the [configuration template](.env.example), then start the service. Whether you type or tap **Talk to Pip**, walking and turning require you to select **Run** on the control screen. Cancel or let 60 seconds pass and the robot stays put. Voice commands for gestures and expressions run directly; typed requests still need confirmation. Walking is a short two-second move, not a measured distance. Turns target a quarter turn using odometry.

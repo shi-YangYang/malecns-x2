@@ -222,31 +222,20 @@ await scenario('reading past three minutes preserves the conversation and draft'
   } finally { Date.now = clock; window.setTimeout = schedule; }
 });
 
-await scenario('touch-only pinyin, candidate selection, English input and native input lock', async f=>{
-  const tap=el=>el.dispatchEvent(new PointerEvent('pointerup',{pointerType:'touch',bubbles:true}));
-  const commands=()=>[...document.querySelectorAll('#chatKeyboard button')];
-  const hit=text=>{const b=commands().find(b=>b.textContent===text);check(b,'missing key '+text);b.click();};
-  const layout=()=>['.watch-layout','#atlas','.agent-composer'].map(sel=>{
-    const {x,y,width,height}=document.querySelector(sel).getBoundingClientRect();return [x,y,width,height];
+await scenario('tap the field for native input; preedit and long drafts never resize the exhibit', async f=>{
+  check(!document.getElementById('agentKeyboard') && !document.getElementById('chatKeyboard'),'redundant typing UI');
+  const sizes=()=>['#atlas','.voice-stage','#agentForm','#agentPrompt'].map(selector=>{
+    const {x,y,width,height}=document.querySelector(selector).getBoundingClientRect();return [x,y,width,height];
   });
-  const before=JSON.stringify(layout());
-  tap(f.input);
-  check(JSON.stringify(layout())===before,'floating keyboard displaced the exhibit');
-  const rect=el=>el.getBoundingClientRect(), kb=rect(document.querySelector('#chatKeyboard')), composer=rect(f.input.parentElement);
-  check(kb.right<=composer.left || kb.bottom<=composer.top,'floating keyboard covers the composer');
-  const keyY=()=>rect(commands().find(b=>b.textContent==='a')).y, y=keyY();
-  check(!document.querySelector('#chatKeyboard').hidden && f.input.inputMode==='none','touch did not open the exhibit keyboard');
-  const {loadPinyin}=await import('/static/components/display/pinyin-decoder.js');await loadPinyin();
-  for(const c of 'nihao')hit(c);
-  check(keyY()===y,'pinyin candidates moved the keys under the finger');
-  check(f.input.value==='' && f.send.disabled,'uncommitted pinyin was sent');
-  hit('你好');check(f.input.value==='你好','Chinese candidate not inserted');
-  for(const c of 'wojintianxiangqugongyuan')hit(c);
-  hit('我今天想去公园');check(f.input.value==='你好我今天想去公园','full sentence did not commit in one tap');
-  hit('ABC');hit('x');hit('123');hit('2');hit('⌫');hit('2');hit('收起');
-  check(f.input.value==='你好我今天想去公园x2' && document.querySelector('#chatKeyboard').hidden,'English, digits or close lost draft');
-  f.form.requestSubmit();tap(f.input);
-  check(f.input.disabled && document.querySelector('#agentKeyboard').disabled && document.querySelector('#chatKeyboard').hidden,'keyboard reopened during reply');
+  const before=JSON.stringify(sizes());
+  f.input.focus();check(document.activeElement===f.input && f.input.inputMode==='text','native input not focused');
+  f.input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+  f.edit('guoying');f.key({isComposing:true});
+  check(!f.calls.length && f.send.disabled && JSON.stringify(sizes())===before,'preedit submitted or changed layout');
+  f.input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'果蝇'}));
+  f.edit('果蝇怎么飞？'.repeat(32));
+  check(JSON.stringify(sizes())===before && f.input.scrollHeight>f.input.clientHeight,'long draft displaced the layout');
+  f.form.requestSubmit();check(f.input.disabled,'native editor opened during reply');
   await f.finish(0);check(!f.input.disabled,'terminal reply did not unlock typing');
 });
 
