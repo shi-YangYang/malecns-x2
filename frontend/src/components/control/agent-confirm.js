@@ -1,4 +1,4 @@
-// Voice and text share this one-use control-screen ticket. Expiry never starts an action.
+// Voice and text share this one-use touch-display ticket. Expiry never starts an action.
 const $=id=>document.getElementById(id);
 export function bindConfirmation({post,onError}){
   const box=$('agentSuggestion');if(!box)return null;
@@ -6,8 +6,9 @@ export function bindConfirmation({post,onError}){
   const seconds=$('approvalSeconds'),meter=$('approvalMeter');
   let shown=null,ignored=null,deadline=0,timer=0,pressed=null;
   const left=()=>shown?Math.min(deadline-performance.now(),shown.expires*1000-Date.now()):0;
-  function close(){
-    if(shown)ignored=shown.id;
+  let lastState=null,lastAvailable=false;
+  function close(ignore=true){
+    if(shown && ignore)ignored=shown.id;
     clearInterval(timer);shown=null;pressed=null;
     if(box.open)box.close();
   }
@@ -22,8 +23,10 @@ export function bindConfirmation({post,onError}){
     meter.value=n;
   }
   function sync(state,available){
+    lastState=state;lastAvailable=available;
+    if(document.hidden){close(false);return;}
     const item=state.suggestion, data=[...(state.catalog||[]),...(state.faces||[])].find(x=>x.key===item?.cue);
-    if(!available||!data||document.hidden){if(shown)cancel();return;}
+    if(!available||!data){if(shown)cancel();return;}
     if(item.id===ignored||item.id===shown?.id)return;
     close();
     if(!(item.expires*1000>Date.now())){ignored=item.id;return;}
@@ -44,7 +47,8 @@ export function bindConfirmation({post,onError}){
   no.onclick=cancel;
   box.addEventListener('cancel',e=>{e.preventDefault();cancel();});
   box.addEventListener('close',()=>{if(!box.open&&shown)cancel();});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden&&shown)cancel();});
-  window.addEventListener('pagehide',()=>{if(shown)cancel();});
+  // A hidden tab isn't an operator pressing Cancel on the touch display.
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)close(false);else if(lastState)sync(lastState,lastAvailable);});
+  window.addEventListener('pagehide',()=>close(false));
   return {sync};
 }

@@ -25,6 +25,6 @@ packages = [
 "malecns_lab.exhibit" = ["catalog.json", "atlas_data/*.json", "prompts/*.txt"]
 "malecns_frontend_assets" = [
     "manifest.json", "pages/*.html", "src/*.js", "src/api/*.js", "src/shared/*.js",
-    "src/components/*/*.js", "src/styles/*.css", "public/vendor/*.css",
+    "src/components/*/*.js", "src/vendor/*.js", "src/styles/*.css", "public/vendor/*.css",
     "public/faces/*.mp4", "public/faces/*.png",
 ]

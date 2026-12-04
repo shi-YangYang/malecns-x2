@@ -17,6 +17,19 @@ LOG = logging.getLogger(__name__)
 VIEWER_TTL = 5.0  # A visible page renews once a second; losing the page is fail-closed.
 
 
+def page_context(value):
+    # A display may supply only its opaque chat handle and the view it already shows.
+    # Never accept a transcript, a tool, a robot session or a microphone permit here.
+    if (not isinstance(value, dict) or not {"session", "turn"} <= value.keys()
+            or value.keys() - {"session", "turn", "topic", "view", "focus", "round", "windows"}
+            or not all(ident(value[k]) for k in ("session", "turn"))
+            or any(v is not None and (not isinstance(v, str) or len(v) > 256)
+                   for k, v in value.items() if k in ("topic", "view", "focus", "round"))
+            or type(value.get("windows", 0)) is not int or value.get("windows", 0) < 0):
+        raise ValueError("无效的展示页对话")
+    return dict(value)
+
+
 class Dialogue:
     def __init__(self, server, recognizer, *, playback_guarded=False, clock=time.monotonic,
                  on_event=None, window=32):
@@ -27,6 +40,7 @@ class Dialogue:
         self.vad = Segmenter()
         self.online = self.closed = self.processing = False
         self.grant = self.sid = self.topic = self.pending = None
+        self.page = self.admitted = None
         self.phase = 'idle'
         self.last_turn = None  # private continuation, not a microphone grant
         self.viewer_until = self.until = self.echo_until = 0.
@@ -36,20 +50,22 @@ class Dialogue:
 
     def _forget_last(self):
         if self.last_turn:
-            _, sid, _, _ = self.last_turn
+            _, sid, _, _, _ = self.last_turn
             self.last_turn = None
-            guide.reset_context(self.server, {'session':sid})
+            if sid: guide.reset_context(self.server, {'session':sid})
 
     def _clear(self, *, keep_context=False):
         self.revoked.set()
+        if self.page is not None and not keep_context:
+            self.server.voice.reset(self.grant)  # Stop only this grant's output, never erase page history.
         sid, self.sid = self.sid, None
         self._forget_last()
-        if keep_context and sid:
-            self.last_turn = (self.grant, sid, self.topic, self.clock() + self.window)
+        if keep_context and self.grant:
+            self.last_turn = (self.grant, sid, self.topic, self.admitted, self.clock() + self.window)
         elif sid:
             guide.reset_context(self.server, {'session':sid})
         self.phase = 'idle'
-        self.grant = self.topic = self.pending = None
+        self.grant = self.topic = self.pending = self.page = self.admitted = None
         self.viewer_until = self.until = self.echo_until = 0.
         self.vad.clear()
         self.cv.notify_all()
@@ -77,7 +93,12 @@ class Dialogue:
         op = body.get('op')
         if op not in ('status', 'prepare', 'start', 'renew', 'cancel', 'stop'): raise ValueError('未知语音操作')
         keys = {'op'} if op in ('status', 'prepare') else {'op','id'}
-        if op == 'start': keys.add('language')
+        chat = None
+        if op == 'start':
+            keys.add('language')
+            if 'chat' in body:
+                keys.add('chat')
+                chat = page_context(body['chat'])
         if op == 'prepare' and 'previous' in body: keys.add('previous')
         if set(body) != keys or any(not ident(body[k]) for k in keys & {'id','previous'}):
             raise ValueError('无效的语音请求')
@@ -88,7 +109,7 @@ class Dialogue:
             if op == 'prepare':
                 if self.grant or self.processing or self.server.voice.busy(): return {'state':'occupied'}
                 if self.last_turn and self.last_turn[0] == body.get('previous'):
-                    _, self.sid, self.topic, _ = self.last_turn
+                    _, self.sid, self.topic, _, _ = self.last_turn
                     self.last_turn = None
                 else: self._forget_last()
                 self.grant = secrets.token_hex(16)
@@ -99,12 +120,17 @@ class Dialogue:
             if owns and (op == 'stop' or op == 'cancel' and self.phase in ('reserved','starting','listening')):
                 self._clear()
             elif owns and op == 'start' and self.phase == 'reserved':
-                self.sid, self.language = self.sid or secrets.token_hex(16), body['language']
+                self.page, self.language = chat, body['language']
+                if chat is None:
+                    self.sid = self.sid or secrets.token_hex(16)
+                elif self.sid:  # An older client used a private, transient voice session.
+                    guide.reset_context(self.server, {'session':self.sid})
+                    self.sid = self.topic = None
                 self.phase = 'starting'
                 self.revoked = threading.Event()
                 self.until = self.clock() + self.window
                 self.viewer_until = self.clock() + VIEWER_TTL
-                self.server.voice.cue(self.server.voice.begin(self.sid), 'wake')
+                self.server.voice.cue(self.server.voice.begin(self.grant if chat else self.sid), 'wake')
                 self.on_event('awake')
                 self._expire()
             elif owns and op == 'renew' and self.phase != 'reserved':
@@ -112,9 +138,12 @@ class Dialogue:
             if not self.grant:
                 if self.last_turn and self.last_turn[0] == body.get('id'):
                     if op == 'stop': self._forget_last()
-                    elif op == 'renew': return {'state':'finished'}
+                    elif op == 'renew':
+                        turn = self.last_turn[3]
+                        return {'state':'finished', **({'turn':turn} if turn else {})}
                 return {'state':'occupied' if self.processing or self.server.voice.busy() else 'idle'}
-            return {'state':self.phase if owns else 'occupied'}
+            return {'state':self.phase if owns else 'occupied',
+                    **({'turn':self.admitted} if owns and self.admitted else {})}
 
     def capture_ticket(self):
         with self.cv:
@@ -169,17 +198,29 @@ class Dialogue:
                 if not self._owns_turn(grant): continue
                 self.processing = True
                 voice = self.server.voice
-                ticket = voice.begin(self.sid, thinking=True)
+                page = self.page
+                ticket = voice.begin(grant if page else self.sid, thinking=True)
             try:
                 question = self.asr.transcribe(clip)
                 with self.cv:
                     if not self._owns_turn(grant) or not meaningful(question): continue
-                    body = {'text':question, 'session':self.sid, 'topic':self.topic,
-                            'language':self.language, 'turn':secrets.token_hex(16)}
-                    cur = self.server.app.snapshot().get('current') or {}
-                    body.update(round=cur.get('id'), windows=len(cur.get('frames') or []))
+                    if page:
+                        body = {**page, 'resumable': True}
+                    else:
+                        cur = self.server.app.snapshot().get('current') or {}
+                        body = {'session':self.sid, 'topic':self.topic, 'turn':secrets.token_hex(16),
+                                'round':cur.get('id'), 'windows':len(cur.get('frames') or [])}
+                    body.update(text=question, language=self.language)
                     self.on_event('heard', text=question)
-                _, answer = guide.chat(self.server, body, transient=True, voice_ticket=ticket, spoken=permit)
+                def admitted(kind, **fields):
+                    # guide.chat already published the frame to its resumable turn. Only
+                    # announce the handle after begin(); a UI follower must never submit ASR again.
+                    if kind == 'status' and fields.get('state') == 'thinking':
+                        with self.cv:
+                            if self.grant == grant: self.admitted = body['turn']
+
+                _, answer = guide.chat(self.server, body, emit=admitted if page else None,
+                                       transient=page is None, voice_ticket=ticket, spoken=permit)
                 with self.cv:
                     if not self._owns_turn(grant): continue
                     self.topic = answer.get('topic', self.topic)

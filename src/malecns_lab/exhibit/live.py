@@ -122,14 +122,14 @@ class LiveExhibit:
         return (self.state["session"], link.get("handset_generation"), link.get("pc2_session"))
 
     def offer_suggestion(self, cue, seq):
-        """Publish an expiring note to the control screen. No stimulus, lease or motion."""
+        """Publish an expiring note to the touch display. No stimulus, lease or motion."""
         with self.cv:
             stamp = self._suggestion_key(cue)
             if not stamp or seq != self.seq: raise Unavailable("现在不适合发动作建议")
             self._publish_suggestion(cue, stamp)
 
     def _publish_suggestion(self, cue, stamp):
-        """Caller holds cv. Once offered, only the control screen can start this request."""
+        """Caller holds cv. Once offered, only an explicit touch-display confirmation can start this request."""
         self.suggestion_source = stamp
         self.suggestion_until = time.monotonic()+AGENT_CONFIRM_SECONDS
         item = dict(id=uuid.uuid4().hex, cue=cue, expires=time.time()+AGENT_CONFIRM_SECONDS)
@@ -167,7 +167,7 @@ class LiveExhibit:
         return self._play_agent_face(cue, sid)
 
     def accept_suggestion(self, key, sid):
-        # The control screen sends only the one-use ticket, never a cue or a duration.
+        # The touch display sends only the one-use ticket, never a cue or a duration.
         with self.cv:
             item = self.state.get("suggestion")
             if (not item or item["id"] != key or self.state["session"] != sid

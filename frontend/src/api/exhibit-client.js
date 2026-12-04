@@ -32,7 +32,7 @@ export function createExhibitClient() {
         method: 'POST',
         keepalive,
         // Bound a lost HTTP response, not a robot lease. Never retry a command here.
-        signal: AbortSignal.timeout(route === 'connect' ? 6500 : route === 'renew' ? 750 : 4500),
+        signal: AbortSignal.timeout((route === 'connect' || route === 'agent/connect') ? 6500 : route === 'renew' ? 750 : 4500),
         headers: { 'Content-Type': 'application/json', 'X-Exhibit-Token': token },
         body: JSON.stringify(payload),
       });

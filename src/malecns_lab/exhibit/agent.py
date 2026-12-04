@@ -6,6 +6,7 @@ from urllib import parse
 
 from .agent_activity import ActivityChat
 from .agent_graph import GuideGraph
+from .agent_turn import turn_request
 from .agent_tools import FACES, FACE_EN, local_call
 from .agent_config import settings
 from .agent_provider import ProviderError, complete
@@ -93,12 +94,14 @@ def confirmation(cue,lang,offered):
         return choose(lang,"控制屏现在还没准备好。这次建议不会排队，等它就绪后再问我吧。",
                       "The control screen isn’t ready. This suggestion won’t be queued. Ask me again when it’s ready.")
     label=command_label(cue,lang)
-    return choose(lang,f"请到控制屏确认「{label}」。60 秒内没有确认，就不会执行。",
-                  f"Confirm “{label}” on the control screen within 60 seconds, or nothing will run.")
+    return choose(lang,f"请在当前弹窗确认「{label}」。60 秒内不确认，就不会执行。",
+                  f"Confirm “{label}” in this dialog within 60 seconds, or nothing will run.")
 
 # Match a whole standalone request. Extra targets, destinations, conditions or
 # a second command never acquire an action ticket just because a cue was mentioned.
 def requested_action(q):
+    direction = turn_request(q)
+    if direction in ("left", "right"): return direction
     s=normal(q).strip(" .!?。！？")
     s=re.sub(r"^(?:(?:请|麻烦|帮我|给我|我想|让(?:这台)?(?:机器人|灵犀|它|x2)|推荐|建议|试试|做个|来个)\s*)+","",s)
     s=re.sub(r"^(?:(?:please|could you|can you|would you|suggest|recommend|let the robot|make the robot|ask the robot to|have the robot|the robot should)\s+)+","",s)
@@ -230,6 +233,8 @@ class VisitorAgent:
             cn,en,cn_note,en_note=REGIONS[region]
             target=rf"(?:{re.escape(cn)}|(?:the )?{re.escape(en)}|它|这里|it)"
             opening=re.fullmatch(rf"(?:请)?(?:帮我|带我|我想)?(?:看看|看一下|看一眼|打开|进入|去看|看){target}|进去|打开看看|(?:please )?(?:show me|open|explore|take me to) {target}",q)
+        if turn_request(q) == "which":
+            return said(t("请说「左转」或「右转」，我再请你确认。", "Say “turn left” or “turn right” and I’ll ask you to confirm."))
         cue=requested_action(q)
         if re.fullmatch(r"(?:请|帮我|给我)?(?:推荐|建议)(?:一个|个)(?:机器人)?动作[吧呀]?|(?:please )?(?:recommend|suggest) (?:a |an )?(?:move|action)",q):
             cue="wave" if any(r["key"]=="wave" for r in state["catalog"]) else "forward"
@@ -240,8 +245,11 @@ class VisitorAgent:
             labels={r["key"]:action_name(r["key"],lang) for r in state["catalog"]}
             labels.update(FACE_EN if lang=="en" else FACES)
             has_context=bool(prior or topic or (memory and (memory["summary"] or memory["recent"])))
+            # A fully recognized turn only offers a confirmation. Do not let a
+            # cloud planner replace that offer with prose or a different tool.
+            direct_turn = cue in ("left","right") and command == ("request_motion", {"cue":cue})
             ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],memory=memory,body=body,state=state,local=command,
-                     labels=labels,online=(self.cloud and not (microphone and command)) or (self.local_model is not None and not command),on_text=on_text,echo=bool(command or on_topic(q,has_context)),facts=activity(state,body.get("round"),lang,body.get("windows")))
+                     labels=labels,online=(self.cloud and not (direct_turn or microphone and command)) or (self.local_model is not None and not command),on_text=on_text,echo=bool(command or on_topic(q,has_context)),facts=activity(state,body.get("round"),lang,body.get("windows")))
             return self.conversation(ctx) if ctx["online"] else self.engine.run(ctx)
         if q in ("你的触角能闻到什么","果蝇怎么闻到气味","what can your antennae smell"):
             return said(t("熟香蕉的香味就是一种。我的触角上有许多嗅觉细胞，空气里的气味分子碰到它们的感受器，就会有信号传进我的脑袋。",

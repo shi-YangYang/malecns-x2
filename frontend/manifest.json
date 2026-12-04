@@ -19,13 +19,17 @@
     "components/display/agent-chat.js",
     "components/display/chat-history.js",
     "components/display/chat-voice.js",
+    "components/display/pinyin-decoder.js",
     "components/display/projection.js",
+    "components/display/touch-keyboard.js",
     "components/shared/credits-dialog.js",
     "components/shared/icons.js",
     "components/shared/message.js",
     "shared/dom.js",
+    "shared/locale-copy.js",
     "shared/locale.js",
-    "shared/locale-copy.js"
+    "vendor/pinyin-lexicon.js",
+    "vendor/pinyin-syllables.js"
   ],
   "aliases": {
     "agent-chat.js": "components/display/agent-chat.js",

@@ -98,7 +98,27 @@ class Confirmation(unittest.TestCase):
         self.app.offer_suggestion(cue,self.app.seq)
         return self.app.snapshot()["suggestion"]["id"]
 
-    def test_text_cannot_impersonate_voice_and_only_control_can_confirm(self):
+    def test_touch_display_can_only_prepare_the_production_link(self):
+        from types import SimpleNamespace
+        from malecns_backend.api.routes import COMMANDS, guide
+        app=self.app
+        app.environment="production";app.mode="real";app.proc=None
+        app.state.update(mode="real",environment="production",session=None,sim="off")
+        server=SimpleNamespace(app=app,agent=VisitorAgent("/nonexistent/fixture.env"))
+        server.agent.cloud=False
+        command=COMMANDS["/api/agent/connect"]
+        self.assertTrue(command.display_token)
+        with patch.object(app,"ensure_target",return_value={"status":"starting","retry_after_ms":5000,"session":"not-for-display"}) as ensure:
+            with self.assertRaises(ValueError):command.handle(server,{"cue":"right"})
+            self.assertEqual(command.handle(server,{}),(202,{"status":"starting","retry_after_ms":5000}))
+            app.environment="development";app.mode="dev"
+            with self.assertRaises(ValueError):command.handle(server,{})
+            ensure.assert_called_once_with()
+        _, result=guide.chat(server,{"text":"请让机器人右转","turn":"1"*32,"language":"zh"})
+        self.assertIn("右转",result["text"]);self.assertIn("尚未就绪",result["text"])
+        self.assertFalse(app.state.get("suggestion"));self.assertIsNone(app.active)
+
+    def test_only_touch_display_can_confirm_an_existing_ticket(self):
         self.app.mode="real"; self.app.environment="commissioning"
         with patch.object(self.app,"_robot_frame",return_value={"ready":True,"handset_generation":1}), patch.dict("os.environ",{},clear=True),serving(Server(0,self.app)) as port:
             def call(path,key=None,**data):
@@ -120,16 +140,18 @@ class Confirmation(unittest.TestCase):
             self.assertEqual(list((self.app.simroot/"requests").iterdir()),[])
             self.assertEqual(call("/api/cue",control,id=self.rid,cue="forward",suggestion=ticket)[0],400)
             self.assertEqual(call("/api/press",control,session="a",**body)[0],400)
-            self.assertEqual(call("/api/agent/accept",display,id=ticket,session="a")[0],403)
-            self.assertEqual(call("/api/agent/accept",control,id=ticket,session="old")[0],409)
-            self.assertEqual(call("/api/agent/accept",control,id=ticket,session="a",cue="right")[0],400)
+            self.assertNotIn("token",call("/api/state?view=wall")[1])
+            self.assertEqual(call("/api/agent/accept",control,id=ticket,session="a")[0],403)
+            self.assertEqual(call("/api/agent/accept","",id=ticket,session="a")[0],403)
+            self.assertEqual(call("/api/agent/accept",display,id=ticket,session="old")[0],409)
+            self.assertEqual(call("/api/agent/accept",display,id=ticket,session="a",cue="right")[0],400)
             with patch.object(LiveExhibit,"_interact"):
-                code,out=call("/api/agent/accept",control,session="a",id=ticket)
+                code,out=call("/api/agent/accept",display,session="a",id=ticket)
                 self.assertEqual(code,200)
                 self.app.worker.join(1)
             self.assertGreater(self.app.grip.seq,0)
             self.assertEqual(self.app.agent_drive.rid,out["request_id"])
-            self.assertEqual(call("/api/agent/accept",control,id=ticket,session="a")[0],409)
+            self.assertEqual(call("/api/agent/accept",display,id=ticket,session="a")[0],409)
             self.assertIsNone(self.app.state["suggestion"])
             self.assertNotIn("让机器人前进",(self.app.output/"events.jsonl").read_text())
 

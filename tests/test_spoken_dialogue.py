@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
 
-from malecns_backend.api.routes import media
+from malecns_backend.api.routes import guide, media
 from malecns_backend.chat_context import ContextStore
 from malecns_backend.spoken_dialogue import Dialogue, LocalMicrophone
 from malecns_lab.exhibit.agent import confirmation
@@ -112,6 +112,55 @@ class SpeechRoutes(unittest.TestCase):
         self.d.feed(pcm([2000]*6000)+bytes(24000),ticket=self.key);self.assertTrue(decoding.wait(1))
         self.d.disconnect();resume.set();self.assertTrue(self.d.wait_input(2))
         self.server.agent.reply.assert_not_called();self.v.say.assert_not_called()
+
+    def test_display_voice_is_one_resumable_sqlite_turn_not_a_second_chat(self):
+        begun, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        self.d.linked()
+        sid, tid = "a"*32, "b"*32
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"history.db"
+            self.server.chat_contexts=ContextStore(db_path=path)
+            self.server.agent.reply.return_value={"lang":"zh","text":"这是我的左视叶。"}
+            guide.chat(self.server, {"session":sid,"turn":"c"*32,"resumable":True,"text":"左视叶是什么？"},emit=lambda *a,**kw:None)
+            def answer(body,state,*,on_text,memory,microphone):
+                self.assertTrue(microphone);self.assertEqual(body["topic"],"left")
+                self.assertIn("左视叶是什么？",str(memory))
+                on_text("另一侧");begun.set();release.wait(2)
+                return {"lang":"zh","text":"另一侧是右视叶。"}
+            self.server.agent.reply.side_effect=answer
+            self.key=self.d.command({"op":"prepare"})["id"]
+            self.d.command({"op":"start","id":self.key,"language":"zh","chat":{"session":sid,"turn":tid,"topic":"left"}})
+            self.r.transcribe.return_value="那右边呢？"
+            self.d.feed(pcm([3000]*5000)+bytes(24000),ticket=self.key)
+            try:
+                self.assertTrue(begun.wait(2))
+                live=self.server.chat_contexts.history(sid)["active"]
+                self.assertEqual((live["turn"],live["question"],live["partial"]),(tid,"那右边呢？","另一侧"))
+                self.assertEqual(self.d.command({"op":"renew","id":self.key}),{"state":"thinking","turn":tid})
+                self.assertEqual(self.d.command({"op":"status"}),{"state":"occupied"})
+                self.assertNotIn("turn",self.d.command({"op":"renew","id":"f"*32}))
+            finally: release.set()
+            self.assertTrue(self.d.wait_input(2))
+            self.assertEqual(self.d.command({"op":"renew","id":self.key}),{"state":"finished","turn":tid})
+            self.d.disconnect();self.r.transcribe.assert_called_once()
+            self.assertEqual((self.server.agent.reply.call_count,self.v.say.call_count),(2,2))
+            rows=ContextStore(db_path=path).history(sid)["items"]
+            self.assertEqual([(r["question"],r["reply"]["text"]) for r in rows],
+                             [("左视叶是什么？","这是我的左视叶。"),("那右边呢？","另一侧是右视叶。")])
+            self.assertEqual(ContextStore(db_path=path).history("d"*32)["items"],[])
+
+    def test_invalid_page_binding_and_output_lock_cannot_start_another_turn(self):
+        from malecns_backend.chat_context import ContextBusy
+        self.d.linked()
+        self.key=self.d.command({"op":"prepare"})["id"]
+        with self.assertRaises(ValueError):
+            self.d.command({"op":"start","id":self.key,"language":"zh","chat":{"session":"a"*32,"turn":"b"*32,"text":"假转写"}})
+        self.assertIsNone(self.d.capture_ticket());self.d.command({"op":"stop","id":self.key})
+        self.v.busy.return_value=True
+        with self.assertRaises(ContextBusy):
+            guide.chat(self.server,{"session":"a"*32,"turn":"b"*32,"text":"另一题","resumable":True},emit=lambda *a,**kw:None)
+        self.server.agent.reply.assert_not_called();self.v.begin.assert_not_called()
 
     def test_new_link_never_rearms_or_resets_independent_typed_speech(self):
         self.tap();sid=self.d.sid

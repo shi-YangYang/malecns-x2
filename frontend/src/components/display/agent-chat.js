@@ -1,3 +1,4 @@
+import { bindTouchKeyboard } from './touch-keyboard.js';
 import { bindChatVoice } from './chat-voice.js';
 import { getLocale } from '../../shared/locale.js';
 // Only the display owns a composer. View navigation and action suggestions are distinct.
@@ -8,20 +9,23 @@ const $ = id => document.getElementById(id);
 const newSession = () => crypto.randomUUID().replaceAll('-', '');
 const regions = {left:'左视叶', right:'右视叶', central:'中央脑', vnc:'腹神经索'};
 
-function bindComposer(form, {state, ask, voiceRequest}) {
+function bindComposer(form, {state, ask, voiceRequest, voiceTurns}) {
   const input = $('agentPrompt'), send = $('agentSend'), reset = $('agentReset');
   const welcome = $('chatWelcome'), starters = [...welcome.querySelectorAll('.starter-prompt')];
   let composing = false, edits = 0;
-  const mic = bindChatVoice($('agentVoice'),voiceRequest,sync);
+  const mic = bindChatVoice($('agentVoice'),voiceRequest,sync,voiceTurns);
+  const keyboard = bindTouchKeyboard(input,$('agentKeyboard'),sync);
   function sync() {
     const {online, busy} = state();
     mic?.sync(online, busy);
-    if (!online) composing = false;
-    input.disabled = !online;
-    send.disabled = !online || busy || mic?.active() || composing || !input.value.trim();
-    reset.disabled = busy || !!mic?.active(); // An idle visitor can clear the local conversation even offline.
-    for (const button of starters) button.disabled = !online || busy || !!mic?.active();
-    form.setAttribute('aria-busy', String(busy));
+    const blocked = busy || !!mic?.locked();
+    if (!online || blocked) composing = false;
+    input.disabled = !online || blocked;
+    keyboard?.sync(input.disabled);
+    send.disabled = input.disabled || keyboard?.composing() || composing || !input.value.trim();
+    reset.disabled = blocked; // An idle visitor can clear the conversation even offline.
+    for (const button of starters) button.disabled = input.disabled;
+    form.setAttribute('aria-busy', String(blocked));
   }
   function fit() {
     input.style.removeProperty('height');
@@ -33,7 +37,7 @@ function bindComposer(form, {state, ask, voiceRequest}) {
   }
   form.addEventListener('submit', e => {
     e.preventDefault();
-    if (!composing && !mic?.active()) void ask();
+    if (!input.disabled && !send.disabled && !composing) void ask();
   });
   for (const button of starters) {
     button.addEventListener('click', e => {
@@ -55,7 +59,7 @@ function bindComposer(form, {state, ask, voiceRequest}) {
     e.preventDefault();
     if (!e.repeat && !send.disabled) form.requestSubmit(send);
   });
-  return {sync, setDraft, stopVoice() { mic?.stop(); }, clear() { composing = false; setDraft(''); },
+  return {sync, setDraft, checkPlayback: queued => mic?.checkPlayback(queued), stopVoice() { mic?.stop(); }, clear() { composing = false; setDraft(''); },
     draft: () => input.value, revision: () => edits};
 }
 
@@ -68,18 +72,34 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
   let topic = prior.topic ?? null, view = prior.view ?? null, focus = prior.focus ?? null;
   let forgottenRound = prior.omit ?? null, viewRevision = prior.nav ?? 0;
   let pending = prior.pending ?? null, origin = prior.origin ?? viewRevision, retryDraft = null;
+  let voiceCandidate = prior.voiceCandidate ?? null;
   let online = false, current = null, narrating = false;
-  let recovering = null, needsRead = sessionUsed, retryTimer = 0, failures = 0, leaving = false, flushing = false;
+  let recovering = null, needsRead = sessionUsed || !!voiceCandidate, retryTimer = 0, failures = 0, leaving = false, flushing = false;
   const retired = new Set(prior.retired ?? []);
   const stage = $('chat').parentElement;
   stage.toggleAttribute('data-recovering', needsRead);
   function save() {
     book?.save({id:session, used:sessionUsed, topic, view, focus, nav:viewRevision, omit:forgottenRound,
-      pending, origin, retired:[...retired]});
+      pending, origin, voiceCandidate, retired:[...retired]});
   }
   const busy = () => !!(current || narrating || recovering || (needsRead && (online || pending)));
   const composer = bindComposer(form, {
     state: () => ({online, busy: busy()}), ask, voiceRequest,
+    voiceTurns:{
+      context() {
+        if (!history) return null;
+        voiceCandidate=newSession(); origin=viewRevision; save();
+        return {session,turn:voiceCandidate,...visibleContext()};
+      },
+      admitted(turn) {
+        if (turn!==voiceCandidate || leaving) return;
+        voiceCandidate=null; pending=turn; sessionUsed=true; needsRead=true; save();
+        void recover(); // Attach to the server's single producer; never POST a second question.
+      },
+      ended(turn) {
+        if (voiceCandidate===turn && !leaving && !document.hidden) {voiceCandidate=null; save();}
+      },
+    },
   });
   const pages = history && historyWindow({
     available: () => online && !needsRead && !recovering,
@@ -123,7 +143,7 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
   function reset({unavailable = false} = {}) {
     if (current) return;
     composer.stopVoice();
-    stopRead(); needsRead = false; failures = 0; retryDraft = pending = null;
+    stopRead(); needsRead = false; failures = 0; retryDraft = pending = voiceCandidate = null;
     forgottenRound = observation().round;
     topic = view = focus = null; viewRevision++;
     if (sessionUsed && !unavailable) {
@@ -170,7 +190,7 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
     const returning = on && !online, lost = !on && online;
     online = on;
     if (lost) { stopRead(); detach(true); }
-    if (!on) needsRead = !!history && sessionUsed;
+    if (!on) needsRead = !!history && (sessionUsed || !!voiceCandidate);
     if (returning) {
       void purgeRetired();
       if (needsRead) void recover();
@@ -216,12 +236,21 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
       // A reload can race the initial POST *before* admission. Probe briefly, never resend it.
       for (const delay of [180, 450]) {
         if (recovering !== owner) return;
-        if (!pending || page.active || page.items.some(row => row.turn === pending)) break;
+        const expected=pending ?? voiceCandidate;
+        if (!expected || page.active || page.items.some(row => row.turn === expected)) break;
         await new Promise(done => setTimeout(done, delay));
         if (recovering !== owner) return;
         page = await read();
       }
       if (recovering !== owner) return;
+      if (voiceCandidate) {
+        const found = page.active?.turn===voiceCandidate || page.items.some(row=>row.turn===voiceCandidate);
+        if (found) {pending=voiceCandidate; sessionUsed=true;}
+        voiceCandidate=null; save();
+        if (!sessionUsed && page.present===false) {
+          needsRead=false; recovering=null; stage.removeAttribute('data-recovering'); composer.sync(); return;
+        }
+      }
       if (page.present === false) {
         restoreDraft(retryDraft); reset({unavailable:true}); return;
       }
@@ -249,6 +278,11 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
     }
   }
 
+  function visibleContext() {
+    const observed=observation();
+    if (observed.round === forgottenRound) {observed.round=null; observed.windows=0;}
+    return {topic,view,focus,...observed};
+  }
   function ask(preset = null) {
     if (!online || busy() || leaving) return;
     const draft = preset === null ? composer.draft() : null;
@@ -281,11 +315,10 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
       if (attached) {
         r = await follow({session, turn:key, offset:attached.offset}, receive, signal);
       } else {
-        const observed = observation();
-        if (observed.round === forgottenRound) { observed.round = null; observed.windows = 0; }
-        r = await stream({turn:key, session, language, ...(history ? {resumable:true} : {}), text, topic, view, focus, ...observed}, receive, signal);
+        r = await stream({turn:key, session, language, ...(history ? {resumable:true} : {}), text, ...visibleContext()}, receive, signal);
       }
       if (current !== turn || !reply.group.isConnected) return;
+      composer.checkPlayback(r.speech_queued===true);
       rememberReply(r, atView);
       reply.setLanguage(r.lang === 'en');
       const paged = !!pages && Number.isSafeInteger(r.history_seq);

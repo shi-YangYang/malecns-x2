@@ -56,3 +56,11 @@ def resume(server, body):
 
 def connect(server, body):
     return 202, server.app.ensure_target()
+
+
+def display_connect(server, body):
+    """Open only the shared production link. Display credentials cannot submit or accept a move."""
+    if body or (server.app.environment, server.app.mode) != ("production", "real"):
+        raise ValueError("仅限展台连接，不接受动作参数")
+    link = server.app.ensure_target()
+    return 202, {"status": link["status"], "retry_after_ms": link["retry_after_ms"]}

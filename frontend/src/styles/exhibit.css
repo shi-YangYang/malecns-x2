@@ -654,8 +654,8 @@ body[data-camera-kind=real] .standby-specimen{display:none}
 
 /* A real X2 move has one deliberate decision; time running out is never a decision to move. */
 #agentSuggestion:not([open]){display:none}
-#agentSuggestion[open]{display:block;position:fixed;inset:0;margin:auto;width:min(420px,calc(100vw - 32px));height:fit-content;max-height:92dvh;padding:0;border:1px solid #5795b8;border-radius:18px;background:#101e30;color:#effaff;box-shadow:0 22px 80px #020815b3}
-#agentSuggestion::backdrop{background:#05101fba;backdrop-filter:blur(5px)}
+#agentSuggestion[open]{display:block;position:fixed;inset:0;margin:auto;min-width:0;min-height:0;width:min(420px,calc(100vw - 32px));height:fit-content;max-height:calc(100dvh - 24px);overflow:auto;backdrop-filter:none;padding:0;border:1px solid #5795b8;border-radius:18px;background:#101e30;color:#effaff;box-shadow:0 22px 80px #020815b3}
+#agentSuggestion::backdrop{background:#05101f68}
 .motion-approval section{padding:clamp(20px,5vw,32px);margin:0}
 .motion-approval .approval-kicker{font-size:.86rem;font-weight:700;color:#7bdde8;letter-spacing:.08em;margin:0 0 .6rem}
 .motion-approval h2{font-size:clamp(1.45rem,4vw,2rem);color:#f1f8ff;margin:0 0 .55rem}
@@ -695,3 +695,37 @@ html[data-wall] .brain-tools{visibility:hidden}
 html[data-wall] :is(.screen-nav,.scene-caption .rotate-hint,#agentReset,#agentForm,.welcome-prompts){display:none}
 html[data-wall] .voice-card{grid-template-rows:auto minmax(0,1fr)}
 html[data-wall] body{cursor:none}
+
+/* Touch users compose against their actual draft, never behind the keyboard. */
+.agent-composer {grid-template-columns:minmax(0,1fr) auto auto;}
+.agent-composer .composer-send {grid-column:3;}
+.agent-composer .composer-keyboard {grid-area:2/2;place-self:center;display:grid;place-items:center;width:44px;height:44px;border:0;margin:0;padding:0;border-radius:50%;background:transparent;color:#a9d9ee;}
+.agent-composer .composer-keyboard {box-shadow:none;}
+.composer-keyboard:focus:not(:focus-visible) {outline:none;}
+.agent-composer .composer-keyboard:focus-visible {outline:2px solid var(--ion);outline-offset:-4px;border-radius:7px;}
+.composer-keyboard .icon {width:21px;height:21px;}
+.touch-keyboard {
+  position:fixed;z-index:15;box-sizing:border-box;
+  width:var(--keyboard-width,min(44rem,94vw));height:clamp(218px,29dvh,268px);max-height:var(--keyboard-room,96dvh);
+  left:var(--keyboard-x,12px);bottom:var(--keyboard-bottom,12px);display:grid;
+  grid-template-rows:0 minmax(0,1fr);gap:6px;margin:0;padding:8px;
+  border:1px solid #52758b;border-radius:14px;background:#102336;color:var(--ink);
+  box-shadow:0 12px 36px #02081399,0 2px 6px #02081366;
+}
+/* Pico normally inserts a spinner as an extra grid item for aria-busy. */
+#chatKeyboard[aria-busy="true"]::before {display:none;content:none;}
+.touch-keyboard[data-pinyin] {grid-template-rows:38px minmax(0,1fr);}
+.touch-key-grid {grid-area:2/1;display:grid;grid-template-rows:repeat(4,minmax(0,1fr));gap:4px;min-height:0;}
+.touch-key-row,.touch-options,.touch-choices {display:flex;align-items:stretch;justify-content:center;gap:clamp(2px,.55vw,7px);min-width:0;}
+.touch-keyboard button {flex:1;min-width:0;max-width:80px;min-height:0;margin:0;padding:0 .05em;border:1px solid #40617b;border-radius:7px;background:#21394e;color:var(--ink);line-height:1.1;touch-action:manipulation;}
+.touch-keyboard button:active {background:#286078;color:#fff;}
+.touch-actions button {max-width:none;background:#183043;}
+.touch-actions .touch-done {background:#16536a;}
+.touch-choices {grid-area:1/1;min-height:38px;align-items:center;justify-content:flex-start;}
+.touch-preedit {flex:0 1 auto;max-width:22%;overflow:hidden;text-overflow:ellipsis;color:#99ebf2;}
+.touch-options {flex:1;justify-content:flex-start;overflow-x:auto;}
+.touch-options button {flex:0 0 auto;min-width:2.4em;max-width:none;white-space:nowrap;touch-action:pan-x;padding:.25em;min-height:36px;}
+@media(max-height:500px){.touch-keyboard {height:min(55dvh,218px);}}
+
+.touch-paging {display:flex;flex:none;gap:3px;}
+.touch-paging .touch-nav {flex:none;min-width:30px;height:36px;}

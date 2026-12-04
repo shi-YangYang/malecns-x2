@@ -23,6 +23,18 @@ class AgentMoves(unittest.TestCase):
             answer=agent.reply({"text":"原地向左转 90 度"},{"catalog":MENU},microphone=True)
         self.assertEqual(answer["suggest"],"left")
 
+    def test_turn_forms_use_confirmation_intent_even_with_the_cloud_enabled(self):
+        from unittest.mock import patch
+        agent=VisitorAgent("/nonexistent/fixture.env");agent.cloud=True
+        with patch.object(agent,"_completion",side_effect=AssertionError("turn was sent to planner")):
+            for text,cue in (("点点，请转向右边。","right"),("往左边转一下","left"),("向右旋转90度","right"),("往左拐","left"),("點點，請原地向右轉九十度","right"),
+                             ("Pip, turn to the left","left")):
+                for spoken in (False,True):
+                    with self.subTest(text=text,spoken=spoken):
+                        self.assertEqual(agent.reply({"text":text},{"catalog":MENU},microphone=spoken)["suggest"],cue)
+            ask=agent.reply({"text":"帮我转个向"},{"catalog":MENU})
+            self.assertIn("左转",ask["text"]);self.assertNotIn("suggest",ask)
+
     def job(self,cue):
         return AgentDrive("test","private",cue,109.,Event(),sent_at=100.)
 

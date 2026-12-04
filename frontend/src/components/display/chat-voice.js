@@ -1,29 +1,33 @@
+import { message } from '../shared/message.js';
 import { getLocale, t } from '../../shared/locale.js';
 
 // A grant is one utterance on X2 (never the browser). A continuation is not a grant.
-export function bindChatVoice(button, request, changed) {
+export function bindChatVoice(button, request, changed, {context, admitted, ended}) {
   if (!button || !request) return null;
   const dialog=document.getElementById('voiceCapture'), cancel=document.getElementById('voiceCaptureCancel');
   const title=document.getElementById('voiceCaptureTitle'), hint=document.getElementById('voiceCaptureHint');
-  const states = {idle:'语音提问', offline:'语音未连接', occupied:'语音使用中', starting:'正在唤醒',
-    listening:'正在聆听', thinking:'点点在想', speaking:'点点在说'};
+  const phases = {listening:'聆听中', thinking:'思考中', speaking:'回答中'};
   let leaving=false, online=false, busy=false, state='offline', owner=null, previous=null;
   let version=0, timer=0, check=0;
+  let playback=false;
   const active=()=>owner!==null;
+  const locked=()=>active() || state==='occupied' || playback;
   const capturing=()=>active() && (state==='starting' || state==='listening');
   const send=(op,id,keep=false)=>request({op,...(id?{id}:{}),
-    ...(op==='prepare' && previous ? {previous}:{}),...(op==='start'?{language:getLocale()}:{})},keep);
+    ...(op==='prepare' && previous ? {previous}:{}),...(op==='start'?{language:getLocale(),...(owner?.chat?{chat:owner.chat}:{})}:{})},keep);
   function paint() {
-    const label=t(states[state] || states.offline);
+    // Being offline, blocked by typing, or playing a *text* reply is not a voice turn.
+    const label=t(active() && phases[state] || '语音提问');
     const text=button.querySelector('span');
     if (text.textContent!==label) text.textContent=label;
     button.title=label; button.setAttribute('aria-label',label);
     button.setAttribute('aria-pressed',String(capturing()));
-    button.disabled=!online || (active()?!capturing():(busy || state!=='idle'));
+    button.disabled=!online || (active()?!capturing():(busy || locked() || state!=='idle'));
     if (capturing()) {
       dialog.dataset.state=state;
       const help=t(state==='starting'?'等点点应声后再说话':'说完稍停，麦克风会自动关闭');
-      if (title.textContent!==label) title.textContent=label;
+      const heading=state==='starting'?t('正在唤醒'):label;
+      if (title.textContent!==heading) title.textContent=heading;
       if (hint.textContent!==help) hint.textContent=help;
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) dialog.close();
@@ -33,7 +37,9 @@ export function bindChatVoice(button, request, changed) {
     if (online && !document.hidden) timer=setTimeout(poll,ms);
   }
   function finish(next, continuation=null) {
+    const closing=owner;
     ++version; ++check; owner=null; previous=continuation; state=next;
+    if (closing?.chat) ended(closing.chat.turn);
     paint(); changed(); later(next==='idle'?3000:0);
   }
   function stop() {
@@ -50,13 +56,21 @@ export function bindChatVoice(button, request, changed) {
     old.cancelling=true; ++check; clearTimeout(timer);
     try {
       const r=await send('cancel',old.id);
-      if (epoch===version) {old.cancelling=false; old.confirmed=true; accept(r.state);}
+      if (epoch===version) {old.cancelling=false; old.confirmed=true; accept(r);}
     } catch {if (epoch===version) stop();}
   }
-  function accept(next) {
+  function accept(result) {
+    const next=result.state;
+    // Terminal receipts also carry the handle: a short reply may finish between two polls.
+    if (owner?.chat && result.turn===owner.chat.turn && !owner.seen) {
+      owner.seen=true; admitted(result.turn);
+    }
     if (['starting','listening','thinking','speaking'].includes(next)) {
       state=next; paint(); later(capturing()?240:500);
-    } else if (next==='finished') finish('idle',owner?.id);
+    } else if (next==='finished') {
+      if (owner?.chat && !owner.seen) message.info(t('没有收到可显示的提问，请再点一次麦克风。'),{key:'chat-voice'});
+      finish('idle',owner?.id);
+    }
     else finish(['idle','occupied'].includes(next)?next:'offline');
   }
   async function poll() {
@@ -66,11 +80,17 @@ export function bindChatVoice(button, request, changed) {
     try {
       const r=await send(old?'renew':'status',old?.id);
       if (epoch!==version || seq!==check) return;
-      if (old) accept(r.state);
-      else {state=['idle','occupied'].includes(r.state)?r.state:'offline'; paint(); later(4000);}
+      if (old) accept(r);
+      else {
+        const was=locked();
+        playback=r.speaking===true;
+        state=['idle','occupied'].includes(r.state)?r.state:'offline';
+        paint(); if (was!==locked()) changed(); later(locked()?450:4000);
+      }
     } catch {
       if (epoch!==version || seq!==check) return;
-      if (old) stop(); else {state='offline';paint();later(4000);}
+      if (old) stop();
+      else {state='offline';paint();changed();later(playback?700:4000);}
     }
   }
   async function toggle() {
@@ -80,12 +100,12 @@ export function bindChatVoice(button, request, changed) {
     clearTimeout(timer);state='starting';paint();changed();
     try {
       const r=await send('prepare');
-      if (r.state!=='reserved' || !r.id) {if (epoch===version) accept(r.state);return;}
+      if (r.state!=='reserved' || !r.id) {if (epoch===version) accept(r);return;}
       if (epoch!==version || document.hidden) {void send('stop',r.id,true).catch(()=>{});return;}
-      own.id=r.id; previous=null;
+      own.id=r.id; own.chat=context(); previous=null;
       const result=await send('start',r.id);
       if (epoch!==version || own.cancelling) return;
-      own.confirmed=true;accept(result.state);
+      own.confirmed=true;accept(result);
     } catch {if (epoch===version) stop();}
   }
   function sync(on,blocked) {
@@ -100,5 +120,11 @@ export function bindChatVoice(button, request, changed) {
   window.addEventListener('pagehide',()=>{leaving=true;online=false;stop();});
   document.addEventListener('visibilitychange',()=>{if (document.hidden) stop(); else later(0);});
   window.addEventListener('exhibit:language',paint);
-  return {sync,active,stop};
+  return {sync,locked,stop,
+    checkPlayback(queued) {
+      if (active() || !online) return;
+      if (queued) playback=true;
+      paint(); changed(); later(0);
+    },
+  };
 }

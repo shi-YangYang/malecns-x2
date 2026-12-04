@@ -1,5 +1,6 @@
 // Runs in a real browser with the production markup, composer, feed and stream decoder.
 // Manually settled replies let each check choose the exact order of input and network events.
+import {bindConfirmation} from '/static/components/control/agent-confirm.js';
 import {bindAgentChat} from '/static/components/display/agent-chat.js';
 import {createActivityFeed} from '/static/components/display/activity-feed.js';
 import {consumeAgentStream} from '/static/api/agent-stream.js';
@@ -68,9 +69,9 @@ await scenario('one utterance dismisses the overlay without cancelling the answe
   const mic=document.getElementById('agentVoice'),dialog=document.getElementById('voiceCapture');
   await wait(1);mic.click();await wait(1);
   check(dialog.matches(':modal') && dialog.dataset.state==='listening','mic is not in the top layer');
-  await wait(255);check(!dialog.open && mic.disabled && f.reset.disabled,'thinking reopened a control');
-  mic.click();await wait(510);check(!dialog.open && mic.disabled,'microphone unlocked during playback');
-  await wait(510);check(!dialog.open && !mic.disabled && !f.reset.disabled,'mic did not unlock after playback');
+  await wait(255);check(!dialog.open && mic.disabled && f.reset.disabled && f.input.disabled,'thinking reopened a control');
+  mic.click();await wait(510);check(!dialog.open && mic.disabled && f.input.disabled,'composer unlocked during playback');
+  await wait(510);check(!dialog.open && !mic.disabled && !f.reset.disabled && !f.input.disabled,'mic did not unlock after playback');
   check(singleOps.filter(x=>x.op==='start').length===1 && !singleOps.some(x=>['stop','cancel'].includes(x.op)),'auto-dismiss cancelled or restarted the turn');
   mic.click();await wait(1);
   check(dialog.open && singleOps.filter(x=>x.op==='prepare').at(-1).previous==='c'.repeat(32),'follow-up did not require a new explicit tap');
@@ -99,7 +100,7 @@ await scenario('starters with focus, draft and IME', async f => {
 
 await scenario('thinking and streaming own the controls', async f => {
   f.ask('第一条');
-  check(f.reset.disabled && f.send.disabled && !f.input.disabled, 'controls not locked before the first frame');
+  check(f.reset.disabled && f.send.disabled && f.input.disabled, 'controls not locked before the first frame');
   f.calls[0].frame({type:'status', state:'working'});
   f.calls[0].frame({type:'delta', text:'半个回答'});
   f.edit('下一条草稿'); f.client.sync(true);
@@ -219,6 +220,81 @@ await scenario('reading past three minutes preserves the conversation and draft'
     f.reset.click();
     check(!f.chat.childElementCount && f.retired.length === 1, 'explicit reset did not clear both turns');
   } finally { Date.now = clock; window.setTimeout = schedule; }
+});
+
+await scenario('touch-only pinyin, candidate selection, English input and native input lock', async f=>{
+  const tap=el=>el.dispatchEvent(new PointerEvent('pointerup',{pointerType:'touch',bubbles:true}));
+  const commands=()=>[...document.querySelectorAll('#chatKeyboard button')];
+  const hit=text=>{const b=commands().find(b=>b.textContent===text);check(b,'missing key '+text);b.click();};
+  const layout=()=>['.watch-layout','#atlas','.agent-composer'].map(sel=>{
+    const {x,y,width,height}=document.querySelector(sel).getBoundingClientRect();return [x,y,width,height];
+  });
+  const before=JSON.stringify(layout());
+  tap(f.input);
+  check(JSON.stringify(layout())===before,'floating keyboard displaced the exhibit');
+  const rect=el=>el.getBoundingClientRect(), kb=rect(document.querySelector('#chatKeyboard')), composer=rect(f.input.parentElement);
+  check(kb.right<=composer.left || kb.bottom<=composer.top,'floating keyboard covers the composer');
+  const keyY=()=>rect(commands().find(b=>b.textContent==='a')).y, y=keyY();
+  check(!document.querySelector('#chatKeyboard').hidden && f.input.inputMode==='none','touch did not open the exhibit keyboard');
+  const {loadPinyin}=await import('/static/components/display/pinyin-decoder.js');await loadPinyin();
+  for(const c of 'nihao')hit(c);
+  check(keyY()===y,'pinyin candidates moved the keys under the finger');
+  check(f.input.value==='' && f.send.disabled,'uncommitted pinyin was sent');
+  hit('你好');check(f.input.value==='你好','Chinese candidate not inserted');
+  for(const c of 'wojintianxiangqugongyuan')hit(c);
+  hit('我今天想去公园');check(f.input.value==='你好我今天想去公园','full sentence did not commit in one tap');
+  hit('ABC');hit('x');hit('123');hit('2');hit('⌫');hit('2');hit('收起');
+  check(f.input.value==='你好我今天想去公园x2' && document.querySelector('#chatKeyboard').hidden,'English, digits or close lost draft');
+  f.form.requestSubmit();tap(f.input);
+  check(f.input.disabled && document.querySelector('#agentKeyboard').disabled && document.querySelector('#chatKeyboard').hidden,'keyboard reopened during reply');
+  await f.finish(0);check(!f.input.disabled,'terminal reply did not unlock typing');
+});
+
+let speaking=false;
+await scenario('typed reply stays locked after its last token until speech playback ends',async f=>{
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));await wait(1);
+  f.ask('你好');speaking=true;await f.finish(0,{speech_queued:true});
+  check(f.input.disabled,'done frame released input before speaker status');
+  check(document.querySelector('#agentVoice span').textContent==='语音提问','text reply mislabeled as voice');
+  await wait(1);check(f.input.disabled && f.reset.disabled,'speaker busy but draft was editable');
+  speaking=false;await wait(470);check(!f.input.disabled && !f.reset.disabled,'playback end did not release input');
+},{voiceRequest:async()=>({state:speaking?'occupied':'idle',speaking})});
+
+let handle=null, attached=0;
+const speechRow=()=>({seq:1,turn:handle.turn,question:'点点，请转向右边。',reply:{lang:'zh',text:'请到控制屏确认。'}});
+window.history.replaceState({},'');
+await scenario('fast spoken turn is restored into the same chat without a second submit',async f=>{
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));await wait(1);
+  document.getElementById('agentVoice').click();await wait(1);await wait(255);
+  check(f.calls.length===0 && attached===0 && f.chat.childElementCount===1,'spoken turn duplicated or submitted again');
+  check(f.chat.innerText.includes('点点，请转向右边。') && f.chat.innerText.includes('请到控制屏确认。'),'spoken transcript or answer is missing');
+  f.ask('那左边呢');check(f.calls[0].req.session===handle.session,'typed follow-up lost voice context');await f.finish(0);
+},{voiceRequest:async ({op,chat})=>{
+  if(op==='prepare')return {state:'reserved',id:'a'.repeat(32)};
+  if(op==='start'){handle=chat;return {state:'listening'};}
+  return op==='renew'?{state:'finished',turn:handle.turn}:{state:'idle'};
+},history:async()=>({present:true,active:null,items:handle?[speechRow()]:[],newer:false,older:false}),
+follow:async()=>{attached++;throw Error('completed turn should not restart');}});
+
+await scenario('touch display confirms in-place, never on render, expiry or an old press',async ()=>{
+  const modal=document.getElementById('agentSuggestion'), yes=document.getElementById('acceptSuggestion'), posts=[];
+  const state={session:'s',catalog:[{key:'right',label:'右转'}],suggestion:{id:'t',cue:'right',expires:Date.now()/1000+60}};
+  const view=bindConfirmation({post:async(route,body)=>posts.push([route,body]),onError:()=>{}});
+  view.sync(state,true);
+  check(modal.open && modal.textContent.includes('右转') && !posts.length,'missing local modal or auto accepted');
+  const r=modal.getBoundingClientRect();check(r.width<=420 && r.height<innerHeight,'dialog expanded to viewport');
+  yes.click();check(!posts.length,'render or synthetic click confirmed');
+  yes.dispatchEvent(new PointerEvent('pointerdown'));
+  state.suggestion={...state.suggestion,id:'replacement'};view.sync(state,true);yes.click();
+  check(!posts.length,'replaced ticket accepted by old press');
+  document.getElementById('skipSuggestion').click();
+  check(!modal.open && posts.length===1 && posts[0][0]==='agent/dismiss','cancel sent motion');
+  state.suggestion={...state.suggestion,id:'expired',expires:Date.now()/1000-1};
+  view.sync(state,true);check(!modal.open && posts.length===1,'expired offer started');
+  state.suggestion={id:'live',cue:'right',expires:Date.now()/1000+60};view.sync(state,true);
+  yes.dispatchEvent(new PointerEvent('pointerdown'));yes.click();yes.click();
+  check(!modal.open && posts.length===2 && posts[1][0]==='agent/accept' && posts[1][1].id==='live',
+        'explicit confirmation must submit its ticket exactly once');
 });
 
 const result = document.createElement('script');

@@ -44,10 +44,11 @@ let state,
   atlas = null,
   source = null;
 const cockpit = setupCockpit(postPanelInput,render);
-const connector =
-  $('baseActions') &&
-  panelConnection(
-    () => post('connect'),
+// Direct entry on the touch display also needs a link to offer confirmations.
+// The passive wall never starts or retries a robot connection.
+const linkRoute = $('baseActions') ? 'connect' : !wall && $('agentForm') ? 'agent/connect' : null;
+const connector = linkRoute && panelConnection(
+    () => post(linkRoute),
     () =>
       state?.environment === 'production' &&
       connected &&
@@ -151,10 +152,10 @@ const driveTransport = {
   },
   renewMs: 150,
 };
-const approval = bindConfirmation({
+const approval = !wall ? bindConfirmation({
   post,
   onError: (e) => message.error(e.message, { key: 'action' }),
-});
+}) : null;
 // The service keeps the last result for its journal. A fresh visitor only joins
 // a live round; a spectator who saw that round can keep reading its outcome.
 function adoptSnapshot(s) {
@@ -207,7 +208,7 @@ function render() {
   cockpit?.sync(state, connected, locks.face);
   connector?.sync(ready);
   agentChat?.sync(connected);
-  approval?.sync(state, connected && !unavailable && !locked);
+  approval?.sync(state, !unavailable && !locked);
 }
 function apply(ev) {
   if (ev.instance !== state.instance) {

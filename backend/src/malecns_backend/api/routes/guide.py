@@ -2,7 +2,7 @@
 from contextlib import nullcontext
 import re
 
-from ...chat_context import ContextStale
+from ...chat_context import ContextBusy, ContextStale
 from ...chat_history import TurnFailure
 from malecns_lab.exhibit.agent import command_label, confirmation, requested_action
 from malecns_lab.exhibit.agent_policy import choose, normal, remember_turn
@@ -20,7 +20,11 @@ def reset_context(server, body):
 
 def voice_input(server, body):
     dialogue = getattr(server, "voice_input", None)
-    return 200, dialogue.command(body) if dialogue is not None else {"state":"offline"}
+    result = dialogue.command(body) if dialogue is not None else {"state":"offline"}
+    # Output is independent of mic availability. No grant or subscription is created by a read.
+    if body.get("op") == "status" and (voice := getattr(server, "voice", None)) and voice.busy():
+        result = {**result, "speaking":True}
+    return 200, result
 
 
 def history(server, body):
@@ -40,9 +44,13 @@ def chat(server, body, *, emit=None, transient=False, voice_ticket=None, spoken=
     resumable = body.get("resumable") is True
     if resumable and (not contexts or not emit or not body.get("turn")):
         raise ValueError("无效的上下文请求")
+    voice = getattr(server, "voice", None)
+    if resumable and spoken is None and voice_ticket is None:
+        mic = getattr(server, "voice_input", None)
+        if (voice and voice.busy()) or (mic and mic.command({"op":"status"})["state"] == "occupied"):
+            raise ContextBusy("正在回答上一条消息")
     ticket = contexts.begin(body["session"], turn=body.get("turn") if resumable else None,
                             question=body.get("text"), transient=transient) if contexts else None
-    voice = getattr(server, "voice", None)
     if voice and voice_ticket is None:
         voice_ticket = voice.begin(body.get("session"), thinking=True)
     queued_speech = False
@@ -84,6 +92,8 @@ def chat(server, body, *, emit=None, transient=False, voice_ticket=None, spoken=
                 if server.app.mode == "dev": voice.cue(voice_ticket, spoken_face)
             else:
                 queued_speech = voice.say(voice_ticket, answer["text"])
+                if queued_speech is True:
+                    answer["speech_queued"] = True  # Live receipt, not part of replayable history.
         return 200, answer
     except (ProviderError, TurnFailure) as exc:
         failure = exc.code
@@ -133,6 +143,20 @@ def _perform_intent(app, state, body, answer, emit, spoken):
         label = command_label(target, lang)
         answer["text"] = choose(lang,f"已请求「{label}」。",f"Requested: {label}.")
     except Unavailable:
+        if cue in ("left", "right"):
+            current = app.snapshot()
+            status = current.get("target_status")
+            if status != "ready" or not current.get("session"):
+                device = choose(lang, "机器人", "the robot") if current.get("mode") == "real" else choose(lang, "仿真", "the simulator")
+                why = choose(lang, f"{device}尚未就绪，等连接就绪后再试。", f"Wait for {device} to connect and become ready.")
+            elif current.get("face_busy") or (current.get("current") or {}).get("phase") in {"stimulus", "decoded", "sent", "measured", "stopping"}:
+                why = choose(lang, "当前互动还没结束，请稍后再试。", "An interaction is still in progress. Try again when it finishes.")
+            else:
+                why = choose(lang, "现场控制状态已变化，请查看控制页后再试。", "The control state changed. Check the control screen and try again.")
+            label = command_label(cue, lang)
+            answer["text"] = choose(lang, f"我听懂了，是「{label}」。{why}这次没有发出动作。",
+                                    f"You asked for “{label}”. {why} No motion was sent.")
+            return
         answer["text"] = (confirmation(target,lang,False) if spoken is None else
                           choose(lang,"这次指令未获确认，不会自动重试。","This request was not confirmed and won’t be retried."))
 
@@ -147,4 +171,6 @@ def accept(server, body):
 
 
 def dismiss(server, body):
+    if set(body) != {"id"}:
+        raise ValueError("无效的取消请求")
     return 200, {"dismissed": server.app.dismiss_suggestion(body.get("id"))}
