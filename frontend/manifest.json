@@ -18,6 +18,7 @@
     "components/display/activity-feed.js",
     "components/display/agent-chat.js",
     "components/display/chat-history.js",
+    "components/display/chat-voice.js",
     "components/display/projection.js",
     "components/shared/credits-dialog.js",
     "components/shared/icons.js",

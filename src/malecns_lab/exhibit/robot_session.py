@@ -12,6 +12,11 @@ from .handoff import ACK_WINDOW, FRESH, HANDSET_TAKEOVER, STILL_FOR, WALK_ENTRY_
 from .joystick import BodyTravel, DriveStick
 
 
+# The observed native walk -> stand transition lasted 2.99 s. Allow one bounded
+# low-stick bridge for a fresh hold; never extend normal cold-start or ownership deadlines.
+REPRESS_WINDOW = 3.5 + WALK_ENTRY_WINDOW
+
+
 def chest_forward_xy(attitude):
     # Commissioned leg_odom / lidar_imu_chest_front, NOT the simulator FLU frame.
     # Sensor -Z points forward; its horizontal projection agrees with the
@@ -85,6 +90,7 @@ class RobotSession:
         self.press_generation = None
         self.walk_ticket=None
         self.panel_epoch=None  # only after our own acknowledged preset or ordinary release
+        self.last_release=None  # same session / handset, never a runnable request
         self.warm_start=False
         self.reported_ready=False;self.reported_generation=None
 
@@ -219,6 +225,11 @@ class RobotSession:
             if axis is None: return 0.
             return sum((v-p)*a for v,p,a in zip(pose[4],xy0,axis))
         frame=self.link.mc[0]; first=self.clock(); limit=first+ACK_WINDOW
+        released,self.last_release=self.last_release,None
+        repeat=(self.panel_input() and released is not None and released[:2]==(self.epoch,self.press_generation)
+                and 0 <= first-released[2] <= REPRESS_WINDOW and self.link.owns())
+        return_seen=False; last_bridge_frame=None
+        entry_until=first+WALK_ENTRY_WINDOW
         offered_during_playback=self.panel_input() and self.link.mc[1].motion_status.player_state.value in (1,2)
         end=None; measured=False; saw_entry=False; sent=0; zero_sent=False
         if self.end(): raise InterruptedError()
@@ -262,7 +273,11 @@ class RobotSession:
                 if stick.straight and heading_tripped(yaw):
                     self.reject("检测到偏航，已停止发送速度")
                 if self.gate=="drive_start":
-                    if self.clock()-first >= WALK_ENTRY_WINDOW:
+                    returning = repeat and not saw_entry and self.link.returning_to_stand()
+                    if returning and not return_seen:
+                        return_seen=True
+                        entry_until=first+REPRESS_WINDOW
+                    if self.clock() >= entry_until:
                         if self.panel_input() and not self.link.moving_confirmed():
                             return result("not_started","运控未确认起步。",end="no_gait")
                         self.reject("未在起步时限内确认持续行走，本轮已结束")
@@ -273,6 +288,15 @@ class RobotSession:
                         # Native LOCOMOTION is already running. It needs this same
                         # held input to survive until the slower FSM reports MOVING.
                         saw_entry=True
+                    elif (return_seen and not saw_entry and
+                          (returning or self.link.standing_confirmed())):
+                        # Same source has ACKed the *new* first velocity. Renew only
+                        # the entry deflection on fresh MC frames and a still-live grip.
+                        if not returning:
+                            entry_until=min(entry_until,self.clock()+WALK_ENTRY_WINDOW)
+                        if self.link.mc[0]==last_bridge_frame:
+                            self.tick();continue
+                        last_bridge_frame=self.link.mc[0]
                     elif saw_entry:
                         self.reject("机器人已退出起步状态，本轮不再续发")
                     else:
@@ -307,7 +331,9 @@ class RobotSession:
         # stop using independent fresh samples; no branch here can re-arm the grip.
         if self.venue and end=="release":
             self.check_handset()
-            if zero_sent: self.panel_epoch=(self.epoch,self.press_generation)
+            if zero_sent:
+                self.panel_epoch=(self.epoch,self.press_generation)
+                self.last_release=(*self.panel_epoch,self.clock())
             return result("released","方向输入已结束。",end="release",measured=measured)
         stopped_at=self.clock(); stop=_StopObservation(stopped_at+8.,STILL_FOR)
         if end==stalled:
@@ -432,6 +458,7 @@ class RobotSession:
         d,case=read_robot_decision(self.root,rid)
         self.case=case
         key=d["decoded"]
+        if key not in DIRECTIONS: self.last_release=None
         self.permit=DrivePermit(case,rid) if key in DIRECTIONS else None
         self.gate="preset" if key in PRESETS and not self.venue else "standby"
         self.warm_start=bool(self.permit and self._warm_allowed() and self.walk_ticket[0]==rid)

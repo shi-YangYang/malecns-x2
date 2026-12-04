@@ -37,7 +37,13 @@ A Mac can run both pages. To see the X2 move in the official MuJoCo simulator, u
 
 ### Start with speech (optional)
 
-The six clips for wake-up, head touch and the four expressions ship with the repository. To have Pip read **new chat replies** in the selected cartoon-boy voice (B), run this once:
+**At the venue:** X2 reads replies in its factory voice. Tap **Talk to Pip** in the touchscreen chat, wait for Pip’s greeting and ask your question. No wake word is needed. Until you tap, the exhibit neither subscribes to X2’s microphone nor runs speech recognition. Whisper transcribes locally; the exhibit’s agent answers. No wake model, voice pack or `voice:setup` is needed. Use the [venue template](assets/voice/dialogue.venue.example.json) for `dialogue.json`, enable `voice_enabled` on the paired PC2 receiver, then run:
+
+```sh
+VENUE_VOICE_BUNDLE=/absolute/path/to/asr-bundle npm run prod
+```
+
+**Development preview:** Without an X2, you can preview the six bundled clips. To read new replies locally in the cartoon-boy voice (B), run this once:
 
 ```sh
 npm run voice:setup
@@ -51,8 +57,8 @@ On the development machine, use the following command **instead of** `npm run de
 X2_VOICE_PREVIEW=1 npm run dev
 ```
 
-To ask questions by voice, see the [voice chat setup guide (Chinese)](specs/spec-001-arcade-exhibit/spec.md#点点的语音对话). The wake phrase is **“你好点点”** (“Hello, Pip”). The X2 microphone and speaker still need an on-site test.
+One tap records one question. The microphone overlay closes as soon as you finish speaking. To ask a follow-up, wait for Pip to finish the reply and tap again. You can cancel while listening; silence, leaving the page, or disconnecting also closes the microphone. See the [voice setup guide (Chinese)](specs/spec-001-arcade-exhibit/spec.md#点点的语音对话).
 
 ## Talk to Pip
 
-Type “Open DNd01” on the touchscreen’s brain page to try a command without a cloud model. For open-ended questions, run `cp -n .env.example .env`, enter the full Chat Completions endpoint, model name and API key using the [configuration template](.env.example), then start the service. When Pip suggests moving the physical robot, the player has 60 seconds to confirm on the control screen before the request expires.
+Type “Open DNd01” on the touchscreen’s brain page to try a command without a cloud model. For open-ended questions, run `cp -n .env.example .env`, enter the full Chat Completions endpoint, model name and API key using the [configuration template](.env.example), then start the service. Whether you type or tap **Talk to Pip**, walking and turning require you to select **Run** on the control screen. Cancel or let 60 seconds pass and the robot stays put. Voice commands for gestures and expressions run directly; typed requests still need confirmation. Walking is a short two-second move, not a measured distance. Turns target a quarter turn using odometry.

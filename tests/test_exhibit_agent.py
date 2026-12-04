@@ -98,7 +98,7 @@ class Confirmation(unittest.TestCase):
         self.app.offer_suggestion(cue,self.app.seq)
         return self.app.snapshot()["suggestion"]["id"]
 
-    def test_chat_cannot_press_and_confirmation_uses_existing_grip(self):
+    def test_text_cannot_impersonate_voice_and_only_control_can_confirm(self):
         self.app.mode="real"; self.app.environment="commissioning"
         with patch.object(self.app,"_robot_frame",return_value={"ready":True,"handset_generation":1}), patch.dict("os.environ",{},clear=True),serving(Server(0,self.app)) as port:
             def call(path,key=None,**data):
@@ -110,7 +110,7 @@ class Confirmation(unittest.TestCase):
             display=call("/api/state?view=display")[1]["token"]
             control=call("/api/state")[1]["token"]
             self.assertNotEqual(display,control)
-            self.assertIn("60 秒",call("/api/agent/chat",display,text="让机器人前进",turn="a"*32)[1]["text"])
+            self.assertIn("60 秒",call("/api/agent/chat",display,text="让机器人前进",spoken=True,channel="voice",turn="a"*32)[1]["text"])
             ttl=self.app.suggestion_until-time.monotonic()
             self.assertGreater(ttl,59);self.assertLessEqual(ttl,60)
             ticket=self.app.snapshot()["suggestion"]["id"]
@@ -119,31 +119,34 @@ class Confirmation(unittest.TestCase):
             self.assertIsNone(self.app.active)
             self.assertEqual(list((self.app.simroot/"requests").iterdir()),[])
             self.assertEqual(call("/api/cue",control,id=self.rid,cue="forward",suggestion=ticket)[0],400)
-            # Confirmation is bound to the same live session as a physical keypress.
-            self.assertEqual(call("/api/press",control,**body)[0],409)
+            self.assertEqual(call("/api/press",control,session="a",**body)[0],400)
+            self.assertEqual(call("/api/agent/accept",display,id=ticket,session="a")[0],403)
+            self.assertEqual(call("/api/agent/accept",control,id=ticket,session="old")[0],409)
+            self.assertEqual(call("/api/agent/accept",control,id=ticket,session="a",cue="right")[0],400)
             with patch.object(LiveExhibit,"_interact"):
-                self.assertEqual(call("/api/press",control,session=self.app.snapshot()["session"],**body)[0],202)
+                code,out=call("/api/agent/accept",control,session="a",id=ticket)
+                self.assertEqual(code,200)
                 self.app.worker.join(1)
-            self.assertEqual(self.app.grip.seq,0)
-            self.assertTrue(self.app.release_drive(self.rid,self.grip))
+            self.assertGreater(self.app.grip.seq,0)
+            self.assertEqual(self.app.agent_drive.rid,out["request_id"])
+            self.assertEqual(call("/api/agent/accept",control,id=ticket,session="a")[0],409)
             self.assertIsNone(self.app.state["suggestion"])
             self.assertNotIn("让机器人前进",(self.app.output/"events.jsonl").read_text())
 
     def test_expiry_replacement_dismiss_stop_and_wrong_action(self):
         app=self.app
-        for invalidate in ("replace","dismiss","expire","stop","wrong-cue"):
+        for invalidate in ("replace","dismiss","expire","stop"):
             app.state["halted"]=False
             key=self.offer("wave")
             if invalidate=="replace":self.offer("wave")
             elif invalidate=="dismiss":self.assertTrue(app.dismiss_suggestion(key))
             elif invalidate=="expire":app.suggestion_until=time.monotonic()-1
             elif invalidate=="stop":app.stop();app.state["halted"]=False
-            cue="preset_3017_11" if invalidate=="wrong-cue" else "wave"
-            with self.assertRaises(Unavailable):app.submit(cue,self.rid,suggestion=key)
+            with self.assertRaises(Unavailable):app.accept_suggestion(key,"a")
             self.assertIsNone(app.active)
         key=self.offer("wave")
         with patch.object(threading.Thread,"start"):
-            self.assertTrue(app.submit("wave",self.rid,suggestion=key))
+            self.assertTrue(app.accept_suggestion(key,"a"))
         self.assertIsNone(app.grip);self.assertIsNone(app.state["suggestion"])
 
     def test_handset_change_and_production_catalog(self):
@@ -152,7 +155,7 @@ class Confirmation(unittest.TestCase):
         with self.assertRaises(Unavailable):self.offer("wave")
         with patch.object(app,"_robot_frame",return_value={"ready":True,"handset_generation":3}) as frame:
             key=self.offer();frame.return_value={"ready":True,"handset_generation":4}
-            with self.assertRaises(Unavailable):app.submit("forward",self.rid,grip=self.grip,suggestion=key)
+            with self.assertRaises(Unavailable):app.accept_suggestion(key,"a")
         with app.cv: app._sim_status("off")
         self.assertIsNone(app.state["suggestion"])
         self.assertIsNone(app.active)

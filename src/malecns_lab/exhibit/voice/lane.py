@@ -1,6 +1,7 @@
-"""One paired, live, bounded duplex audio stream. No utterance/file/motor protocol on this lane."""
+"""One paired, live microphone lease. Negotiated native speech carries text, never motor commands."""
 from collections import deque
 from contextlib import contextmanager
+from dataclasses import dataclass
 import secrets
 import threading
 import time
@@ -9,8 +10,21 @@ from ..pc2_wire import ident, receive, send
 from .input import read_wav
 
 HOP=2560                       # 80 ms PCM16 / 16 kHz / mono
+TEXT_LIMIT=960                  # Also fits in an 8 KiB JSON frame with escapes.
+CAPTURE_TTL=.75                # Active visitor consent, independently timed on PC2.
 MAX_IN=6*HOP
 STATES=('idle','waiting','ready','denied')
+
+
+@dataclass
+class SpeechFence:
+    """A single unqueued native utterance may end its *own* estimate on a HAL edge."""
+    origin: float
+    eligible: bool
+    wake: bool
+    confirmed: bool = False
+    play_start: float | None = None
+    play_end: float | None = None
 
 
 def send_block(sock,head,data,due):
@@ -37,8 +51,12 @@ def read_block(sock,due,limit):
 class BoardAudio:
     def __init__(self,clock=time.monotonic):
         self.lock=threading.RLock();self.clock=clock;self.active=False;self.out=None
-        self.capture=deque();self.total=0;self.gap=False;self.tapped=False;self.latched=False
+        self.capture=deque();self.total=0;self.gap=False;self.latched=False
         self.touch_at=-1e10
+        self.capture_ready=False; self.grant=self.expired_grant=self.listen_face=None; self.capture_until=0.
+        self.mic_muted_until=self.speech_until=0.
+        self.speech=None
+        self.players={}
         self.thought=None;self.thought_seen=self.thought_due=self.face_until=0.
         self.muted_thought=None
 
@@ -48,39 +66,114 @@ class BoardAudio:
             owns=not self.active
             if owns:
                 self.active=True; self.capture.clear();self.total=0;self.gap=False
-                self.tapped=self.latched=False;self.touch_at=-1e10
+                self.grant=self.expired_grant=self.listen_face=None
                 self.thought=self.muted_thought=None
         try:yield owns
         finally:
             if owns:
                 with self.lock:
-                    self.active=False;self.capture.clear();self.total=0;self.tapped=False
+                    self.active=False;self._set_grant(None)
                     self.thought=None
+                    if self.speech: self.speech.eligible=False
                     if self.out:self.out.stop()
 
-    def input(self,pcm):
+    def playback_state(self, source, state):
+        # HAL reports the active player, not necessarily the TTS request domain.
         with self.lock:
-            if not self.active:return
+            now=self.clock(); fence=self.speech
+            if state==1:
+                if fence and fence.eligible:
+                    if (source=='tts' and fence.play_start is None and not self.players.get(source,0)>now
+                            and 0 <= now-fence.origin <= 1.5):
+                        fence.play_start=now
+                    else:
+                        fence.eligible=False   # queued, repeated or overlapping player
+                self.players[source]=now+600
+                self.capture.clear();self.total=0;self.gap=True
+            elif state in (0,2):
+                if self.players.pop(source,None) is not None:
+                    self.mic_muted_until=max(self.mic_muted_until,now+.32)
+                    if fence and fence.eligible and source=='tts' and fence.play_start is not None:
+                        fence.play_end=now
+                        self._finish_observed(fence)
+
+    def _muted(self, now):
+        return now<max(self.mic_muted_until,self.speech_until) or any(t>now for t in self.players.values())
+
+    def begin_speech(self, seconds, *, wake):
+        with self.lock:
             now=self.clock()
-            if not pcm:return
+            fence=SpeechFence(max(self.speech_until,now),not self._muted(now),wake)
+            self.speech=fence
+            self.speech_until=fence.origin+seconds
+            self.capture.clear(); self.total=0; self.gap=True
+            return fence
+
+    def confirm_speech(self, fence, seconds, matched):
+        with self.lock:
+            if self.speech is not fence: return
+            self.speech_until=max(fence.origin,self.clock())+seconds
+            fence.confirmed=matched
+            self._finish_observed(fence)
+
+    def _finish_observed(self, fence):
+        if not (fence.eligible and fence.confirmed and fence.play_end is not None): return
+        # Ignore very short transitions (e.g. player startup). The fixed greeting
+        # lasts about two seconds on X2; an unrelated blip isn't its playback.
+        if fence.play_end-fence.play_start < (1.05 if fence.wake else .30): return
+        self.speech_until=fence.play_end
+        self.speech=None  # The HAL tail and any other playing sources still mute the mic.
+
+    def _set_grant(self, grant):
+        self.grant = self.listen_face = grant
+        self.capture.clear(); self.total=0; self.gap=True
+
+    def current_capture(self):
+        with self.lock:
+            if self.grant and (not self.capture_ready or self.clock() >= self.capture_until):
+                self.expired_grant=self.grant
+                self._set_grant(None)
+            return self.grant if self.active else None
+
+    def authorize(self, grant):
+        with self.lock:
+            self.current_capture()
+            if not self.active or not self.capture_ready or grant==self.expired_grant: grant=None
+            if grant!=self.grant: self._set_grant(grant)
+            if grant: self.capture_until=self.clock()+CAPTURE_TTL
+            return self.grant
+
+    def input(self,pcm,*,ticket=None):
+        with self.lock:
+            if not ticket or ticket!=self.current_capture():return
+            now=self.clock()
+            if not pcm or self._muted(now):return
             self.capture.append((now,pcm));self.total+=len(pcm)
             while self.total>MAX_IN:
                 _,old=self.capture.popleft();self.total-=len(old);self.gap=True
 
     def touch(self,kind):
+        # A touch edge is local to X2, independent of visitor microphone consent.
         with self.lock:
-            if not self.active:return
-            if kind in (0,1):self.latched=False;return
-            if kind not in (2,3,4,5,6):return
+            if kind in (0,1):self.latched=False;return False
+            if kind not in (2,3,4,5,6):return False
             t=self.clock()
-            if (not self.latched or kind in (4,5,6)) and t-self.touch_at>=1.25:
-                self.tapped=True;self.touch_at=t
-                self.suppress_thinking(2.6)
+            edge=(not self.latched or kind in (4,5,6)) and t-self.touch_at>=1.25
             self.latched=True
+            if edge:
+                self.touch_at=t
+                self.suppress_thinking(2.6)
+            return edge
+
+    def take_listen_face(self):
+        with self.lock:
+            self.current_capture()
+            face,self.listen_face=self.listen_face,None
+            return bool(face and self.clock()>=self.face_until)
 
     def suppress_thinking(self, duration):
         with self.lock:
-            self.face_until=self.clock()+duration
+            self.face_until=max(self.face_until,self.clock()+duration)
             self.muted_thought=self.thought
 
     def show_thinking_if_due(self, submit):
@@ -97,6 +190,7 @@ class BoardAudio:
         with self.lock:
             if not self.active:raise ValueError('inactive audio lease')
             now=self.clock()
+            grant=self.current_capture()
             if token is not None:thinking=None
             if thinking!=self.thought:
                 self.thought=thinking;self.thought_due=now+.30
@@ -105,18 +199,17 @@ class BoardAudio:
                 self.total-=len(self.capture.popleft()[1]);self.gap=True
             audio=b''.join(p for _,p in self.capture)
             self.capture.clear();self.total=0
-            gap,touch=self.gap,self.tapped and now-self.touch_at<.55
-            self.gap=self.tapped=False
+            gap,self.gap=self.gap,False
             state=self.out.step(token,data) if self.out else ('denied' if token else 'idle')
-            return {'state':state,'touch':touch,'gap':gap},audio
+            return {'state':state,'capture':grant,'ready':self.capture_ready,'gap':gap,'speaking':self._muted(now)},audio if grant else b''
 
 
-def serve_audio(sock,board,stop):
+def serve_audio(sock,board,stop,*,speak=None):
     # Caller has already verified the exhibit's TLS peer or private local socket.
     if board is None:
         send(sock,{'audio':False},time.monotonic()+1);return
     with board.lease() as owned:
-        send(sock,{'audio':owned},time.monotonic()+1)
+        send(sock,{'audio':owned,'gate':1,'native_tts':speak is not None},time.monotonic()+1)
         if not owned:return
         seq=0
         while not stop.is_set():
@@ -127,7 +220,18 @@ def serve_audio(sock,board,stop):
                 (thinking is not None and (type(thinking) is not int or not 0<thinking<2**63)) or
                 (token is not None and not ident(token)) or (buf and not token)):
                 raise ValueError('invalid audio round')
-            reply,mic=board.step(token,buf,thinking)
+            grant=msg.get('capture')
+            if 'capture' not in msg or (grant is not None and not ident(grant)):
+                raise ValueError('missing or invalid capture grant')
+            board.authorize(grant)
+            text=msg.get('tts')
+            if text is not None:
+                if (speak is None or token or buf or not isinstance(text,str) or
+                    not 0<len(text)<=TEXT_LIMIT or not text.strip()):
+                    raise ValueError('invalid native speech request')
+                accepted=speak(text)
+            reply,mic=board.step(token,buf,thinking if text is None else None)
+            if text is not None:reply['accepted']=accepted is True
             send_block(sock,dict(seq=seq,**reply),mic,due);seq+=1
 
 
@@ -172,29 +276,45 @@ class Speaker:
             return None,b''
 
 
-def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lambda:None):
+def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lambda:None,native=False):
     # A second TCP connection is used for audio; camera and motion are independent.
     from ..media import VERSION
-    send(sock,{'protocol':VERSION,'op':'audio'},time.monotonic()+1)
-    if receive(sock,time.monotonic()+1).get('audio') is not True:raise OSError('audio lane not enabled')
-    dialog.linked()
+    send(sock,{'protocol':VERSION,'op':'audio_gated',**({'native_tts':True} if native else {})},time.monotonic()+1)
+    hello=receive(sock,time.monotonic()+1)
+    if hello.get('gate')!=1 or hello.get('audio') is not True or (native and hello.get('native_tts') is not True):
+        raise OSError('compatible audio lane not enabled')
+    available=False
     speaker.connected(True)
     last_id,state=None,'idle';seq=0
     try:
         while not stop.is_set() and valid():
             start=time.monotonic();due=start+.85
-            token,pcm=speaker.next(last_id,state)
-            head={'seq':seq,'id':token}
+            token,pcm=(None,b'') if native else speaker.next(last_id,state)
+            grant=dialog.capture_ticket()
+            head={'seq':seq,'id':token,'capture':grant}
+            if native:
+                text=speaker.take_text()
+                if text is not None:head['tts']=text
             thought=thinking_ticket()
             if not token and thought is not None:head['thinking']=thought
             send_block(sock,head,pcm,due)
             reply,mic=read_block(sock,due,MAX_IN)
             if (type(reply.get('seq')) is not int or reply['seq']!=seq or reply.get('state') not in STATES or
-                type(reply.get('touch')) is not bool or type(reply.get('gap')) is not bool):
+                type(reply.get('ready')) is not bool or type(reply.get('gap')) is not bool or
+                'capture' not in reply or reply['capture'] not in (None,grant) or (mic and not reply['capture'])):
                 raise ValueError('invalid audio response')
+            if native:
+                if type(reply.get('speaking')) is not bool:raise ValueError('missing speech status')
+                speaker.receipt(reply.get('accepted'),reply['speaking'])
             last_id,state=token,reply['state'];seq+=1
-            if reply['touch']:dialog.touch()
-            dialog.feed(mic,gap=reply['gap'])
+            if reply['ready']!=available:
+                available=reply['ready']
+                if available:dialog.linked()
+                else:dialog.disconnect()
+            if grant and reply['capture']!=grant:
+                dialog.command({'op':'stop','id':grant})  # PC2 expired it; no automatic restart.
+            elif grant:
+                dialog.feed(mic,gap=reply['gap'],ticket=grant)
             stop.wait(max(0,.08-(time.monotonic()-start)))
     finally:
         speaker.connected(False);dialog.disconnect()

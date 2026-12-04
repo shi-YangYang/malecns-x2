@@ -133,7 +133,7 @@ export function setupCockpit(post,onBusyChange){
   }
   function agentPreview(event){
     const item=state?.faces?.find(x=>x.key===event.face);
-    if(!item||state.mode!=='dev'||event.session!==state.session||event.expires*1000<=Date.now()||document.hidden)return;
+    if(!item||event.session!==state.session||event.expires*1000<=Date.now()||document.hidden)return;
     pick('faces');playPreview(item);
   }
   async function choose(item) {

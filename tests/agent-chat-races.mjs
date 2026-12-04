@@ -13,13 +13,15 @@ const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Content
 if (!chrome) throw new Error('Set CHROME_BIN to run the chat interaction checks.');
 const root = resolve('frontend');
 const page = (await readFile(join(root, 'pages/display.html'), 'utf8'))
-  .replaceAll(/<link rel="stylesheet"[^>]*>/g, '').replace('/static/app.js', '/fixture.mjs');
+  .replace('/static/app.js', '/fixture.mjs');
 const fixture = await readFile(new URL('./fixtures/agent-chat-races.mjs', import.meta.url));
 const server = createServer(async (req, res) => {
   try {
     const path = req.url;
     if (path === '/') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); return res.end(page); }
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+    const css={'/static/pico.css':'public/vendor/pico.css','/static/exhibit.css':'src/styles/exhibit.css','/static/message.css':'src/styles/message.css'}[path];
+    if(css){res.setHeader('Content-Type','text/css; charset=utf-8');return res.end(await readFile(join(root,css)));}
     if (path === '/fixture.mjs') return res.end(fixture);
     if (/^\/static\/(?:[\w-]+\/)*[\w-]+\.js$/.test(path))
       return res.end(await readFile(join(root, 'src', path.slice(8))));

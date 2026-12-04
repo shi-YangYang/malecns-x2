@@ -11,7 +11,7 @@ from .agent_config import settings
 from .agent_provider import ProviderError, complete
 from .agent_policy import blocked, choose, language, needs_staff, normal, on_topic, redirect
 from .contract import MENU, PRESETS
-from .drive import DIRECTIONS
+from .agent_drive import WALK_SECONDS, TURN_DEGREES
 
 REGIONS = {
     "left": ("左视叶", "left optic lobe", "假如一道影子从我的左眼前扫过，相邻的小眼会先后变暗。我的左视叶就用这个顺序判断影子往哪边跑。", "If a shadow sweeps across my left eye, neighboring facets go dark one after another. My left optic lobe uses that timing to tell which way the shadow is moving."),
@@ -30,7 +30,7 @@ for _key,_p in PRESETS.items():
 CN={r["key"]:r["label"] for r in MENU}
 ALIASES={**{v:k for k,v in CN.items()}, **{v:k for k,v in EN.items() if k in CN},
          "后退":"backward","往后走":"backward","往前走":"forward","向前走":"forward","向左转":"left","向右转":"right",
-         "挥手":"wave","挥挥手":"wave","挥个手":"wave","拍手":"preset_3017_11","forward":"forward","go forward":"forward",
+         "原地左转":"left","原地右转":"right","往左转":"left","往右转":"right","挥手":"wave","挥挥手":"wave","挥个手":"wave","拍手":"preset_3017_11","forward":"forward","go forward":"forward",
          "walk forward":"forward","go backward":"backward","back up":"backward","backward":"backward","wave":"wave",
          "wave a hand":"wave","clap your hands":"preset_3017_11","high five":"preset_1008_2"}
 PHASES={"stimulus":("正在计算这一轮的神经活动","the model is computing neural activity"),
@@ -78,13 +78,23 @@ def activity(state, visible_round, lang="zh", windows=None):
     parts.append(choose(lang,"目前"+phase+"。","Robot status: "+phase+"."))
     return "".join(parts)
 
+def command_label(cue,lang):
+    if cue in FACES:
+        return (FACE_EN if lang=="en" else FACES)[cue]
+    name = action_name(cue,lang)
+    if cue in ("left","right"):
+        return choose(lang,f"{name}约 {TURN_DEGREES}°",f"{name} about {TURN_DEGREES}°")
+    if cue in ("forward","backward"):
+        return choose(lang,f"{name} {WALK_SECONDS:g} 秒",f"{name} for {WALK_SECONDS:g} seconds")
+    return name
+
 def confirmation(cue,lang,offered):
     if not offered:
         return choose(lang,"控制屏现在还没准备好。这次建议不会排队，等它就绪后再问我吧。",
                       "The control screen isn’t ready. This suggestion won’t be queued. Ask me again when it’s ready.")
-    label=action_name(cue,lang)
-    return choose(lang,f"请到控制屏确认「{label}」。60 秒内没有确认，机器人就不会执行。"+("按住执行，松开就停。" if cue in DIRECTIONS else ""),
-                  f"Confirm “{label}” on the control screen within 60 seconds, or nothing will run. "+("Hold to move; release to stop." if cue in DIRECTIONS else "")).rstrip()
+    label=command_label(cue,lang)
+    return choose(lang,f"请到控制屏确认「{label}」。60 秒内没有确认，就不会执行。",
+                  f"Confirm “{label}” on the control screen within 60 seconds, or nothing will run.")
 
 # Match a whole standalone request. Extra targets, destinations, conditions or
 # a second command never acquire an action ticket just because a cue was mentioned.
@@ -93,6 +103,15 @@ def requested_action(q):
     s=re.sub(r"^(?:(?:请|麻烦|帮我|给我|我想|让(?:这台)?(?:机器人|灵犀|它|x2)|推荐|建议|试试|做个|来个)\s*)+","",s)
     s=re.sub(r"^(?:(?:please|could you|can you|would you|suggest|recommend|let the robot|make the robot|ask the robot to|have the robot|the robot should)\s+)+","",s)
     s=re.sub(r"(?:一下|吧|呀|,? please)$","",s).strip()
+    if re.search(r"[前后退左右转走]",s): s=re.sub(r"\s+(?=[0-9度米秒°])", "", s)
+    move = re.fullmatch(r"(前进|后退|倒退|[向往][前后](?:走|退)?)(?:走)?(?:几步|[一两二三123]步|(?:约|大约)?[一两二12]米|[两二2]秒)",s)
+    if move: return "forward" if "前" in move[1] else "backward"
+    turn = re.fullmatch(r"(?:原地)?(?:向|往)?([左右])转(?:身)?(?:约)?(?:90|九十)\s*(?:度|°)",s)
+    if turn: return "left" if turn[1]=="左" else "right"
+    turn = re.fullmatch(r"turn (left|right)(?: (?:by |about )?(?:90|ninety)\s*(?:degrees?|°)| (?:a )?quarter turn)",s)
+    if turn: return turn[1]
+    move = re.fullmatch(r"(?:walk|go|move|step) (forward|backward|back)(?:s)? (?:a few steps|(?:about )?(?:one|two|[12]) met(?:er|re)s?|for (?:2|two) seconds)",s)
+    if move: return "forward" if move[1]=="forward" else "backward"
     return ALIASES.get(s)
 
 def _reply_language(raw, memory):
@@ -154,7 +173,7 @@ class VisitorAgent:
                                 "Pip couldn’t reply just now. Please try again shortly."),
                     lang=lang, question=None, error=code)
 
-    def reply(self,body,state,*,on_text=None,memory=None):
+    def reply(self,body,state,*,on_text=None,memory=None,microphone=False):
         raw=body.get("text")
         if not isinstance(raw,str) or not raw.strip(): raise ValueError("请输入问题")
         raw=raw.strip()
@@ -185,7 +204,7 @@ class VisitorAgent:
                           "Thank you for telling me. Go somewhere safe and tell a staff member or a trusted adult nearby right now. Ask them to stay with you."))
         if blocked(raw): return said(redirect(lang))
         if re.fullmatch(r".{0,12}(?:急停|立即停止|停下来|如何停止|怎么停|停下).{0,8}|(?:how (?:do|can) i )?(?:emergency stop|stop(?: the robot| it)?)(?: safely)?",q):
-            return local(("要停止当前动作，请在控制屏点「立即停止」。聊天本身不会让机器人停下来。","Use the Stop button on the control screen. A chat message does not stop the robot."),("怎么停止？","How do I stop it?"))
+            return local(("按住方向键时，松手就会结束输入。语音短走或转向会自行收步；需要马上接管，请找持手柄的工作人员。","Release a held direction to end the input. A voice move ends automatically. For immediate intervention, ask the staff member holding the handset."),("怎么停止？","How do I stop it?"))
         if re.fullmatch(r"(?:(?:点点|pip)[,， ]*)?(?:你好|您好|嗨|你是谁|你是(?:一只)?小?果蝇吗|你是什么昆虫|你叫什么(?:名字)?|你叫啥|点点|"
                         r"hi|hello|hey|who are you|what are you|are you a (?:fruit )?fly|what(?:'s| is) your name)(?:[,， ]*(?:点点|pip))?",q):
             return local(INTRO,("认识点点","Meet Pip"))
@@ -222,7 +241,7 @@ class VisitorAgent:
             labels.update(FACE_EN if lang=="en" else FACES)
             has_context=bool(prior or topic or (memory and (memory["summary"] or memory["recent"])))
             ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],memory=memory,body=body,state=state,local=command,
-                     labels=labels,online=self.cloud or (self.local_model is not None and not command),on_text=on_text,echo=bool(command or on_topic(q,has_context)),facts=activity(state,body.get("round"),lang,body.get("windows")))
+                     labels=labels,online=(self.cloud and not (microphone and command)) or (self.local_model is not None and not command),on_text=on_text,echo=bool(command or on_topic(q,has_context)),facts=activity(state,body.get("round"),lang,body.get("windows")))
             return self.conversation(ctx) if ctx["online"] else self.engine.run(ctx)
         if q in ("你的触角能闻到什么","果蝇怎么闻到气味","what can your antennae smell"):
             return said(t("熟香蕉的香味就是一种。我的触角上有许多嗅觉细胞，空气里的气味分子碰到它们的感受器，就会有信号传进我的脑袋。",

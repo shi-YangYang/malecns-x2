@@ -30,20 +30,20 @@ class ThinkingTests(unittest.TestCase):
                 checks.append(('play',voice.thinking_ticket()))
                 return Mock()
             voice=LocalNarrator(tmp,NS(start=lambda:None,render=render,stop=release.set,cleanup=lambda:None),play)
-            texts=iter(('无关的话','你好点点','它为什么会亮？'))
+            texts=iter(('它为什么会亮？',))
             def recognize(_):
                 checks.append(('asr',voice.thinking_ticket()));return next(texts)
             def answer(*args,**kwargs):
                 checks.append(('agent',voice.thinking_ticket()));return {'text':'我们来看看。','lang':'zh'}
-            s=NS(voice=voice,agent=NS(reply=answer),app=NS(snapshot=lambda:{}),chat_contexts=ContextStore())
+            s=NS(voice=voice,agent=NS(reply=answer),app=NS(snapshot=lambda:{},spoken_permit=Mock()),chat_contexts=ContextStore())
             d=Dialogue(s,NS(transcribe=recognize,close=lambda:None))
             try:
-                for _ in range(3):
-                    d.feed(pcm([3000]*5000)+bytes(24000))
-                    self.assertTrue(d.wait_input(2))
+                d.linked();d.feed(pcm([3000]*5000)+bytes(24000));self.assertEqual(checks,[])
+                k=d.command({'op':'prepare'})['id'];d.command({'op':'start','id':k,'language':'zh'})
+                d.feed(pcm([3000]*5000)+bytes(24000),ticket=k);self.assertTrue(d.wait_input(2))
                 self.assertTrue(rendering.wait(2));ticket=voice.thinking_ticket()
                 self.assertIsNotNone(ticket)
-                self.assertEqual(checks,[('asr',None),('asr',None),('asr',ticket),('agent',ticket),('synthesis',ticket)])
+                self.assertEqual(checks,[('asr',ticket),('agent',ticket),('synthesis',ticket)])
                 release.set();self.assertTrue(voice.wait_quiet(2))
                 self.assertEqual(checks[-1],('play',None))
             finally:release.set();d.close();voice.close()
@@ -61,6 +61,21 @@ class ThinkingTests(unittest.TestCase):
                 v.begin('session',thinking=True);v.reset('session')
                 self.assertIsNone(v.thinking_ticket());v.player.assert_not_called()
             finally:v.close()
+
+    def test_button_wake_shows_listening_once_and_the_four_manual_faces_are_distinct(self):
+        ros=RosMedia(Event(),voice_enabled=True);board=ros.audio;board.capture_ready=True
+        client=Mock();future=Future();future.set_result(NS(success=True));client.call_async.return_value=future
+        ros.ros=(Mock(),NS(Request=lambda:NS(header=NS(header=NS(stamp=None)))),[client])
+        ros.wake=lambda:None
+        with board.lease():
+            ros._tick_thinking();client.call_async.assert_not_called()
+            k='a'*32;board.authorize(k);ros._tick_thinking()
+            board.authorize(k);ros._tick_thinking();board.authorize(None);ros._tick_thinking()
+            self.assertEqual(len(client.call_async.call_args_list),1)
+            for face in FACES:self.assertTrue(ros.play(face))
+            self.assertFalse(ros.play('head_touch'))
+        self.assertEqual([c.args[0].video_path for c in client.call_async.call_args_list],
+                         [f'{PC3_DIR}/{f}.mp4' for f in ('voice_listen',*FACES)])
 
     def test_only_fresh_waits_request_silent_one_shots_touch_and_manual_face_win(self):
         now=[1.];board=BoardAudio(clock=lambda:now[0]);ros=RosMedia(Event())

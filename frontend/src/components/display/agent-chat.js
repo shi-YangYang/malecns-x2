@@ -1,3 +1,4 @@
+import { bindChatVoice } from './chat-voice.js';
 import { getLocale } from '../../shared/locale.js';
 // Only the display owns a composer. View navigation and action suggestions are distinct.
 import { AgentBusyError, AgentContextResetError } from '../../api/agent-stream.js';
@@ -7,17 +8,19 @@ const $ = id => document.getElementById(id);
 const newSession = () => crypto.randomUUID().replaceAll('-', '');
 const regions = {left:'左视叶', right:'右视叶', central:'中央脑', vnc:'腹神经索'};
 
-function bindComposer(form, {state, ask}) {
+function bindComposer(form, {state, ask, voiceRequest}) {
   const input = $('agentPrompt'), send = $('agentSend'), reset = $('agentReset');
   const welcome = $('chatWelcome'), starters = [...welcome.querySelectorAll('.starter-prompt')];
   let composing = false, edits = 0;
+  const mic = bindChatVoice($('agentVoice'),voiceRequest,sync);
   function sync() {
     const {online, busy} = state();
+    mic?.sync(online, busy);
     if (!online) composing = false;
     input.disabled = !online;
-    send.disabled = !online || busy || composing || !input.value.trim();
-    reset.disabled = busy; // An idle visitor can clear the local conversation even offline.
-    for (const button of starters) button.disabled = !online || busy;
+    send.disabled = !online || busy || mic?.active() || composing || !input.value.trim();
+    reset.disabled = busy || !!mic?.active(); // An idle visitor can clear the local conversation even offline.
+    for (const button of starters) button.disabled = !online || busy || !!mic?.active();
     form.setAttribute('aria-busy', String(busy));
   }
   function fit() {
@@ -30,7 +33,7 @@ function bindComposer(form, {state, ask}) {
   }
   form.addEventListener('submit', e => {
     e.preventDefault();
-    if (!composing) void ask();
+    if (!composing && !mic?.active()) void ask();
   });
   for (const button of starters) {
     button.addEventListener('click', e => {
@@ -52,11 +55,11 @@ function bindComposer(form, {state, ask}) {
     e.preventDefault();
     if (!e.repeat && !send.disabled) form.requestSubmit(send);
   });
-  return {sync, setDraft, clear() { composing = false; setDraft(''); },
+  return {sync, setDraft, stopVoice() { mic?.stop(); }, clear() { composing = false; setDraft(''); },
     draft: () => input.value, revision: () => edits};
 }
 
-export function bindAgentChat({stream, history, follow, historical, begin, write, observation, openNeuron,
+export function bindAgentChat({stream, voiceRequest, history, follow, historical, begin, write, observation, openNeuron,
   clearVisitorTurns, clearAll, endSession, discard, onNarrating}) {
   const form = $('agentForm');
   if (!form) return null;
@@ -76,7 +79,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
   }
   const busy = () => !!(current || narrating || recovering || (needsRead && (online || pending)));
   const composer = bindComposer(form, {
-    state: () => ({online, busy: busy()}), ask,
+    state: () => ({online, busy: busy()}), ask, voiceRequest,
   });
   const pages = history && historyWindow({
     available: () => online && !needsRead && !recovering,
@@ -119,6 +122,7 @@ export function bindAgentChat({stream, history, follow, historical, begin, write
   }
   function reset({unavailable = false} = {}) {
     if (current) return;
+    composer.stopVoice();
     stopRead(); needsRead = false; failures = 0; retryDraft = pending = null;
     forgottenRound = observation().round;
     topic = view = focus = null; viewRevision++;

@@ -90,18 +90,24 @@ class Modes(unittest.TestCase):
         app.state.update(brain="ready",sim="ready",session="s")
         app.proc=Mock();app.proc.poll.return_value=None
 
-    def test_real_rejects_auto_motion_and_stale_confirmation(self):
+    def test_real_rejects_stale_voice_and_stale_confirmation(self):
         app=self.app; app.mode="real";app.environment="commissioning"
         with patch.object(app,"_robot_frame",return_value={"ready":True,"presets_ready":True,"handset_generation":1}) as f:
-            with self.assertRaises(Unavailable):app.simulate_agent_action("forward",app.seq)
+            revoked=threading.Event();permit=app.spoken_permit(revoked);revoked.set()
+            with self.assertRaises(Unavailable):app.execute_spoken("forward",permit,app.seq)
+            permit=app.spoken_permit(threading.Event())
+            f.return_value["handset_generation"]+=1
+            with self.assertRaises(Unavailable):app.execute_spoken("forward",permit,app.seq)
             for finish in ("cancel","deadline","handset","session"):
                 f.return_value["handset_generation"]=1;app.state["session"]="s"
-                app.offer_suggestion("wave",app.seq);id=app.state["suggestion"]["id"]
+                permit=app.spoken_permit(threading.Event())
+                self.assertEqual(app.execute_spoken("left",permit,app.seq)["status"],"confirmation_required")
+                id=app.state["suggestion"]["id"]
                 if finish=="cancel":self.assertTrue(app.dismiss_suggestion(id))
                 elif finish=="deadline":app.suggestion_until=time.monotonic()
                 elif finish=="session":app.state["session"]="next"
                 else:f.return_value["handset_generation"]+=1
-                with self.assertRaises(Unavailable):app.submit("wave","9"*32,suggestion=id)
+                with self.assertRaises(Unavailable):app.accept_suggestion(id,"s")
                 self.assertIsNone(app.active)
         self.assertFalse(list((app.simroot/"requests").iterdir()))
 
@@ -110,17 +116,26 @@ class Modes(unittest.TestCase):
         before=app.seq
         app.claim_agent_turn("a"*32,before)
         with self.assertRaises(Unavailable):app.claim_agent_turn("a"*32,before)
-        self.assertEqual(app.agent_expression("starry","s",before),{"status":"preview"})
+        permit=app.spoken_permit(threading.Event())
+        self.assertEqual(app.execute_spoken("starry",permit,before)["status"],"preview")
         self.assertEqual(app.history[-1]["kind"],"face_preview")
         self.assertIsNone(app.active)
-        with self.assertRaises(Unavailable):app.simulate_agent_action("forward",app.seq)
+        with self.assertRaises(Unavailable):app.execute_spoken("forward",permit,app.seq)
         with app.cv, patch("time.monotonic",return_value=app.face_until):app._expire_face()
+        mic_closed=threading.Event()
+        permit=app.spoken_permit(mic_closed)
+        self.assertEqual(app.execute_spoken("forward",permit,app.seq)["status"],"confirmation_required")
+        key=app.snapshot()["suggestion"]["id"]
+        self.assertIsNone(app.active);self.assertIsNone(app.grip);self.assertIsNone(app.agent_drive)
+        mic_closed.set()  # Switch from chat to the control screen after the offer.
         with patch.object(app,"_interact"):
-            rid=app.simulate_agent_action("forward",app.seq)
-            app.state["current"]["phase"]="sent"
-            start=time.monotonic()
-            for dt in (.1,.35,.6,.86):
-                with patch("malecns_lab.exhibit.live.time.monotonic",return_value=start+dt),app.cv:
-                    app._expire_drive();app._tick_sim_demo()
+            rid=app.accept_suggestion(key,"s")["request_id"]
+        with self.assertRaises(Unavailable):app.accept_suggestion(key,"s")
+        start=time.monotonic();app.agent_drive.sent_at=start
+        for i in range(10):
+            now=start+i*.25
+            app.state["current"]["feedback"]={"request_id":rid,"t":now,"forward_m":.1,"yaw_deg":0}
+            with patch("time.monotonic",return_value=now), app.cv:
+                app._expire_drive();app._tick_agent_drive()
         self.assertEqual(app.grip.ended,"release");self.assertGreater(app.grip.seq,1)
         self.assertEqual(app.active,rid)

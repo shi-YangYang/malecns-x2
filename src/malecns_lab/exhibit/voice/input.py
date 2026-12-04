@@ -7,12 +7,18 @@ import sys
 import wave
 
 RATE, FRAME = 16000, 640  # 20 ms at signed 16-bit mono.
-_WAKE = re.compile(r'^\s*你\s*好[\s，,、。.!！]*[点點][\s，,、]*[点點](?=$|[^A-Za-z0-9])')
+_HELLO = r'你\s*好'
+_PIP = r'[点點][\s，,、]*[点點]'
+_WAKE = re.compile(rf'^\s*{_HELLO}[\s，,、。.!！]*{_PIP}(?=$|[^A-Za-z0-9])')
+_SHORT_WAKE = re.compile(rf'\s*(?:{_HELLO}|{_PIP})[\s，,、。.!！:：?？]*')
 _GAP = re.compile(r'^[\s，,、。.!！:：?？]+')
 _NONWORD = re.compile(r'[^\w\u3400-\u9fff]+')
 
 
 def peel_wake(text):
+    # A short call wakes on its own, not inside ordinary speech like 你好看 or 点点头.
+    if _SHORT_WAKE.fullmatch(text):
+        return True, ''
     m = _WAKE.match(text)
     return (True, _GAP.sub('', text[m.end():]).strip()) if m else (False, text.strip())
 
@@ -75,7 +81,8 @@ class Segmenter:
         self.clear()
 
     def clear(self):
-        self.pre = deque(maxlen=8)
+        # Keep the quiet greeting before a louder name; this adds no end-of-turn wait.
+        self.pre = deque(maxlen=50)  # 1 second of 20 ms frames, in memory only.
         self.data, self.tail = bytearray(), bytearray()
         self.loud = self.quiet = 0
         self.overflow = False

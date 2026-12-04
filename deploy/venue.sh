@@ -49,7 +49,7 @@ if [[ $mode == pc2 ]]; then
     build) [[ -f "$repo/scripts/start_exhibit.py" ]] || die "构建请在完整仓库内进行。"; exec "${compose[@]}" build screens;;
     pack)
       [[ -f "$repo/scripts/start_exhibit.py" ]] || die "打包请在完整仓库内进行。"
-      docker image inspect malecns-x2-venue:local >/dev/null 2>&1 || "${compose[@]}" build screens
+      "${compose[@]}" build screens  # Export this checkout, not whichever image last held the tag.
       mkdir -p "$repo/dist"
       tmp=$(mktemp -d "$repo/dist/.venue.XXXXXX")
       trap 'rm -rf -- "$tmp"' EXIT
@@ -59,9 +59,19 @@ if [[ $mode == pc2 ]]; then
       cp -p "$repo/run" "$repo/package.json" "$kit/"
       cp -p "$repo/.env.example" "$kit/"  # Only the empty template travels with the kit.
       docker image inspect --format '{{.Id}}' malecns-x2-venue:local > "$kit/venue-image.id"
+      python3 "$repo/scripts/stage_venue_nodes.py" "$kit/nodes"
       docker save -o "$kit/venue-image.tar" malecns-x2-venue:local
       COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$tmp/package.tgz" malecns-venue
-      mv -f -- "$tmp/package.tgz" "$repo/dist/malecns-x2-venue-linux-amd64.tgz"
+      name=malecns-x2-venue-linux-amd64.tgz
+      python3 - "$tmp/package.tgz" "$name" > "$tmp/checksum" <<'PYHASH'
+import hashlib, sys
+h=hashlib.sha256()
+with open(sys.argv[1], 'rb') as f:
+    for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
+print(h.hexdigest()+'  '+sys.argv[2])
+PYHASH
+      mv -f -- "$tmp/package.tgz" "$repo/dist/$name"
+      mv -f -- "$tmp/checksum" "$repo/dist/$name.sha256"
       echo "$repo/dist/malecns-x2-venue-linux-amd64.tgz"; exit 0;;
     status) exec "${compose[@]}" ps --all;;
     logs) exec "${compose[@]}" logs -f --tail=80 screens;;

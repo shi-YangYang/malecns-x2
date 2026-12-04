@@ -17,12 +17,10 @@ def _submit(server, body, *, held):
     cue = body.get("cue")
     if not isinstance(cue, str) or (cue in DIRECTIONS) != held:
         raise ValueError("方向键需要按住")
-    suggestion = body.get("suggestion")
-    if suggestion is not None:
-        _identifier(body, "suggestion", "无效的建议")
+    if "suggestion" in body:
+        raise ValueError("请在当前控制屏确认建议")
     fresh = server.app.submit_from_panel(
         body.get("session"), cue, rid, grip=grip, previous=body.get("previous"),
-        **({"suggestion": suggestion} if suggestion else {}),
     )
     return (202 if fresh else 200), {"request_id": rid, "new": fresh}
 

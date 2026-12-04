@@ -133,11 +133,15 @@ class NarrationRoutes(unittest.TestCase):
         s.app.mode="real"; s.app.expression=Mock(side_effect=AssertionError("hardware path called"))
         self.assertEqual(media.expression(s,{"face":"wink","preview_only":True})[0],409)
         s.app.expression.assert_not_called()
-        s.app.mode="dev"; s.app.agent_expression=Mock(return_value={"status":"preview"})
+        s.app.mode="dev"; s.app.offer_suggestion=Mock()
+        s.app.accept_suggestion=Mock(return_value={"status":"preview","face":"starry"})
         s.app.claim_agent_turn=Mock();s.agent.reply.return_value={"text":"预览","face":"starry","lang":"zh"}
         guide.chat(s,{"text":"给我看看星星眼","session":SID})
+        s.app.offer_suggestion.assert_called_once_with("starry",1)
+        self.assertIn("60 秒",voice.say.call_args.args[1])
+        s.app.accept_suggestion.assert_not_called()
+        guide.accept(s,{"id":"test","session":"sim"})
         voice.cue.assert_called_with(voice.begin.return_value,"starry")
-        voice.say.assert_not_called()
 
 
 class DonePlayer:

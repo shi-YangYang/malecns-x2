@@ -3,6 +3,7 @@ import concurrent.futures
 import os
 from pathlib import Path
 import select
+import sys
 import tempfile
 import threading
 import time
@@ -12,7 +13,8 @@ from unittest.mock import Mock, patch
 
 from malecns_backend.api.routes import media
 from malecns_backend.chat_context import ContextStore
-from malecns_backend.spoken_dialogue import Dialogue
+from malecns_backend.spoken_dialogue import Dialogue, LocalMicrophone
+from malecns_lab.exhibit.agent import confirmation
 from malecns_lab.exhibit.media import serve_media
 from malecns_lab.exhibit.voice.aimdk import FocusOutput
 from malecns_lab.exhibit.voice.input import capture_pcm, mono16, pcm, peel_wake, Segmenter, write_wav
@@ -21,7 +23,9 @@ from malecns_lab.exhibit.voice.lane import BoardAudio, HOP, Speaker, host_stream
 
 class InputTests(unittest.TestCase):
     def test_only_front_wake_arms_a_window(self):
-        for t in ('灵犀灵犀','说一句你好点点','你好','点点','一点点','前进'):
+        for t in ('你好','你 好！','点点',' 點點。','你好点点'):
+            self.assertEqual(peel_wake(t),(True,''),t)
+        for t in ('灵犀灵犀','说一句你好点点','你好天天','你好，天天','你好看','点点头','一点点','前进','1234'):
             self.assertFalse(peel_wake(t)[0],t)
         self.assertEqual(peel_wake('你好，點點！为什么会发光？'),(True,'为什么会发光？'))
 
@@ -40,20 +44,29 @@ class InputTests(unittest.TestCase):
 class SpeechRoutes(unittest.TestCase):
     def setUp(self):
         self.t=100.; self.v=Mock();self.v.busy.return_value=False
-        self.r=Mock();self.server=NS(voice=self.v,app=NS(mode='real',snapshot=lambda:{'seq':23,'catalog':[],'current':None,'session':'robot'}),
+        self.r=Mock();self.server=NS(voice=self.v,app=NS(mode='real',spoken_permit=Mock(),snapshot=lambda:{'seq':23,'catalog':[],'current':None,'session':'robot'}),
                                       agent=Mock(),chat_contexts=ContextStore())
         self.d=Dialogue(self.server,self.r,clock=lambda:self.t)
         self.addCleanup(self.d.close)
 
+    def tap(self):
+        self.d.linked()
+        self.next_tap()
+
+    def next_tap(self):
+        previous=getattr(self,'key',None)
+        self.key=self.d.command({'op':'prepare',**({'previous':previous} if previous else {})})['id']
+        self.d.command({'op':'start','id':self.key,'language':'zh'})
+
     def turn(self,s):
         self.r.transcribe.return_value=s
-        self.d.feed(pcm([3000]*5000)+bytes(24000))
+        self.d.feed(pcm([3000]*5000)+bytes(24000),ticket=getattr(self,"key",None))
         self.assertTrue(self.d.wait_input(3))
 
     def test_followups_share_memory_timeout_discards_and_own_loudspeaker_is_ignored(self):
         self.server.agent.reply.side_effect=lambda body,state,**kw:{'lang':'zh','text':'我记得这个名字。'}
         self.turn('灵犀灵犀');self.server.agent.reply.assert_not_called()
-        self.turn('你好点点，刚开的小花像什么');self.turn('那另一朵呢')
+        self.r.transcribe.assert_not_called();self.tap();self.turn('刚开的小花像什么');self.next_tap();self.turn('那另一朵呢')
         first,second=self.server.agent.reply.call_args_list
         self.assertEqual(first.args[0]['session'],second.args[0]['session'])
         self.assertIn('刚开的小花像什么',str(second.kwargs['memory']))
@@ -62,39 +75,92 @@ class SpeechRoutes(unittest.TestCase):
         self.assertEqual(self.server.agent.reply.call_count,2)
         self.t+=45
         self.turn('那另一朵呢');self.assertEqual(self.server.agent.reply.call_count,2)
-        self.turn('你好点点，新问题');self.assertNotEqual(first.args[0]['session'],self.server.agent.reply.call_args.args[0]['session'])
+        self.tap();self.turn('新问题');self.assertNotEqual(first.args[0]['session'],self.server.agent.reply.call_args.args[0]['session'])
+
+    def test_first_utterance_revokes_capture_before_asr_and_until_another_tap(self):
+        entered,release=threading.Event(),threading.Event()
+        def recognize(_):
+            entered.set();release.wait(2);return '果蝇有几条腿？'
+        self.tap();old=self.key;self.r.transcribe.side_effect=recognize
+        self.server.agent.reply.return_value={'text':'六条腿。','lang':'zh'}
+        def speaking(*_):self.v.busy.return_value=True;return True
+        self.v.say.side_effect=speaking
+        clip=pcm([3000]*6500)+bytes(24000)
+        self.d.feed(clip+clip,ticket=old)
+        try:
+            self.assertTrue(entered.wait(1));self.assertIsNone(self.d.capture_ticket())
+            self.assertEqual(self.d.command({'op':'cancel','id':old})['state'],'thinking')
+            self.d.feed(clip,ticket=old)
+        finally:release.set()
+        self.assertTrue(self.d.wait_input(2))
+        self.assertEqual(self.d.command({'op':'renew','id':old})['state'],'speaking')
+        self.assertEqual(self.d.command({'op':'prepare'})['state'],'occupied')
+        self.d.feed(clip,ticket=old);self.assertIsNone(self.d.capture_ticket())
+        self.v.busy.return_value=False;self.t+=.5
+        self.assertEqual(self.d.command({'op':'renew','id':old})['state'],'finished')
+        self.d.feed(clip,ticket=old);self.assertIsNone(self.d.capture_ticket())
+        self.next_tap();self.assertNotEqual(self.key,old)
+        self.d.feed(clip,ticket=old);self.r.transcribe.assert_called_once()
+        self.d.feed(clip,ticket=self.key);self.assertTrue(self.d.wait_input(2))
+        self.assertEqual(self.r.transcribe.call_count,2)
 
     def test_link_loss_during_recognition_cannot_create_a_turn(self):
         decoding=threading.Event();resume=threading.Event()
         def delayed(_):
             decoding.set();resume.wait(2);return '你好点点，前进'
-        self.r.transcribe.side_effect=delayed
-        self.d.feed(pcm([2000]*6000)+bytes(24000));self.assertTrue(decoding.wait(1))
+        self.tap();self.r.transcribe.side_effect=delayed
+        self.d.feed(pcm([2000]*6000)+bytes(24000),ticket=self.key);self.assertTrue(decoding.wait(1))
         self.d.disconnect();resume.set();self.assertTrue(self.d.wait_input(2))
         self.server.agent.reply.assert_not_called();self.v.say.assert_not_called()
 
-    def test_new_speaker_lease_revokes_even_pending_typed_audio(self):
-        self.d.linked()
-        first=self.v.begin.call_count
+    def test_new_link_never_rearms_or_resets_independent_typed_speech(self):
+        self.tap();sid=self.d.sid
         self.d.disconnect();self.d.linked()
-        self.assertEqual(self.v.begin.call_count,first+2)
-        self.assertIsNone(self.d.sid)
+        self.v.reset.assert_called_once_with(sid)
+        self.assertIsNone(self.d.capture_ticket())
+        self.assertEqual(self.d.command({'op':'renew','id':self.key}),{'state':'idle'})
 
-    def test_no_voice_motion_bypass_and_no_face_speech_without_confirmed_play(self):
+    def test_spoken_move_announces_confirmation_but_gestures_and_faces_keep_their_path(self):
         app=self.server.app
-        app.claim_agent_turn=Mock();app.offer_suggestion=Mock();app.simulate_agent_action=Mock(side_effect=AssertionError('direct motion'))
+        app.claim_agent_turn=Mock();app.offer_suggestion=Mock();app.execute_spoken=Mock(return_value={'status':'confirmation_required'})
         self.server.agent.reply.return_value={'text':'','suggest':'forward','lang':'zh'}
-        self.turn('你好点点，前进')
-        app.offer_suggestion.assert_called_once_with('forward',23);app.simulate_agent_action.assert_not_called()
+        self.tap();self.v.cue.reset_mock();self.turn('前进')
+        app.execute_spoken.assert_called_once_with('forward',app.spoken_permit.return_value,23);app.offer_suggestion.assert_not_called()
         self.assertRegex(app.claim_agent_turn.call_args.args[0],r'^[0-9a-f]{32}$')
-        self.assertIn('60 秒',self.v.say.call_args.args[1])
+        self.assertEqual(self.v.say.call_args.args[1],confirmation('forward','zh',True))
+        self.server.agent.reply.return_value={'text':'','suggest':'forward','lang':'zh'}
+        self.next_tap();self.turn('推荐前进');self.assertEqual(app.execute_spoken.call_count,1)
+        app.execute_spoken.return_value={'status':'requested'}
+        self.server.agent.reply.return_value={'text':'','suggest':'wave','lang':'zh'}
+        self.next_tap();self.turn('挥挥手');self.assertIn('已请求',self.v.say.call_args.args[1])
+        self.assertEqual([call.args[1] for call in self.v.cue.call_args_list],['wake','wake'])
+        self.v.cue.reset_mock()  # Two explicit follow-up taps; expression playback is independent.
         app.expression=Mock(return_value={'status':'rejected'})
         media.expression(self.server,{'face':'wink','session':'robot'});self.v.cue.assert_not_called()
         # A real accepted face speaks from PC3; the host must not play a second cue.
         app.expression.return_value={'status':'accepted','speech_accepted':True}
         media.expression(self.server,{'face':'wink','session':'robot'});self.v.cue.assert_not_called()
-        self.d.touch();self.d.touch();self.assertEqual(self.v.cue.call_count,1)
-        self.assertEqual(self.v.cue.call_args.args[1],'head_touch')
+
+    def test_local_recorder_is_not_opened_by_startup_and_is_closed_on_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);path=root/'scripts/voice/microphone.py';path.parent.mkdir(parents=True)
+            opened=root/'opened';closed=root/'closed'
+            path.write_text("import signal,time\nfrom pathlib import Path\n"
+                +f"def stop(*a):\n Path({str(closed)!r}).touch()\n raise SystemExit\n"
+                +f"signal.signal(signal.SIGTERM,stop)\nPath({str(opened)!r}).touch()\nwhile True: time.sleep(1)\n")
+            mic=LocalMicrophone(root,{'asr_python':sys.executable},self.d)
+            try:
+                def wait_for(test):
+                    end=time.monotonic()+2
+                    while not test() and time.monotonic()<end:time.sleep(.01)
+                    self.assertTrue(test())
+                wait_for(lambda:self.d.online)
+                time.sleep(.12);self.assertFalse(opened.exists())
+                g=self.d.command({'op':'prepare'})['id']
+                self.d.command({'op':'start','id':g,'language':'zh'});wait_for(opened.exists)
+                self.d.command({'op':'stop','id':g});wait_for(closed.exists)
+                self.r.transcribe.assert_not_called()
+            finally:mic.close()
 
 
 class FocusTests(unittest.TestCase):
@@ -110,18 +176,19 @@ class FocusTests(unittest.TestCase):
         self.assertEqual(o.step(None,b''),'idle')
 
     def test_audio_boundaries_stale_mic_and_held_touch(self):
-        clock=[1.];b=BoardAudio(clock=lambda:clock[0])
+        clock=[1.];b=BoardAudio(clock=lambda:clock[0]);b.capture_ready=True;k='a'*32
+        self.assertTrue(b.touch(2));self.assertFalse(b.touch(2))
         with b.lease() as owned:
             self.assertTrue(owned)
             with b.lease() as other:self.assertFalse(other)
-            b.input(b'AB');b.touch(2);b.touch(2)
-            rep,data=b.step(None,b'');self.assertEqual(data,b'AB');self.assertTrue(rep['touch'])
-            b.touch(2);self.assertFalse(b.step(None,b'')[0]['touch'])
-            b.input(b'CD');clock[0]+=.6
+            b.input(b'XX',ticket=k);self.assertFalse(b.step(None,b'')[1])
+            b.authorize(k);b.input(b'AB',ticket=k);self.assertEqual(b.step(None,b'')[1],b'AB')
+            b.input(b'CD',ticket=k);clock[0]+=.6
             rep,data=b.step(None,b'');self.assertFalse(data);self.assertTrue(rep['gap'])
-            b.input(b'EF');b.touch(1);b.touch(4)
+            clock[0]+=.2;self.assertIsNone(b.authorize(k))  # timed out, a heartbeat cannot re-arm it
+            b.input(b'EF',ticket=k)
         with b.lease():
-            rep,data=b.step(None,b'');self.assertFalse(data);self.assertFalse(rep['touch'])
+            self.assertFalse(b.step(None,b'')[1]);self.assertIsNone(b.current_capture())
 
 
 class PipeEnd:
@@ -138,9 +205,21 @@ class PipeEnd:
 
 
 class DuplexTests(unittest.TestCase):
-    def test_media_lane_moves_real_pcm_touch_and_drops_playback_on_disconnect(self):
+    def test_old_ungated_peer_cannot_take_a_microphone_lease(self):
+        from malecns_lab.exhibit.media import VERSION
+        from malecns_lab.exhibit.pc2_wire import send,receive
+        ar,aw=os.pipe();br,bw=os.pipe();host,peer=PipeEnd(br,aw),PipeEnd(ar,bw)
+        board=BoardAudio();backend=NS(audio=board,stop=threading.Event(),wake=Mock())
+        try:
+            send(host,{'protocol':VERSION,'op':'audio','native_tts':True},time.monotonic()+1)
+            serve_media(peer,backend)
+            self.assertEqual(receive(host,time.monotonic()+1),{'audio':False})
+            self.assertFalse(board.active);backend.wake.assert_not_called()
+        finally:host.close();peer.close()
+
+    def test_gated_media_lane_moves_pcm_and_drops_playback_on_disconnect(self):
         ar,aw=os.pipe();br,bw=os.pipe();h,b=PipeEnd(br,aw),PipeEnd(ar,bw)
-        stop=threading.Event();audio=BoardAudio();sink=[];ready=threading.Event();touched=threading.Event()
+        stop=threading.Event();audio=BoardAudio();audio.capture_ready=True;sink=[];ready=threading.Event()
         sent=threading.Event();got=threading.Event()
         class Output:
             def step(self,token,data):
@@ -150,11 +229,11 @@ class DuplexTests(unittest.TestCase):
         audio.out=Output()
         class Dialog:
             disconnected=False
-            def feed(self,data,*,gap):
+            def capture_ticket(self):return "a"*32
+            def feed(self,data,*,gap,ticket):
                 if data==b'\x12\x00'*400:got.set()
                 ready.set()
             def linked(self):pass
-            def touch(self):touched.set()
             def disconnect(self):self.disconnected=True
         dialog=Dialog();speaker=Speaker()
         backend=NS(audio=audio,stop=stop,wake=lambda:None)
@@ -165,8 +244,8 @@ class DuplexTests(unittest.TestCase):
             try:
                 self.assertTrue(ready.wait(2))
                 play=speaker.play(path)
-                audio.input(b'\x12\x00'*400);audio.touch(4)
-                self.assertTrue(touched.wait(2));self.assertTrue(got.wait(2));self.assertTrue(sent.wait(2))
+                audio.input(b'\x12\x00'*400,ticket='a'*32)
+                self.assertTrue(got.wait(2));self.assertTrue(sent.wait(2))
                 self.assertEqual(sink[0],sample[:HOP])
                 stop.set();g.result(3);h.close();h=None
                 try:f.result(2)

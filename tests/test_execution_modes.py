@@ -152,6 +152,7 @@ class FakeLink:
     def reason(self,idle=False,*,gate="standby"):
         return self.block or ("控制源未确认" if gate in ("drive","preset") and not self.owns() else None)
     def stationary(self):return self.odom[1]==0 and self.odom[2]==0
+    def returning_to_stand(self):return False
     def entering_walk(self):return False
     def moving_confirmed(self):return not self.stationary()
     def standing_confirmed(self):return self.stationary()

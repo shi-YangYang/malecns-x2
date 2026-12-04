@@ -115,6 +115,7 @@ function setKeyLock(b, unavailable, locked) {
 }
 const agentChat = !wall ? bindAgentChat({
   stream: client.chat,
+  voiceRequest:(body, keepalive) => post('agent/voice',body,keepalive),
   history: client.history,
   follow: client.follow,
   historical: feed.historical,
@@ -152,10 +153,7 @@ const driveTransport = {
 };
 const approval = bindConfirmation({
   post,
-  ...driveTransport,
-  gesture: (item) =>
-    beginRound('cue', { id: crypto.randomUUID().replaceAll('-', ''), cue: item.cue, suggestion: item.id }),
-  direction: (item, { id, grip }) => beginRound('press', { id, grip, cue: item.cue, suggestion: item.id }),
+  onError: (e) => message.error(e.message, { key: 'action' }),
 });
 // The service keeps the last result for its journal. A fresh visitor only joins
 // a live round; a spectator who saw that round can keep reading its outcome.
@@ -209,7 +207,7 @@ function render() {
   cockpit?.sync(state, connected, locks.face);
   connector?.sync(ready);
   agentChat?.sync(connected);
-  approval?.sync(state, connected && !unavailable && !locked, connected && !unavailable);
+  approval?.sync(state, connected && !unavailable && !locked);
 }
 function apply(ev) {
   if (ev.instance !== state.instance) {
@@ -233,13 +231,11 @@ function apply(ev) {
     atlas?.clear();
     message.dismiss('action');
   } else if (ev.kind === 'stop') {
-    approval?.end();
     drivePad?.end();
     state.halted = true;
     if (rid && state.current?.id === rid) state.current.phase = 'stopping';
   } else if (ev.kind === 'release') {
     drivePad?.end(rid);
-    approval?.end(rid);
     if (state.current?.id === rid)
       Object.assign(state.current, { phase: 'stopping', stop_reason: d.reason, input_cause: d.input_cause });
   } else if (ev.kind === 'message') {
@@ -261,7 +257,6 @@ function apply(ev) {
     }
     if (ev.kind === 'terminal') {
       drivePad?.end(rid);
-      approval?.end(rid);
       c.phase = d.phase;
       c.result = d;
       const notice = actionNotice(state.mode, d);

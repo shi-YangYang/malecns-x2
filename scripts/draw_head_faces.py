@@ -15,7 +15,7 @@ SYSTEM = ROOT/"assets/head-screen/system"
 IDS = ("wink", "curious", "starry", "hearts")
 AUTO = {"thinking":36}  # Silent, bounded 1.5 s state film; never a visitor button.
 # Ambient/touch timing matches the measured factory blink, calm and happy slots.
-NATIVE_FRAMES = {"idle_blink":40, "idle_calm":35, "head_touch":65}
+NATIVE_FRAMES = {"idle_blink":40, "idle_calm":35, "head_touch":65, "voice_listen":70, "voice_think":60}
 
 
 def render(key, options):
@@ -35,7 +35,12 @@ def render(key, options):
                "-pix_fmt","yuv420p","-b:v","650k","-movflags","+faststart",str(work/video.name)]
         with subprocess.Popen(cmd, stdin=subprocess.PIPE) as enc:
             for i in range(count):
-                frame = eyes.frame(key,i/fps,canvas)
+                pose = {"voice_listen":"curious", "voice_think":"idle_calm"}.get(key,key)
+                # Factory slot 170 can play on ambient audio, without a Pip wake. Only the
+                # session-owned thinking.mp4 may show the three-dot thought bubble.
+                seconds = (i/(count-1)*{"voice_listen":3., "voice_think":1.4}[key]
+                           if key in ("voice_listen","voice_think") else i/fps)
+                frame = eyes.frame(pose,seconds,canvas)
                 enc.stdin.write(frame.tobytes())
                 if key in IDS and i == eyes.POSTER_FRAME:
                     frame.resize((320,192), eyes.LANCZOS).save(work/poster.name)

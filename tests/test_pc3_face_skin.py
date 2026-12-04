@@ -20,7 +20,7 @@ except ImportError:
 class FaceSkinTests(unittest.TestCase):
     def setUp(self):
         tmp=TemporaryDirectory();self.addCleanup(tmp.cleanup)
-        self.root=Path(tmp.name);self.pack=self.root/'pack';self.pack.mkdir()
+        self.root=Path(tmp.name).resolve();self.pack=self.root/'pack';self.pack.mkdir()
         self.archive=self.root/'original';self.archive.mkdir()
         self.guard=theme.stock('charging')
         self.files={p:(p.stem+'-original').encode() for p in [*theme.fixtures(),self.guard]}
@@ -82,6 +82,50 @@ class FaceSkinTests(unittest.TestCase):
         self.assertEqual(self.lists,[[30,31]])
         self.assertTrue(all(self.where(p).read_bytes()==self.new[p] for p in self.new))
         self.assertEqual(self.where(self.guard).read_bytes(),self.files[self.guard])
+
+    def test_upgrade_from_mixed_old_idle_new_buttons_preserves_native_voice_slots_on_rollback(self):
+        import shutil
+        previous=self.root/'previous';shutil.copytree(self.pack,previous)
+        manifest=json.loads((previous/'skin.json').read_bytes())
+        for p,name in theme.fixtures().items():
+            if p in {theme.stock(s) for s in theme.VOICE_SLOTS}:
+                del manifest['files'][theme.key(p)]; (previous/name).unlink()
+            elif p.parent==theme.STOCK:
+                old=b'previous-'+self.new[p];(previous/name).write_bytes(old)
+                manifest['files'][theme.key(p)]=theme.digest(old);self.put(p,old)
+            else:self.put(p,self.new[p])
+        (previous/'skin.json').write_text(json.dumps(manifest))
+        self.put(theme.CONFIG,b'default_emotion: {emotion_ids: [30, 31], counts: [1, 3]}\nschema_version: 2\n')
+        before={p:self.where(p).read_bytes() for p in self.new}
+        for a,b in ((previous,self.pack),(self.pack,previous)):
+            theme.switch(self.archive,b,from_pack=a,where=self.where,write=self.write,playlist=self.api)
+            if b==self.pack:self.assertTrue(all(self.where(p).read_bytes()==v for p,v in self.new.items()))
+        self.assertEqual(before,{p:self.where(p).read_bytes() for p in self.new})
+        self.assertEqual(self.lists,[])
+
+    def test_full_theme_upgrades_and_restores_private_one_shots_including_previously_absent_files(self):
+        old=self.root/'legacy'
+        import shutil
+        shutil.copytree(self.pack,old)
+        private=self.pack/'private';private.mkdir()
+        plan=json.loads((self.pack/'skin.json').read_bytes());plan['private']={}
+        for k in theme.PRIVATE:
+            data=('silent-'+k).encode();(private/(k+'.mp4')).write_bytes(data)
+            plan['private'][k+'.mp4']=theme.digest(data)
+        (self.pack/'skin.json').write_text(json.dumps(plan))
+        self.put(theme.BUTTONS/'thinking.mp4',b'old-thought')
+        theme.switch(self.archive,old,where=self.where,write=self.write,playlist=self.api)
+        def change(a,b):theme.switch(self.archive,b,from_pack=a,where=self.where,write=self.write,playlist=self.api)
+        change(old,self.pack)
+        for k in theme.PRIVATE:
+            self.assertEqual(self.where(theme.BUTTONS/(k+'.mp4')).read_bytes(),('silent-'+k).encode())
+        change(self.pack,old)
+        self.assertFalse(self.where(theme.BUTTONS/'head_touch.mp4').exists())
+        self.assertFalse(self.where(theme.BUTTONS/'voice_listen.mp4').exists())
+        self.assertEqual(self.where(theme.BUTTONS/'thinking.mp4').read_bytes(),b'old-thought')
+        self.assertEqual(self.where(self.guard).read_bytes(),self.files[self.guard])
+        (private/'thinking.mp4').write_bytes(b'bad')
+        with self.assertRaisesRegex(ValueError,'Private film changed'):change(old,self.pack)
 
     def test_partial_asset_failure_rolls_back_before_selecting_idle(self):
         write=self.write; count=0

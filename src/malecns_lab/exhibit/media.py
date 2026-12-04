@@ -79,9 +79,12 @@ def serve_media(sock, backend, *, receipt=None, frames_only=False):
         return keep
     elif frames_only: raise ValueError("图像连接只允许读取下一帧")
     elif op == "audio":
+        send(sock, {"audio":False}, due)  # Legacy peers have no physical capture gate.
+    elif op == "audio_gated":
         from .voice.lane import serve_audio
         if getattr(backend,"audio",None) is not None:backend.wake()
-        return serve_audio(sock, getattr(backend,"audio",None), backend.stop)
+        return serve_audio(sock, getattr(backend,"audio",None), backend.stop,
+                           speak=getattr(backend,"speak",None) if req.get("native_tts") is True else None)
     elif op == "receipt" and receipt and ident(req.get("peer")) and ident(req.get("id")):
         send(sock, {"done": receipt(req["peer"], req["id"])}, due)
     elif op == "face" and isinstance(req.get("face"), str) and req["face"] in FACES:

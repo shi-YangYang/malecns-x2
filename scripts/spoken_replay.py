@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Air-gapped input WAVs -> wake/ASR -> Pip's real local model -> new WAVs. No robot or microphone."""
+"""Air-gapped input WAVs -> chat-button/ASR -> Pip's real local model -> new WAVs. No robot or microphone."""
 import argparse
 import json
 from pathlib import Path
@@ -25,8 +25,9 @@ class ReplayExhibit:
     mode='dev'
     def snapshot(self):
         return {'seq':0,'catalog':[],'current':None,'graph':None,'target_status':'offline','mode':'dev'}
-    def agent_expression(self,*args):
-        return {'status':'preview'}
+    def spoken_permit(self, disconnected):
+        from malecns_lab.exhibit.agent_drive import SpokenPermit
+        return SpokenPermit(None, 0, 0., disconnected)  # No actuator in a file replay.
     def __getattr__(self,name):raise Unavailable('离线回放没有动作执行端')
 
 
@@ -79,16 +80,31 @@ def main():
     server=SimpleNamespace(app=ReplayExhibit(),chat_contexts=ContextStore(),voice=voice,
                            agent=VisitorAgent(local_model=llm))
     dialog=Dialogue(server,Recognizer(ROOT,cfg),on_event=event)
+    dialog.linked()
+    grant=None
+    stopped=threading.Event()
+    def heartbeat():
+        while not stopped.wait(1):
+            if grant: dialog.command({'op':'renew','id':grant})
+    keeper=threading.Thread(target=heartbeat,daemon=True);keeper.start()
     try:
         for file in a.inputs:
             current={'file':file.name,'events':[],'outputs':[]};session['inputs'].append(current)
-            start=time.monotonic(); data=read_wav(file)+bytes(24000)
-            for offset in range(0,len(data),2560):dialog.feed(data[offset:offset+2560])
+            start=time.monotonic()
+            # Each input file is a new, explicit visitor tap, not automatic listening.
+            grant=dialog.command({'op':'prepare',**({'previous':grant} if grant else {})})['id']
+            dialog.command({'op':'start','id':grant,'language':'zh'})
+            deadline=time.monotonic()+10
+            while dialog.capture_ticket()!=grant:
+                if time.monotonic()>=deadline:raise RuntimeError('唤醒应声未结束')
+                time.sleep(.04)
+            data=read_wav(file)+bytes(24000)
+            for offset in range(0,len(data),2560):dialog.feed(data[offset:offset+2560],ticket=grant)
             if not dialog.wait_input(150):raise RuntimeError('语音输入回合超时')
             deadline=time.monotonic()+300
             while voice.busy():
                 if time.monotonic()>deadline: raise RuntimeError('语音合成超时')
-                dialog.feed(bytes(2560));time.sleep(.1)
+                dialog.feed(bytes(2560),ticket=grant);time.sleep(.1)
             time.sleep(.34)
             if any(e['event']=='error' for e in current['events']):raise RuntimeError('离线回合失败')
             if any(e['event'] in ('awake','reply') for e in current['events']) and not current['outputs']:
@@ -97,7 +113,7 @@ def main():
         count=verify_replay(session,out,turns=a.expect_turns,last=a.expect_last)
         print(f'{count} 个语音问答；记录：{out / "result.json"}',flush=True)
     finally:
-        dialog.close();voice.close();llm.close()
+        stopped.set();keeper.join();dialog.close();voice.close();llm.close()
 
 
 if __name__=='__main__':main()

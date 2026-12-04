@@ -1,0 +1,5 @@
+{
+  "asr_python": "/opt/voice/asr-env/bin/python",
+  "asr_model": "/opt/voice/whisper-large-v3-turbo",
+  "asr_language": "zh"
+}

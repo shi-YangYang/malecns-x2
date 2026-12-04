@@ -268,6 +268,15 @@ class PhysicalFeedback:
         return (self.owns() and self._running(STABLE, "LOCOMOTION_DEFAULT")
                 and 0 <= time.monotonic()-self.mc[0] <= ENTRY_FRAME_AGE)
 
+    def returning_to_stand(self):
+        # The native player reports MOVING/LOCOMOTION with status 200 while
+        # handing an already released gait back to STAND (about 3 s on site).
+        if not self.profile_ok or not self.owns(): return False
+        at, m = self.mc
+        return (0 <= time.monotonic()-at <= ENTRY_FRAME_AGE and fsm_state(m) == MOVING
+                and m.action_info.action_desc == "LOCOMOTION_DEFAULT" and m.action_info.status.value == 200
+                and m.body_status.value == 1 and m.motion_status.player_state.value == 0)
+
     def standing_confirmed(self):
         return self._running(STABLE, "STAND_DEFAULT")
 

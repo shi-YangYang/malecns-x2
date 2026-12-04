@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 
+from .agent_drive import AgentDrive, SpokenPermit, DIRECTIONS as AGENT_DIRECTIONS
 from .codec import observe_action
 from .drive import (CHORDS, DIRECTIONS, Grip, DirectionChange, HEADING_GUARD, TURN_STALLED, LINEAR_STALLED,
                     LEASE_SECONDS, SWITCH_WINDOW, heading_tripped, stall_reason)
@@ -83,7 +84,8 @@ class LiveExhibit:
         self.stream = None
         self.last_use = time.monotonic()
         self.dev_screens=0
-        self.sim_demo = None
+        self.agent_drive = None
+        self.spoken_round = None
         self.agent_turns = deque(maxlen=512)  # Only opaque IDs; never retain visitor text.
         self.suggestion_until = 0.
         self.suggestion_source = None
@@ -112,7 +114,7 @@ class LiveExhibit:
                         **deepcopy(self.state))
 
     def _suggestion_key(self, cue, link=None):
-        if self.state.get("face_busy") or self.active or self.state["halted"] or cue not in {r["key"] for r in self.state["catalog"]}:
+        if self.state.get("face_busy") or self.active or self.state["halted"] or (cue not in FACES and cue not in {r["key"] for r in self.state["catalog"]}):
             return None
         if link is None: link = self._robot_frame() if self.mode=="real" and self.simroot else {}
         if not self._available(link) or (self.mode=="real" and cue in PRESETS and not self._robot_status(link)[2]):
@@ -124,11 +126,16 @@ class LiveExhibit:
         with self.cv:
             stamp = self._suggestion_key(cue)
             if not stamp or seq != self.seq: raise Unavailable("现在不适合发动作建议")
-            self.suggestion_source = stamp
-            self.suggestion_until = time.monotonic()+AGENT_CONFIRM_SECONDS
-            item = dict(id=uuid.uuid4().hex, cue=cue, expires=time.time()+AGENT_CONFIRM_SECONDS)
-            self.state["suggestion"] = item
-            self._event("suggestion", suggestion=item)
+            self._publish_suggestion(cue, stamp)
+
+    def _publish_suggestion(self, cue, stamp):
+        """Caller holds cv. Once offered, only the control screen can start this request."""
+        self.suggestion_source = stamp
+        self.suggestion_until = time.monotonic()+AGENT_CONFIRM_SECONDS
+        item = dict(id=uuid.uuid4().hex, cue=cue, expires=time.time()+AGENT_CONFIRM_SECONDS)
+        self.state["suggestion"] = item
+        self._event("suggestion", suggestion=item)
+        return {"status":"confirmation_required"}
 
     def claim_agent_turn(self, turn, seq):
         if not isinstance(turn,str) or not re.fullmatch("[a-f0-9]{32}",turn): raise ValueError("无效的对话编号")
@@ -136,42 +143,84 @@ class LiveExhibit:
             if seq!=self.seq or turn in self.agent_turns: raise Unavailable("展台状态已变化或请求已处理")
             self.agent_turns.append(turn)
 
-    def simulate_agent_action(self, cue, seq):
-        """Simulation only: one short move, never a latched direction or a future job."""
+    def spoken_permit(self, disconnected):
+        """Captured by microphone ingress before ASR; never constructed from an HTTP field."""
         with self.cv:
-            if (self.mode!="dev" or self.environment!="development" or seq!=self.seq or
-                    not self._suggestion_key(cue)): raise Unavailable("仿真端未就绪")
-            rid=uuid.uuid4().hex; key=uuid.uuid4().hex if cue in DIRECTIONS else None
-            self.submit(cue,rid,grip=key)
-            if key:
-                self.renew_drive(rid,key,1)
-                self.sim_demo=(rid,key,time.monotonic()+3,False)
-            return rid
+            link = self._robot_frame() if self.mode=="real" and self.simroot else {}
+            origin = (self.state["session"], link.get("handset_generation"), link.get("pc2_session"))
+            if not self._available(link) or self.active or self.change or self.state.get("face_busy") or self.state["halted"]:
+                origin = None
+            return SpokenPermit(origin, self.seq, time.monotonic()+10., disconnected)
 
-    def _tick_sim_demo(self):
-        # Called under cv by the existing monitor, after lease expiry. No autonomous
-        # producer survives shutdown, and a late tick can never revive a released grip.
-        if not self.sim_demo: return
-        rid,key,deadline,sent=self.sim_demo
-        if (self.mode!="dev" or self.environment!="development" or self.active!=rid
-                or not self.grip or self.grip.key!=key or self.grip.ended):
-            self.sim_demo=None;return
-        now=time.monotonic()
-        if now>=deadline:
-            self.sim_demo=None;self.release_drive(rid,key);return
-        if not sent and self.state["current"]["phase"] in ("sent","measured"):
-            self.sim_demo=(rid,key,min(deadline,now+.75),True)
-        if not self.renew_drive(rid,key,self.grip.seq+1): self.sim_demo=None
-
-    def agent_expression(self,face,sid,seq):
+    def execute_spoken(self, cue, permit, seq):
         with self.cv:
-            if self.seq!=seq or self.state["session"]!=sid: raise Unavailable("场次已变化")
-            if self.mode=="dev":
-                result=self.expression(face,sid)
-                # A momentary media event, not persisted in the state snapshot or replayed after expiry.
+            stamp = self._suggestion_key(cue)
+            if (not stamp or permit.seq != seq or seq != self.seq or stamp != permit.origin or permit.disconnected.is_set()
+                    or time.monotonic() >= permit.until):
+                raise Unavailable("这次语音指令已过期或执行端未就绪")
+            if cue in AGENT_DIRECTIONS:
+                return self._publish_suggestion(cue, stamp)
+            if cue not in FACES:
+                return self._begin_agent_move(cue, stamp, permit)
+            sid = self.state["session"]
+            self._reserve_face(cue, sid)
+        return self._play_agent_face(cue, sid)
+
+    def accept_suggestion(self, key, sid):
+        # The control screen sends only the one-use ticket, never a cue or a duration.
+        with self.cv:
+            item = self.state.get("suggestion")
+            if (not item or item["id"] != key or self.state["session"] != sid
+                    or time.monotonic() >= self.suggestion_until
+                    or self._suggestion_key(item["cue"]) != self.suggestion_source):
+                raise Unavailable("这条建议已失效")
+            cue = item["cue"]
+            origin = self.suggestion_source
+            self.dismiss_suggestion(key)
+            if cue not in FACES:
+                return self._begin_agent_move(cue, origin)
+            self._reserve_face(cue, sid)
+        return self._play_agent_face(cue, sid)
+
+    def _begin_agent_move(self, cue, origin, permit=None):
+        if cue not in PRESETS and cue not in AGENT_DIRECTIONS:
+            raise Unavailable("未开放的动作")
+        rid = uuid.uuid4().hex
+        key = uuid.uuid4().hex if cue in AGENT_DIRECTIONS else None
+        self.submit(cue, rid, grip=key, origin=origin)
+        self.spoken_round = (rid, permit) if permit else None
+        if key:
+            self.agent_drive = AgentDrive(rid, key, cue, time.monotonic()+9., permit.disconnected if permit else None)
+            self._tick_agent_drive()
+        return {"status":"requested", "request_id":rid}
+
+    def _tick_agent_drive(self, *, renew=True):
+        job = self.agent_drive
+        if not job:
+            return
+        if self.active != job.rid or not self.grip or self.grip.key != job.key or self.grip.ended:
+            self.agent_drive = None
+            return
+        if self.mode=="real" and renew:
+            link = self._robot_frame()
+            if (not link or self.press_pc2 != link.get("pc2_session")
+                    or self.press_generation != link.get("handset_generation")):
+                self._end_drive(HANDSET_TAKEOVER if self._handset_changed(link) else "expired")
+                self.agent_drive = None
+                return
+        cur = self.state["current"]
+        now = time.monotonic()
+        if (job.end_input(now, cur.get("feedback")) or
+                (renew and not self.renew_drive(job.rid, job.key, self.grip.seq+1))):
+            self.release_drive(job.rid, job.key)
+            self.agent_drive = None
+
+    def _play_agent_face(self, face, sid):
+        result = self._play_reserved_face(face, sid)
+        with self.cv:
+            if sid == self.state["session"]:
                 self._event("face_preview",face=face,expires=time.time()+3,session=sid)
-                return result
-        return self.expression(face,sid)
+        return {**result,"face":face}
 
     def dismiss_suggestion(self, key):
         with self.cv:
@@ -297,7 +346,7 @@ class LiveExhibit:
             with self.cv:
                 if self.closing.is_set(): return
                 self._expire_drive()
-                self._tick_sim_demo()
+                self._tick_agent_drive()
                 self._expire_face()
                 item = self.state.get("suggestion")
                 if item and (time.monotonic()>=self.suggestion_until or
@@ -517,7 +566,6 @@ class LiveExhibit:
             if not session or session!=self.state["session"]: raise Unavailable("连接已更新，请重新点选动作")
             if cue not in DIRECTIONS and self.state.get("face_busy"): raise Unavailable("表情播放中，请稍后再试。")
             if previous is not None:
-                if kwargs.get("suggestion") is not None: raise ValueError("建议不能接续方向")
                 if rid in self.seen:
                     if self.seen[rid]!=cue: raise ValueError("请求编号已用于其他动作")
                     return False
@@ -537,7 +585,7 @@ class LiveExhibit:
                     raise Unavailable("执行端暂不可用")
             return self.submit(cue,rid,**kwargs)
 
-    def submit(self,cue,rid,*,grip=None,suggestion=None):
+    def submit(self,cue,rid,*,grip=None,origin=None):
         if cue not in ACTIONS or not re.fullmatch("[a-f0-9]{32}",rid): raise ValueError("无效的互动请求")
         if ((cue in DIRECTIONS) != (grip is not None)
                 or grip is not None and (not isinstance(grip,str) or not re.fullmatch("[a-f0-9]{32}",grip))):
@@ -547,11 +595,8 @@ class LiveExhibit:
                 if self.seen[rid] != cue: raise Unavailable("该互动编号已用于另一种刺激")
                 return False
             link=self._robot_frame() if self.mode=="real" and self.simroot else {}
-            if suggestion is not None:
-                item=self.state.get("suggestion")
-                if (not item or item["id"]!=suggestion or item["cue"]!=cue or
-                        time.monotonic()>=self.suggestion_until or self._suggestion_key(cue,link)!=self.suggestion_source):
-                    raise Unavailable("这条建议已失效")
+            if origin is not None and self._suggestion_key(cue, link) != origin:
+                raise Unavailable("连接已更新，请重新请求")
             if (cue not in DIRECTIONS and self.state.get("face_busy")) or not self._available(link) or self.active or self.change or self.state["halted"]:
                 raise Unavailable("执行端未就绪、正在执行，或已停止")
             if self.environment=="production" and cue not in (*DIRECTIONS,*PRESETS):
@@ -598,6 +643,9 @@ class LiveExhibit:
         def cancelled():
             with self.cv:
                 self._expire_drive()
+                voice = self.spoken_round
+                if voice and voice[0] == rid and (voice[1].disconnected.is_set() or time.monotonic() >= voice[1].until):
+                    return True
                 return self.stop_flag.is_set() or bool(self.grip and self.grip.ended)
         def frame(sample):
             with self.cv:
@@ -627,6 +675,10 @@ class LiveExhibit:
                 decision=dict(schema="malecns.live-decision.v2",session=self.state["session"],request_id=rid,
                               decoded=decoded,intent=intent_for(decoded),**details,
                               graph_sha256=self.brain.graph_hash,created_mono=time.monotonic(),activity=trace)
+                if self.agent_drive and self.agent_drive.rid == rid:
+                    self._tick_agent_drive(renew=False)
+                    if cancelled(): raise InterruptedError()
+                    self.agent_drive.sent_at = time.monotonic()
                 if self.grip: decision["control"]="hold"
                 if self.mode=="real": decision["handset_generation"]=self.press_generation
                 if self.pc2_client: decision["pc2_session"]=self.press_pc2
@@ -661,6 +713,7 @@ class LiveExhibit:
                     self.last_direction=(rid,self.grip.key,self.state["session"],self.press_generation,self.press_pc2,
                                          time.monotonic()+SWITCH_WINDOW)
                 else: self._drop_change()
+                self.spoken_round=self.agent_drive=None
                 self.active=None; self.case=None; self.grip=None; self.press_generation=self.press_pc2=None; self.last_use=time.monotonic()
                 self._advance_change()
                 self.cv.notify_all()
@@ -704,6 +757,7 @@ class LiveExhibit:
                             if decoded not in DIRECTIONS or msg["drive_end"]!=stall_reason(decoded) or not self.grip:
                                 raise RuntimeError("本次方向收步反馈无效")
                             if not self.stop_flag.is_set(): self._end_drive(msg["drive_end"])
+                        self._tick_agent_drive(renew=False)
                         if self.grip and not self.grip.ended and not self.stop_flag.is_set():
                             deadline=time.monotonic()+47  # only fresh bridge feedback extends supervision
                         moved=(msg.get("measured",False) if self.mode=="real" or decoded in PRESETS else
@@ -936,21 +990,27 @@ class LiveExhibit:
             self._event("system",face_busy=False)
 
     def expression(self, face, sid):
-        if not isinstance(face,str) or face not in FACES: raise ValueError("无效表情")
         with self.cv:
-            if self.state["halted"]:
-                raise Unavailable("需现场确认，表情没有发送。")
-            if sid!=self.state["session"] or (self.mode=="real" and not self._media_session(sid)):
-                raise Unavailable("连接已更新，表情没有发送。请等控制页就绪。")
-            if (self.active and not self._released_input()) or self.change or self.state.get("face_busy"):
-                raise Unavailable("当前互动尚未结束，请稍后再试。")
-            if self.mode=="real" and not self._available():
-                raise Unavailable("机器人尚未就绪，表情没有发送。")
-            # Reserve before the network call. Keep the gate through playback,
-            # including when a delivered command may have lost its acknowledgment.
-            self.face_until=math.inf
-            self.state["face_busy"]=True
-            self._event("system",face_busy=True)
+            self._reserve_face(face, sid)
+        return self._play_reserved_face(face, sid)
+
+    def _reserve_face(self, face, sid):
+        if not isinstance(face,str) or face not in FACES: raise ValueError("无效表情")
+        if self.state["halted"]:
+            raise Unavailable("需现场确认，表情没有发送。")
+        if sid!=self.state["session"] or (self.mode=="real" and not self._media_session(sid)):
+            raise Unavailable("连接已更新，表情没有发送。请等控制页就绪。")
+        if (self.active and not self._released_input()) or self.change or self.state.get("face_busy"):
+            raise Unavailable("当前互动尚未结束，请稍后再试。")
+        if self.mode=="real" and not self._available():
+            raise Unavailable("机器人尚未就绪，表情没有发送。")
+        # Reserve before the network call. Keep the gate through playback,
+        # including when a delivered command may have lost its acknowledgment.
+        self.face_until=math.inf
+        self.state["face_busy"]=True
+        self._event("system",face_busy=True)
+
+    def _play_reserved_face(self, face, sid):
         try:
             if self.mode=="dev": return {"status":"preview"}
             receipt=self.media.request(sid,"face",face=face,voice_receipt=True)

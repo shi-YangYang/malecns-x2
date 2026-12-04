@@ -44,10 +44,6 @@ class Exhibit:
     def offer_suggestion(self, cue, seq):
         self.effects.append(["offer", cue])
 
-    def agent_expression(self, face, session, seq):
-        self.effects.append(["face", face])
-        return {"status": "preview"}
-
 
 class CountedAgent(VisitorAgent):
     calls = 0

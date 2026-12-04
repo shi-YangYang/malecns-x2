@@ -5,10 +5,15 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
+from threading import Event
+
+from malecns_lab.exhibit.media_ros import RosMedia
+from malecns_lab.exhibit.media import PC3_DIR
+from malecns_lab.exhibit.speech import CUES
 
 from malecns_lab.exhibit.voice.lane import BoardAudio
-from malecns_lab.exhibit.voice.aimdk import AimAudio
+from malecns_lab.exhibit.voice.aimdk import AimAudio, HeadTouch
 from malecns_lab.exhibit.voice.input import pcm
 
 SHARE=next((Path(__file__).resolve().parents[1]/'vendor').glob('*/src/aimdk_msgs/prebuilt_aarch64/share/aimdk_msgs'))
@@ -73,13 +78,24 @@ class RobotSchema(unittest.TestCase):
         names=['AudioCapture','AudioPlayback','TouchState','FocusResponse','CommonState']
         msgs=NS(**{n:msg(n) for n in names})
         srvs=NS(**{n:srv(n) for n in ['RequestAudioFocus','AbandonAudioFocus']})
-        node=Node();board=BoardAudio()
+        node=Node();ros=RosMedia(Event(),voice_enabled=True);board=ros.audio;spoken=Event()
+        display=Client();ros.ros=(node,srv('PlayVideo'),[display])
+        ros.speak=Mock(side_effect=lambda _:spoken.set())
         with patch.dict(sys.modules,{'aimdk_msgs.msg':msgs,'aimdk_msgs.srv':srvs}):
+            contact=HeadTouch(node,board,object(),ros._head_touch)
             adapter=AimAudio(node,board,object())
+        self.addCleanup(contact.close)
         self.addCleanup(adapter.close)
-        mic=node.sub['/aima/hal/audio/capture'];touch=node.sub['/aima/hal/sensor/touch_head']
+        topic='/aima/hal/audio/capture';self.assertNotIn(topic,node.sub);touch=node.sub['/aima/hal/sensor/touch_head']
+        t=msg('TouchState')();t.header.stamp.sec=10;t.event_type=t.TOUCH
+        touch(t);touch(t)
+        self.assertTrue(spoken.wait(1));ros.speak.assert_called_once_with(CUES['head_touch'])
+        self.assertEqual([(r.video_path,r.mode) for r,_ in display.calls],[(PC3_DIR+'/head_touch.mp4',1)])
+        self.assertNotIn(topic,node.sub)
         token='a'*32; pkg='malecns_voice_'+token
         with board.lease():
+            self.assertNotIn(topic,node.sub)
+            grant='b'*32;board.authorize(grant);adapter.sync_capture();mic=node.sub[topic]
             m=msg('AudioCapture')();m.mic_channels=m.ref_channels=1
             m.info.channels=2;m.info.sample_rate=16000;m.info.sample_format='S16_LE';m.info.coding_format='pcm'
             m.data.data=pcm([103,-29000]*160)
@@ -87,7 +103,7 @@ class RobotSchema(unittest.TestCase):
             m.stamps.sec=10;mic(m)
             t=msg('TouchState')();t.header.stamp.sec=10;t.event_type=t.TOUCH;touch(t)
             reply,data=board.step(token,b'');self.assertEqual(data,pcm([103]*160))
-            self.assertTrue(reply['touch']);self.assertEqual(reply['state'],'waiting')
+            self.assertTrue(board.latched);self.assertEqual(reply['state'],'waiting')
             req,f=node.clients['/aimdk_5Fmsgs/srv/RequestAudioFocus'].calls[0]
             self.assertEqual(req.focus_requester.pkg_name,pkg);self.assertEqual(req.focus_requester.priority,6)
             self.assertFalse(node.pub)
@@ -102,5 +118,10 @@ class RobotSchema(unittest.TestCase):
             loss=msg('FocusResponse')();loss.pkg_name=pkg;loss.focus_gain=False
             node.sub['/aima/hal/audio/focus_response'](loss)
             self.assertEqual(board.step(token,b'\x09\0'*320)[0]['state'],'denied');self.assertEqual(len(node.pub),1)
+            board.authorize(None);adapter.sync_capture();self.assertNotIn(topic,node.sub)
+            board.authorize('c'*32);adapter.sync_capture()
+            with patch('malecns_lab.exhibit.voice.aimdk.capture_pcm',side_effect=AssertionError('stale DDS callback')):
+                mic(m);self.assertFalse(board.step(None,b'')[1])
+        adapter.sync_capture();self.assertNotIn(topic,node.sub)
         release,_=node.clients['/aimdk_5Fmsgs/srv/AbandonAudioFocus'].calls[-1]
         self.assertEqual(release.focus_requester.pkg_name,pkg)

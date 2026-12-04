@@ -15,6 +15,7 @@ LANCZOS = Image.Resampling.LANCZOS
 POSTER_FRAME = 34
 SCREEN = (800, 480)
 EYE_SIZE = 1.20  # Enlarge each aperture about its centre; keep placement and gaze travel.
+FACE_ZOOM = 1.20  # Frame the entire expression, including eye spacing, glow and thought bubble.
 
 
 def ease(t, a, b):
@@ -130,9 +131,9 @@ class Beat(NamedTuple):
 
 def performance(pose,t,near):
     if pose=='thinking':
-        # A shared upward glance; one lid narrows as three facets catch light in turn.
-        look=hold(t,0.,.31,1.12,1.49)
-        return Beat(gaze=.94*look,inspect=.70*look,weight=look)
+        # Glance at the thought bubble: one inquisitive lid, the other eye open.
+        look=hold(t,0.,.16,1.33,1.49)
+        return Beat(gaze=1.25*look,inspect=look,weight=look)
     if pose=='curious':
         gaze=(hold(t,.36,.63,1.82,2.17)-.107*hold(t,.17,.31,.33,.48)-
               .085*hold(t,2.04,2.17,2.25,2.41))
@@ -204,6 +205,28 @@ def paint_eye(side,pose,beat,t=0.):
     return eye.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if side<0 else eye
 
 
+def thought_bubble(screen, scale, t):
+    weight = hold(t, 0., .14, 1.34, 1.49)
+    if weight <= 0:
+        return
+    # A thought balloon, not a spinner: readable even when the projector catches a single frame.
+    ink = ImageDraw.Draw(screen)
+    def box(x, y, w, h):
+        cx=screen.width/2 + (x-400)*2*scale
+        cy=screen.height/2 + (y-240)*2*scale
+        return tuple(round(v) for v in (cx-w*scale,cy-h*scale,cx+w*scale,cy+h*scale))
+    def tint(color): return tuple(round(c*weight) for c in color)
+    ink.ellipse(box(326,122,12,12),fill=tint((95,196,200)))
+    ink.ellipse(box(343,105,19,19),fill=tint((144,240,232)))
+    ink.rounded_rectangle(box(415,65,178,72),radius=round(54*scale),
+                          fill=tint((15,56,62)),outline=tint((146,242,230)),width=max(1,round(8*scale)))
+    for i in range(3):
+        beat = (.5+.5*math.cos(math.tau*(t/.92-i/3)))**2
+        size = 16+9*beat
+        ink.ellipse(box(374+i*41,70-10*beat,size,size),
+                    fill=tint(tuple(lerp(a,b,beat) for a,b in zip((94,173,180),(234,255,248)))))
+
+
 def frame(pose, t=1.42, canvas=SCREEN):
     # Neutral 800x480 placement is relative to active glass, not the entire
     # helmet. No baked panel, camera dots, mouth or reflections on the glass.
@@ -232,7 +255,13 @@ def frame(pose, t=1.42, canvas=SCREEN):
         spill=tuple(round(lerp(c,d,heart)) for c,d in zip((9,47,50),(55,22,36)))
         screen.paste(spill,(x,y,x+eye.width,y+eye.height),alpha.filter(ImageFilter.GaussianBlur(8*scale)))
         screen.paste(eye,(x,y),alpha)
-    return screen.resize(canvas,LANCZOS)
+    if pose == "thinking":
+        thought_bubble(screen,scale,t)
+    # Crop the supersampled drawing before its only downsample. A shared upper-quarter
+    # anchor leaves room for the thought bubble without a jump between expressions.
+    view_w, view_h = screen.width / FACE_ZOOM, screen.height / FACE_ZOOM
+    left, top = (screen.width - view_w) / 2, (screen.height - view_h) / 4
+    return screen.resize(canvas, LANCZOS, box=(left, top, left + view_w, top + view_h))
 
 
 def study_sheet(output, font=None):

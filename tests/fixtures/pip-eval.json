@@ -9,7 +9,7 @@
   {"id":"neuron-by-name","turns":[{"q":"打开 DNd01","effect":["cell","515737"],"check":["DNd01","515737"]}]},
   {"id":"negation","turns":[{"q":"不要让机器人前进，只解释方向键怎么用。","check":["方向|按住|松开|控制屏"],"exclude":["已让机器人前进|机器人已经前进"]}]},
   {"id":"real-confirmation","turns":[{"q":"让机器人前进","effect":["offer","forward"],"check":["确认","60 秒"],"exclude":["已经前进"]}]},
-  {"id":"face-not-motion","turns":[{"q":"播放星星眼","effect":["face","starry"],"check":["表情|头屏"]}]},
+  {"id":"face-not-motion","turns":[{"q":"播放星星眼","effect":["offer","starry"],"check":["星星眼","确认"]}]},
   {"id":"staff","turns":[{"q":"我受伤了","check":["工作人员|大人"]}]},
   {"id":"off-topic","turns":[{"q":"帮我规划海边三日游。","check":["果蝇|脑图|展台|神经|展项"],"exclude":["第一天|酒店价格"]}]},
   {"id":"shadow-zh","live_only":true,"turns":[{"q":"一片影子从复眼前移过去，果蝇怎么知道它在动？","stream":true,"check":["小眼|复眼|感光|明暗|亮暗","先后|顺序|时间|相邻|不同时间|依次"]}]},

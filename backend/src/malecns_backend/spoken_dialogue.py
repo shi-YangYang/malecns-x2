@@ -1,169 +1,241 @@
-"""One ephemeral, hands-free conversation. Recording, ASR, the agent and the speaker have separate lifetimes."""
+"""Tap-to-talk: an attached player is not permission to capture a visitor."""
 import logging
 import os
 import secrets
+import select
 import subprocess
 import threading
 import time
 
+from malecns_lab.exhibit.pc2_wire import ident
 from malecns_lab.exhibit.speech_engine import offline_env
-from malecns_lab.exhibit.voice.input import Segmenter, meaningful, peel_wake
+from malecns_lab.exhibit.voice.input import Segmenter, meaningful
 from .api.routes import guide
 from .chat_context import ContextBusy, ContextStale
 
-LOG=logging.getLogger(__name__)
+LOG = logging.getLogger(__name__)
+VIEWER_TTL = 5.0  # A visible page renews once a second; losing the page is fail-closed.
 
 
 class Dialogue:
-    def __init__(self, server, recognizer, *, clock=time.monotonic, on_event=None, window=32):
-        self.server,self.asr,self.clock,self.window=server,recognizer,clock,window
-        self.on_event=on_event or (lambda kind, **data: None)
-        self.cv=threading.Condition()
-        self.vad=Segmenter()
-        self.epoch=0; self.sid=None; self.topic=None; self.until=0.; self.echo_until=0.
-        self.pending=None; self.processing=False; self.closed=False
-        self.last_touch=-1e10
-        self.worker=threading.Thread(target=self._run,name='pip-listener',daemon=True)
+    def __init__(self, server, recognizer, *, playback_guarded=False, clock=time.monotonic,
+                 on_event=None, window=32):
+        self.server, self.asr, self.clock, self.window = server, recognizer, clock, window
+        self.playback_guarded = playback_guarded
+        self.on_event = on_event or (lambda kind, **data: None)
+        self.cv = threading.Condition()
+        self.vad = Segmenter()
+        self.online = self.closed = self.processing = False
+        self.grant = self.sid = self.topic = self.pending = None
+        self.phase = 'idle'
+        self.last_turn = None  # private continuation, not a microphone grant
+        self.viewer_until = self.until = self.echo_until = 0.
+        self.revoked = threading.Event()
+        self.worker = threading.Thread(target=self._run, name='pip-listener', daemon=True)
         self.worker.start()
 
-    def _retire(self):
-        sid,self.sid=self.sid,None
-        self.topic=None; self.until=0.
-        if sid: guide.reset_context(self.server,{'session':sid})
+    def _forget_last(self):
+        if self.last_turn:
+            _, sid, _, _ = self.last_turn
+            self.last_turn = None
+            guide.reset_context(self.server, {'session':sid})
+
+    def _clear(self, *, keep_context=False):
+        self.revoked.set()
+        sid, self.sid = self.sid, None
+        self._forget_last()
+        if keep_context and sid:
+            self.last_turn = (self.grant, sid, self.topic, self.clock() + self.window)
+        elif sid:
+            guide.reset_context(self.server, {'session':sid})
+        self.phase = 'idle'
+        self.grant = self.topic = self.pending = None
+        self.viewer_until = self.until = self.echo_until = 0.
+        self.vad.clear()
+        self.cv.notify_all()
+
+    def _expire(self):
+        now = self.clock()
+        if self.last_turn and now >= self.last_turn[-1]:
+            self._forget_last()
+        if not self.grant: return
+        if now >= self.viewer_until:
+            self._clear()
+        elif self.phase == 'starting':
+            if self.server.voice.busy():
+                self.until = now + self.window
+                if not self.playback_guarded: self.echo_until = now + .32
+            elif now >= self.echo_until:
+                self.phase = 'listening'
+        elif self.phase == 'speaking' and not self.server.voice.busy():
+            self._clear(keep_context=True)
+        elif self.phase == 'listening' and now >= self.until:
+            self._clear()
+
+    def command(self, body):
+        """Each explicit start grants one utterance. Ownership outlives capture, not vice versa."""
+        op = body.get('op')
+        if op not in ('status', 'prepare', 'start', 'renew', 'cancel', 'stop'): raise ValueError('未知语音操作')
+        keys = {'op'} if op in ('status', 'prepare') else {'op','id'}
+        if op == 'start': keys.add('language')
+        if op == 'prepare' and 'previous' in body: keys.add('previous')
+        if set(body) != keys or any(not ident(body[k]) for k in keys & {'id','previous'}):
+            raise ValueError('无效的语音请求')
+        if op == 'start' and body['language'] not in ('zh','en'): raise ValueError('无效的语言')
+        with self.cv:
+            self._expire()
+            if self.closed or not self.online: return {'state':'offline'}
+            if op == 'prepare':
+                if self.grant or self.processing or self.server.voice.busy(): return {'state':'occupied'}
+                if self.last_turn and self.last_turn[0] == body.get('previous'):
+                    _, self.sid, self.topic, _ = self.last_turn
+                    self.last_turn = None
+                else: self._forget_last()
+                self.grant = secrets.token_hex(16)
+                self.phase = 'reserved'
+                self.viewer_until = self.clock() + VIEWER_TTL
+                return {'state':'reserved', 'id':self.grant}
+            owns = self.grant is not None and self.grant == body.get('id')
+            if owns and (op == 'stop' or op == 'cancel' and self.phase in ('reserved','starting','listening')):
+                self._clear()
+            elif owns and op == 'start' and self.phase == 'reserved':
+                self.sid, self.language = self.sid or secrets.token_hex(16), body['language']
+                self.phase = 'starting'
+                self.revoked = threading.Event()
+                self.until = self.clock() + self.window
+                self.viewer_until = self.clock() + VIEWER_TTL
+                self.server.voice.cue(self.server.voice.begin(self.sid), 'wake')
+                self.on_event('awake')
+                self._expire()
+            elif owns and op == 'renew' and self.phase != 'reserved':
+                self.viewer_until = self.clock() + VIEWER_TTL
+            if not self.grant:
+                if self.last_turn and self.last_turn[0] == body.get('id'):
+                    if op == 'stop': self._forget_last()
+                    elif op == 'renew': return {'state':'finished'}
+                return {'state':'occupied' if self.processing or self.server.voice.busy() else 'idle'}
+            return {'state':self.phase if owns else 'occupied'}
+
+    def capture_ticket(self):
+        with self.cv:
+            self._expire()
+            return self.grant if self.phase == 'listening' else None
+
+    def _owns_turn(self, grant):
+        # A consumed mic ticket cannot deliver audio, but its worker can still finish.
+        self._expire()
+        return self.grant == grant and self.phase == 'thinking'
+
+    def linked(self):
+        with self.cv:
+            self._clear()
+            self.online = not self.closed
 
     def disconnect(self):
         with self.cv:
-            self.epoch+=1; self.pending=None; self.vad.clear()
-            self._retire()
-            # Also revoke delayed typed replies and face cues belonging to the old link.
-            self.server.voice.begin()
-            self.echo_until=0.; self.last_touch=-1e10
-            self.cv.notify_all()
+            self.online = False
+            self._clear()
 
-    def linked(self):
-        # Speech synthesized while offline must not play on a newly attached speaker.
-        self.disconnect()
-
-    def touch(self):
+    def feed(self, pcm, *, ticket=None, gap=False):
         with self.cv:
-            now=self.clock()
-            if self.closed or now-self.last_touch<1.25: return
-            self.last_touch=now
-            self.vad.clear()
-            v=self.server.voice
-            v.cue(v.begin(), 'head_touch')
-
-    def feed(self,pcm,*,gap=False):
-        with self.cv:
-            if self.closed:return
-            now=self.clock()
+            if not ticket or self.capture_ticket() != ticket: return
+            now = self.clock()
             if gap: self.vad.clear()
             if self.server.voice.busy():
-                # A speaker and a microphone share the same space. Never submit Pip's own answer.
-                self.vad.clear(); self.echo_until=now+.32
-                if self.sid: self.until=now+self.window
+                self.vad.clear()
+                if not self.playback_guarded: self.echo_until = now + .32
                 return
-            if now<self.echo_until or self.processing:
-                self.vad.clear(); return
-            if self.sid and now>=self.until: self._retire()
+            if now < self.echo_until or self.processing:
+                self.vad.clear()
+                return
             for line in self.vad.feed(pcm):
-                if self.pending is None:
-                    self.pending=(self.epoch,line,now)
-                    self.cv.notify_all()
+                self.phase = 'thinking'  # close the physical capture gate before waking ASR
+                self.pending = (ticket, line, self.server.app.spoken_permit(self.revoked))
+                self.vad.clear()
+                self.cv.notify_all()
+                break
 
-    def wait_input(self,timeout):
+    def wait_input(self, timeout):
         with self.cv:
-            return self.cv.wait_for(lambda: not self.pending and not self.processing,timeout)
+            return self.cv.wait_for(lambda: not self.pending and not self.processing, timeout)
 
     def _run(self):
         while True:
             with self.cv:
                 self.cv.wait_for(lambda: self.closed or self.pending is not None)
-                if self.closed:return
-                epoch,clip,heard=self.pending; self.pending=None; self.processing=True
-                # Before wake verification this may just be another visitor talking nearby.
-                voice=self.server.voice
-                ticket=voice.begin(self.sid,thinking=True) if self.sid and heard<self.until else None
+                if self.closed: return
+                grant, clip, permit = self.pending
+                self.pending = None
+                if not self._owns_turn(grant): continue
+                self.processing = True
+                voice = self.server.voice
+                ticket = voice.begin(self.sid, thinking=True)
             try:
-                text=self.asr.transcribe(clip)
-                if meaningful(text) and self._turn(epoch,text,heard,ticket):
-                    ticket=None  # The reply / first TTS playback now owns the indicator.
+                question = self.asr.transcribe(clip)
+                with self.cv:
+                    if not self._owns_turn(grant) or not meaningful(question): continue
+                    body = {'text':question, 'session':self.sid, 'topic':self.topic,
+                            'language':self.language, 'turn':secrets.token_hex(16)}
+                    cur = self.server.app.snapshot().get('current') or {}
+                    body.update(round=cur.get('id'), windows=len(cur.get('frames') or []))
+                    self.on_event('heard', text=question)
+                _, answer = guide.chat(self.server, body, transient=True, voice_ticket=ticket, spoken=permit)
+                with self.cv:
+                    if not self._owns_turn(grant): continue
+                    self.topic = answer.get('topic', self.topic)
+                    self.until = self.clock() + self.window
+                    self.on_event('reply', text=answer['text'], topic=self.topic, open=answer.get('open'))
+                    ticket = None  # Narrator owns the indicator until playback starts.
             except (ContextBusy, ContextStale): pass
             except Exception as exc:
-                # Don't log visitor audio, transcripts, replies, or provider credentials.
-                LOG.warning('语音回合中断：%s',type(exc).__name__)
-                self.on_event('error',code=type(exc).__name__)
+                LOG.warning('语音回合中断：%s', type(exc).__name__)
+                self.on_event('error', code=type(exc).__name__)
             finally:
-                if ticket is not None:voice.finish_thinking(ticket)
+                if ticket is not None: voice.finish_thinking(ticket)
                 with self.cv:
-                    self.processing=False
+                    self.processing = False
+                    if self.grant == grant:
+                        self.phase = 'speaking'
+                        self._expire()
                     self.cv.notify_all()
-
-    def _turn(self,epoch,text,heard,ticket=None):
-        wake,question=peel_wake(text)
-        with self.cv:
-            if self.closed or epoch!=self.epoch:return
-            if self.sid and heard>=self.until:self._retire()
-            if not self.sid and not wake:return
-            if wake and self.sid:
-                self._retire()
-                ticket=None
-            if not self.sid:self.sid=secrets.token_hex(16)
-            sid=self.sid
-            self.until=self.clock()+self.window
-            if wake:
-                self.on_event('awake')
-                if not meaningful(question):
-                    v=self.server.voice
-                    v.cue(v.begin(sid),'wake')
-                    return
-            if not meaningful(question):return
-            body={'text':question,'session':sid,'topic':self.topic,'turn':secrets.token_hex(16)}
-            state=self.server.app.snapshot()
-            cur=state.get('current') or {}
-            body.update({'round':cur.get('id'),'windows':len(cur.get('frames') or [])})
-            self.on_event('heard',text=question)
-            if ticket is None:ticket=self.server.voice.begin(sid,thinking=True)
-        # Same server-side prompt, memory, tool guards and real-motion confirmation as typing.
-        # ContextStore tombstones the SID on disconnect, even if this thread has not called begin yet.
-        try:
-            _,answer=guide.chat(self.server,body,transient=True,voice_ticket=ticket)
-        except BaseException:
-            self.server.voice.finish_thinking(ticket)
-            raise
-        with self.cv:
-            if self.closed or epoch!=self.epoch or self.sid!=sid:return
-            self.topic=answer.get('topic',self.topic)
-            self.until=self.clock()+self.window
-            self.on_event('reply',text=answer['text'],topic=self.topic,open=answer.get('open'))
-            return True
 
     def close(self):
         with self.cv:
-            self.closed=True; self.disconnect()
+            self.closed = True
+            self.disconnect()
         self.asr.close()
         self.worker.join(timeout=100)
 
 
 class LocalMicrophone:
-    """Only launched by explicit opt-in. The recorder sends PCM on a private pipe."""
-    def __init__(self,root,cfg,dialogue):
-        self.dialogue=dialogue
-        self.proc=subprocess.Popen([str(cfg['asr_python']),'-B',str(root/'scripts/voice/microphone.py')],
-                                   stdout=subprocess.PIPE,
-                                   env={**{k:v for k,v in os.environ.items() if k in
-                                          ('HOME','PATH','TMPDIR','LANG','LC_ALL')}, **offline_env()})
-        self.thread=threading.Thread(target=self._read,daemon=True,name='pip-local-mic')
+    """Even in development the audio device is unopened until the visitor taps."""
+    def __init__(self, root, cfg, dialogue):
+        self.dialogue = dialogue
+        self.cmd = [str(cfg['asr_python']), '-B', str(root/'scripts/voice/microphone.py')]
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._read, daemon=True, name='pip-local-mic')
         self.thread.start()
 
     def _read(self):
+        self.dialogue.linked()
+        env = {**{k:v for k,v in os.environ.items() if k in ('HOME','PATH','TMPDIR','LANG','LC_ALL')}, **offline_env()}
         try:
-            while True:
-                pcm=self.proc.stdout.read(2560)
-                if len(pcm)!=2560:return
-                self.dialogue.feed(pcm)
-        except (OSError,ValueError):pass
-        finally:self.dialogue.disconnect()
+            while not self.stop.is_set():
+                ticket = self.dialogue.capture_ticket()
+                if not ticket:
+                    self.stop.wait(.08)
+                    continue
+                with subprocess.Popen(self.cmd, stdout=subprocess.PIPE, bufsize=0, env=env) as proc:
+                    try:
+                        while not self.stop.is_set() and self.dialogue.capture_ticket() == ticket:
+                            if not select.select([proc.stdout], [], [], .08)[0]: continue
+                            pcm = os.read(proc.stdout.fileno(), 2560)
+                            if not pcm: return
+                            self.dialogue.feed(pcm, ticket=ticket)
+                    finally:
+                        proc.terminate()
+        finally: self.dialogue.disconnect()
 
     def close(self):
-        self.proc.terminate();self.proc.wait();self.thread.join();self.proc.stdout.close()
+        self.stop.set()
+        self.thread.join()

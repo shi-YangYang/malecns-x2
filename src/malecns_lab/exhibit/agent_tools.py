@@ -54,7 +54,7 @@ def schemas(state):
         ("play_expression", "只播放头屏表情，不会移动机身："+str(FACES), "face", {"type":"string","enum":list(FACES)}),
     ]
     if actions:
-        specs.append(("request_motion", "申请一种已开放动作。真机只弹确认，模型不能确认。"+json.dumps(actions,ensure_ascii=False),
+        specs.append(("request_motion", "选择一次已开放的动作。前后走固定短程，左右各约转 90°；不接受自定义距离、角度或速度。确认由展台按来源处理。"+json.dumps(actions,ensure_ascii=False),
                       "cue", {"type":"string","enum":list(actions)}))
     return [{"type":"function","function":{"name":n,"description":d,"parameters":{"type":"object",
              "properties":{arg:rule},"required":[arg],"additionalProperties":False}}} for n,d,arg,rule in specs]
@@ -89,7 +89,7 @@ def local_call(q, cue, opening):
         return "find_neurons",{"query":tour[1]}
     for key, cn in FACES.items():
         name = rf"(?:{cn}|{key}|{FACE_EN[key]})"
-        if re.fullmatch(rf"(?:给我看|播放|做个|来个|换成|显示|打开)?(?:表情)?[「【]?{name}[」】]?(?:表情|吧)?|(?:play|show|try) (?:the )?{name}(?: face| expression)?",text):
+        if re.fullmatch(rf"(?:把表情|将表情)?(?:给我看|播放|做个|来个|切换成|换成|显示|打开)?(?:表情)?[「【]?{name}[」】]?(?:表情|吧)?|(?:play|show|try) (?:the )?{name}(?: face| expression)?",text):
             return "play_expression",{"face":key}
     cell = re.fullmatch(r"(打开|看看|找找|查找|搜索|open |show |find |search )\s*(?:the )?(?:(?:编号|神经元|细胞|neuron|cell|#)\s*)*"
                         r"([a-z0-9_][a-z0-9_./+\-]{0,39})(?:\s*(?:的|这个|号|神经元|细胞|窗口|neuron|cell))*",text)

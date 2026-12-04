@@ -7,7 +7,8 @@ import time
 
 from malecns_lab.exhibit.speech import CUES, configured_voice, cue_path
 from malecns_lab.exhibit.agent import VisitorAgent
-from malecns_lab.exhibit.voice.lane import Speaker, host_stream
+from malecns_lab.exhibit.voice.lane import host_stream
+from .native_voice import NativeNarrator
 from .local_voice import LocalNarrator, PipeSynth
 from .spoken_dialogue import Dialogue, LocalMicrophone
 from .spoken_workers import LocalCompletion, Recognizer, load_dialogue
@@ -24,12 +25,13 @@ class PairedAudio:
     def _run(self):
         while not self.stop.is_set():
             sid=self.app.audio_session()
-            if sid:
-                try:
-                    with self.app.media.connection(sid,time.monotonic()+1.2) as sock:
-                        host_stream(sock,self.speaker,self.dialog,self.stop,lambda:self.app.audio_session()==sid,
-                                    thinking_ticket=self.dialog.server.voice.thinking_ticket)
-                except (OSError,EOFError,ValueError,KeyError):pass
+            # This is the already paired media port, not a control connection.
+            # The touch display can converse without opening the player controls.
+            try:
+                with self.app.media.connection(sid,time.monotonic()+1.2) as sock:
+                    host_stream(sock,self.speaker,self.dialog,self.stop,lambda:self.app.audio_session()==sid,
+                                native=True, thinking_ticket=self.speaker.thinking_ticket)
+            except (OSError,EOFError,ValueError,KeyError):pass
             self.stop.wait(2.)
 
     def close(self):
@@ -38,18 +40,16 @@ class PairedAudio:
 
 class SpokenRuntime:
     def __init__(self,server,root,config):
-        cfg=load_dialogue(config)
-        self.model=None
-        clips=cfg['tts_config'].parent/'clips'
-        voice = configured_voice(cfg['tts_config'])
-        if any(not cue_path(clips,k,voice).is_file() for k in CUES):
-            raise ValueError('缺少预制唤醒、表情或摸头台词，请先运行 voice -- prepare')
-        previous_agent=server.agent
         real=server.app.mode=='real'
+        cfg=load_dialogue(config, asr_only=real)
+        self.model=None
+        previous_agent=server.agent
         if real and not server.app.pc2_client:raise ValueError('语音实机模式需要已配对的 PC2 媒体通道')
-        speaker=Speaker() if real else None
-        if real: play=speaker.play
-        else:
+        if not real:
+            clips=cfg['tts_config'].parent/'clips'
+            voice=configured_voice(cfg['tts_config'])
+            if any(not cue_path(clips,k,voice).is_file() for k in CUES):
+                raise ValueError('缺少预制唤醒、表情或摸头台词，请先运行 voice -- prepare')
             exe=shutil.which('afplay' if sys.platform=='darwin' else 'aplay')
             if not exe:raise ValueError('没有本机 WAV 播放器')
             def play(path):return subprocess.Popen([exe,str(path)])
@@ -57,12 +57,16 @@ class SpokenRuntime:
             self.model=LocalCompletion(root,cfg)
             server.agent=VisitorAgent(local_model=self.model)
         elif not server.agent.cloud:
-            raise ValueError('语音自由问答需要本地模型或已配置的点点问答提供方')
-        self.narrator=server.voice=LocalNarrator(clips,
-                                                PipeSynth(root,cfg['tts_config']),play,voice=voice)
-        self.dialog=Dialogue(server,Recognizer(root,cfg))
+            raise ValueError('请先为点点配置问答服务' if real else '语音自由问答需要本地模型或已配置的点点问答提供方')
+        self.narrator=server.voice=(NativeNarrator() if real else
+            LocalNarrator(clips,PipeSynth(root,cfg['tts_config']),play,voice=voice))
+        asr=Recognizer(root,cfg)
+        self.server=server
+        self.dialog=Dialogue(server,asr,playback_guarded=real)
         try:
-            self.input=PairedAudio(server.app,speaker,self.dialog) if real else LocalMicrophone(root,cfg,self.dialog)
+            if real: asr.request()  # Load weights only; no PCM and no inference.
+            self.input=PairedAudio(server.app,self.narrator,self.dialog) if real else LocalMicrophone(root,cfg,self.dialog)
+            server.voice_input=self.dialog
         except BaseException:
             self.dialog.close();self.narrator.close()
             if self.model:self.model.close()
@@ -70,6 +74,8 @@ class SpokenRuntime:
             raise
 
     def close(self):
+        self.server.voice_input=None
+        self.dialog.disconnect()
         self.input.close()
         if self.model:self.model.close()
         self.dialog.close();self.narrator.close()

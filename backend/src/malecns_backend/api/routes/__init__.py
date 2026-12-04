@@ -30,9 +30,11 @@ COMMANDS = {
     "/api/stop": Command(control.stop),
     "/api/resume": Command(control.resume),
     "/api/face": Command(media.expression),
+    "/api/agent/voice": Command(guide.voice_input, display_token=True),
     "/api/agent/chat": Command(guide.chat, display_token=True),
     "/api/agent/history": Command(guide.history, display_token=True),
     "/api/agent/follow": Command(guide.follow, display_token=True),
     "/api/agent/reset": Command(guide.reset_context, display_token=True),
+    "/api/agent/accept": Command(guide.accept),
     "/api/agent/dismiss": Command(guide.dismiss),
 }

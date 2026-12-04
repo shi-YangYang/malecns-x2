@@ -39,9 +39,27 @@ class FocusOutput:
             return self.state
 
 
+def fresh_sensor(node, stamp):
+    ns=stamp.sec*10**9+stamp.nanosec
+    return ns>0 and 0<=node.get_clock().now().nanoseconds-ns<550000000
+
+
+class HeadTouch:
+    """A local touch must work even without an audio device or paired host."""
+    def __init__(self,node,events,qos,on_touch):
+        from aimdk_msgs.msg import TouchState
+        self.node=node
+        def touched(msg):
+            if fresh_sensor(node,msg.header.stamp) and events.touch(msg.event_type):
+                on_touch()
+        self.reader=node.create_subscription(TouchState,'/aima/hal/sensor/touch_head',touched,qos)
+
+    def close(self):self.node.destroy_subscription(self.reader)
+
+
 class AimAudio:
     def __init__(self,node,board,sensor_qos):
-        from aimdk_msgs.msg import AudioCapture, AudioPlayback, TouchState, FocusResponse, CommonState
+        from aimdk_msgs.msg import AudioCapture, AudioPlayback, FocusResponse, CommonState
         from aimdk_msgs.srv import RequestAudioFocus, AbandonAudioFocus
         self.node,self.board=node,board
         self.get=node.create_client(RequestAudioFocus,'/aimdk_5Fmsgs/srv/RequestAudioFocus')
@@ -73,24 +91,36 @@ class AimAudio:
         self.output=FocusOutput(request,release,publish)
         self.focus=node.create_subscription(FocusResponse,'/aima/hal/audio/focus_response',
             lambda m:self.output.changed(m.pkg_name,m.focus_gain),10)
-        def fresh(t):
-            stamp=t.sec*10**9+t.nanosec
-            return stamp>0 and 0<=node.get_clock().now().nanoseconds-stamp<550000000
+        self.mic=self.ticket=None
+        self.capture_type,self.qos=AudioCapture,sensor_qos
+        with board.lock:board.out=self.output;board.capture_ready=True
+
+    def sync_capture(self):
+        # Only the ROS executor creates/destroys readers. A queued DDS callback
+        # is also checked against its original grant, never the next visitor's.
+        ticket=self.board.current_capture()
+        if ticket==self.ticket:return
+        if self.mic is not None:
+            self.node.destroy_subscription(self.mic);self.mic=None
+        self.ticket=ticket
+        if not ticket:return
+        since=self.node.get_clock().now().nanoseconds
         def microphone(msg):
-            if not board.active or not fresh(msg.stamps):return
-            try:board.input(capture_pcm(msg))
-            except (ValueError,TypeError):pass
-        self.mic=node.create_subscription(AudioCapture,'/aima/hal/audio/capture',microphone,sensor_qos)
-        self.touch=node.create_subscription(TouchState,'/aima/hal/sensor/touch_head',
-            lambda m:board.touch(m.event_type) if board.active and fresh(m.header.stamp) else None,10)
-        with board.lock:board.out=self.output
+            with self.board.lock:
+                if ticket!=self.board.current_capture():return
+                t=msg.stamps
+                if t.sec*10**9+t.nanosec<since or not fresh_sensor(self.node,t):return
+                try:self.board.input(capture_pcm(msg),ticket=ticket)
+                except (ValueError,TypeError):pass
+        self.mic=self.node.create_subscription(self.capture_type,'/aima/hal/audio/capture',microphone,self.qos)
 
     def close(self):
         with self.board.lock:
             with self.output.lock:
                 self.output.stop()
                 self.output.dead=True
-            self.board.out=None
-        self.node.destroy_subscription(self.mic);self.node.destroy_subscription(self.touch)
+            self.board.out=None;self.board.capture_ready=False
+            self.board.current_capture()
+        if self.mic is not None:self.node.destroy_subscription(self.mic)
         self.node.destroy_subscription(self.focus);self.node.destroy_publisher(self.pub)
         self.node.destroy_client(self.get);self.node.destroy_client(self.drop)

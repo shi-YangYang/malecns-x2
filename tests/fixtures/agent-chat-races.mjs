@@ -40,6 +40,47 @@ async function scenario(name, run, options) {
   catch (e) { results.push({name, error:e.message}); }
 }
 
+const micCalls=[];
+let releasePrepare,holdPrepare=false;
+await scenario('voice is off until tapped; duplicate, reset and late page-leave paths', async f => {
+  const mic=document.getElementById('agentVoice'),tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+  await tick();
+  check(micCalls.join()==='status' && !mic.hidden && !mic.disabled,'opening the display must not wake or leave the button locked');
+  mic.click();await tick();
+  check(micCalls.join()==='status,prepare,start' && mic.getAttribute('aria-pressed')==='true','tap did not directly wake once');
+  f.edit('草稿');check(f.send.disabled && f.starter.disabled,'typed send raced the open mic');
+  const dialog=document.getElementById('voiceCapture'), bounds=dialog.getBoundingClientRect();
+  check(dialog.matches(':modal') && bounds.width===innerWidth && bounds.height===innerHeight,'microphone must cover the full viewport');
+  document.getElementById('voiceCaptureCancel').click();await tick();
+  check(!dialog.open && micCalls.includes('cancel') && !f.send.disabled && f.input.value==='草稿','stop lost the draft or failed to close the mic');
+  holdPrepare=true;mic.click();window.dispatchEvent(new Event('pagehide'));
+  releasePrepare({state:'reserved',id:'b'.repeat(32)});await tick();
+  check(micCalls.filter(x=>x==='start').length===1 && micCalls.at(-1)==='stop','late reservation reopened microphone');
+},{voiceRequest:async ({op})=>{
+  micCalls.push(op);
+  if (op==='prepare' && holdPrepare) return new Promise(done=>{releasePrepare=done;});
+  return op==='prepare'?{state:'reserved',id:'a'.repeat(32)}:{state:op==='start'?'listening':'idle'};
+}});
+
+const singleOps=[],singleStates=['thinking','speaking','finished'];
+await scenario('one utterance dismisses the overlay without cancelling the answer or re-opening the mic', async f => {
+  const wait=ms=>new Promise(ok=>setTimeout(ok,ms));
+  const mic=document.getElementById('agentVoice'),dialog=document.getElementById('voiceCapture');
+  await wait(1);mic.click();await wait(1);
+  check(dialog.matches(':modal') && dialog.dataset.state==='listening','mic is not in the top layer');
+  await wait(255);check(!dialog.open && mic.disabled && f.reset.disabled,'thinking reopened a control');
+  mic.click();await wait(510);check(!dialog.open && mic.disabled,'microphone unlocked during playback');
+  await wait(510);check(!dialog.open && !mic.disabled && !f.reset.disabled,'mic did not unlock after playback');
+  check(singleOps.filter(x=>x.op==='start').length===1 && !singleOps.some(x=>['stop','cancel'].includes(x.op)),'auto-dismiss cancelled or restarted the turn');
+  mic.click();await wait(1);
+  check(dialog.open && singleOps.filter(x=>x.op==='prepare').at(-1).previous==='c'.repeat(32),'follow-up did not require a new explicit tap');
+  document.getElementById('voiceCaptureCancel').click();await wait(1);
+},{voiceRequest:async body=>{
+  singleOps.push(body);
+  return body.op==='prepare'?{state:'reserved',id:'c'.repeat(32)}:
+    {state:body.op==='start'?'listening':body.op==='renew'?singleStates.shift():'idle'};
+}});
+
 await scenario('starters with focus, draft and IME', async f => {
   f.input.focus();
   check(!f.starter.disabled, 'focused field disabled starters');

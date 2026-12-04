@@ -11,7 +11,7 @@ from malecns_lab.exhibit.agent_provider import ProviderError
 from malecns_lab.exhibit.speech_engine import offline_env
 
 
-def load_dialogue(path):
+def load_dialogue(path, *, asr_only=False):
     path=Path(path).expanduser().resolve()
     cfg=json.loads(path.read_text())
     def local(k):
@@ -20,10 +20,11 @@ def load_dialogue(path):
         p=(path.parent/Path(v).expanduser()).absolute()
         if not p.exists(): raise ValueError(f'缺少本地文件：{k}')
         return p
-    out={k:local(k) for k in ('asr_python','asr_model','tts_config')}
+    out={k:local(k) for k in ('asr_python','asr_model')}
+    if not asr_only: out['tts_config']=local('tts_config')
     out['asr_language']=cfg.get('asr_language','zh')
     if out['asr_language'] not in ('zh','auto'):raise ValueError('asr_language 须为 zh 或 auto')
-    if cfg.get('model') is not None: out.update({k:local(k) for k in ('node','binding','model')})
+    if not asr_only and cfg.get('model') is not None: out.update({k:local(k) for k in ('node','binding','model')})
     return out
 
 
@@ -43,7 +44,7 @@ class PrivateWorker:
         if not isinstance(reply,dict) or 'error' in reply: raise ValueError('本地模型没有返回结果')
         return reply
 
-    def request(self,data):
+    def request(self,data=None):
         with self.io:
             with self.state:
                 if self.closed: raise OSError('工作进程已关闭')
@@ -55,6 +56,7 @@ class PrivateWorker:
                 p=self.proc
             try:
                 if new and self._read(p).get('ready') is not True: raise ValueError('模型没有就绪')
+                if data is None: return  # Load weights once, without transcribing synthetic silence.
                 p.stdin.write(data); p.stdin.flush()
                 return self._read(p)['text']
             except (OSError,ValueError,KeyError):

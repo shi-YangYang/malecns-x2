@@ -24,7 +24,14 @@ BUTTON_KEYS = ('wink', 'curious', 'starry', 'hearts')
 # slot: (our silent film, original audio for this experience, duration in 25 Hz frames)
 SOCIAL = {'idle_cute1': ('idle_blink', 'idle_blink', 40),
           'idle_cute2': ('idle_calm', 'idle_calm1', 35),
-          'happy': ('head_touch', 'happy', 65)}
+          'happy': ('head_touch', 'happy', 65),
+          'adore': ('voice_listen', 'adore', 70),
+          'thinking': ('voice_think', 'thinking', 60)}
+VOICE_SLOTS = {'adore', 'thinking'}
+# These silent, one-shot project clips are NOT replacements for factory state slots.
+PRIVATE = {'thinking': ('frontend/public/faces/thinking.mp4', 24, 36),
+           'head_touch': ('assets/head-screen/system/head_touch.mp4', 25, 65),
+           'voice_listen': ('assets/head-screen/system/voice_listen.mp4', 25, 70)}
 ORIGINAL_IDS, FLY_IDS, COUNTS = [1, 10], [30, 31], [1, 3]
 METADATA = (BUNDLE/'AssetManifest.json', APP/'bin/app_config.default.yaml', APP/'version.json', CONFIG)
 
@@ -78,8 +85,14 @@ def read_backup(folder):
     return meta,originals
 
 
+def legacy_pack(plan):
+    return set(plan['files']) == {key(p) for p in fixtures() if p not in {stock(s) for s in VOICE_SLOTS}}
+
+
 def inspect_pack(pack):
+    legacy = legacy_pack(json.loads((pack/'skin.json').read_text()))
     for path,name in fixtures().items():
+        if legacy and path in {stock(s) for s in VOICE_SLOTS}: continue
         raw=subprocess.check_output(['ffprobe','-v','error','-select_streams','v','-show_entries',
             'stream=codec_name,pix_fmt,width,height,r_frame_rate,nb_frames','-of','json',str(pack/name)])
         streams=json.loads(raw)['streams']
@@ -92,6 +105,66 @@ def inspect_pack(pack):
         v=streams[0]
         require((v['width'],v['height']) in sizes and (v['codec_name'],v['pix_fmt'],v['r_frame_rate'],int(v['nb_frames']))
                 ==('h264','yuv420p',fps,n),'Unrecognized video format: '+name)
+
+
+    for name in private_films(pack) or {}:
+        raw=subprocess.check_output(['ffprobe','-v','error','-show_entries',
+            'stream=codec_name,pix_fmt,width,height,r_frame_rate,nb_frames','-of','json',str(pack/'private'/name)])
+        streams=json.loads(raw)['streams']; _,fps,n=PRIVATE[name[:-4]]
+        require(len(streams)==1,'Expected a silent video: '+name)
+        v=streams[0]
+        require((v.get('width'),v.get('height'),v.get('codec_name'),v.get('pix_fmt'),v.get('r_frame_rate'),int(v.get('nb_frames',0)))
+                ==(800,480,'h264','yuv420p',f'{fps}/1',n),'Invalid private video: '+name)
+
+
+def private_films(pack):
+    plan=json.loads((pack/'skin.json').read_text()).get('private')
+    if plan is None:return None  # Earlier authenticated packs remain valid rollback sources.
+    require(set(plan)=={k+'.mp4' for k in PRIVATE},'Incomplete private face set')
+    films={n:(pack/'private'/n).read_bytes() for n in plan}
+    require(all(digest(b)==plan[n] for n,b in films.items()),'Private film changed')
+    return films
+
+
+def current_film(path):
+    require(not path.is_symlink() and (not path.exists() or path.is_file()),'Unexpected project film path')
+    return path.read_bytes() if path.exists() else None
+
+
+def private_originals(archive,where):
+    # Keep a first-install snapshot of project-only paths (including absent ones).
+    # Never rewrite the immutable factory backup or add project files to it.
+    folder=archive.with_name(archive.name+'-private-films')
+    if not folder.exists():
+        with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+            stage=Path(tmp)/'snapshot';stage.mkdir(mode=0o700)
+            plan={}
+            for k in PRIVATE:
+                name=k+'.mp4'; data=current_film(where(BUTTONS/name))
+                plan[name]=digest(data) if data is not None else None
+                if data is not None:(stage/name).write_bytes(data)
+            (stage/'files.json').write_text(json.dumps(plan))
+            stage.rename(folder)
+    plan=json.loads((folder/'files.json').read_text())
+    require(set(plan)=={k+'.mp4' for k in PRIVATE},'Incomplete project film backup')
+    saved={k:(folder/k).read_bytes() if sha is not None else None for k,sha in plan.items()}
+    require(all(b is None or digest(b)==plan[k] for k,b in saved.items()),'Project film backup changed')
+    return saved
+
+
+def replace_film(path,before,data):
+    require(current_film(path)==before and path.parent.resolve()==path.parent,'Project film changed concurrently')
+    if before==data:return
+    if data is None:
+        path.unlink();return
+    mode=stat.S_IMODE(path.stat().st_mode) if before is not None else 0o644
+    with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.pip-',delete=False) as f:
+        tmp=Path(f.name)
+        try:
+            f.write(data);f.flush();os.fchmod(f.fileno(),mode);os.fsync(f.fileno())
+            require(current_film(path)==before,'Project film changed concurrently')
+            tmp.replace(path)
+        finally:tmp.unlink(missing_ok=True)
 
 
 def prepare(archive, project, pack, ffmpeg):
@@ -115,9 +188,14 @@ def prepare(archive, project, pack, ffmpeg):
     for k in BUTTON_KEYS:
         buf=(project/'frontend/public/faces'/(k+'.mp4')).read_bytes()
         (pack/files[BUTTONS/(k+'.mp4')]).write_bytes(buf)
-    (pack/'skin.json').write_text(json.dumps(dict(backup=meta['archive_sha256'],
+    (pack/'private').mkdir(); private={}
+    for name,(source,_,_) in PRIVATE.items():
+        data=(project/source).read_bytes()
+        (pack/'private'/(name+'.mp4')).write_bytes(data)
+        private[name+'.mp4']=digest(data)
+    (pack/'skin.json').write_text(json.dumps(dict(backup=meta['archive_sha256'],private=private,
         files={key(p):digest((pack/f).read_bytes()) for p,f in files.items()}),indent=2)+'\n')
-    print('Prepared 3 native clips and 4 button films; factory audio matched')
+    print('Prepared 5 native clips, 4 button films and 3 automatic expressions; factory audio matched')
 
 
 # Executed as the original media owner, not as root. Never take arbitrary target paths for a privileged write.
@@ -178,7 +256,7 @@ def factory_playlist():
     try:
         res=call(GetEmotionResources,GetEmotionResources.Request())
         mapped={r.id:r.path for r in res.resources}
-        for i,n in ((1,'idle_blink'),(10,'idle_calm1'),(30,'idle_cute1'),(31,'idle_cute2'),(90,'happy')):
+        for i,n in ((1,'idle_blink'),(10,'idle_calm1'),(30,'idle_cute1'),(31,'idle_cute2'),(90,'happy'),(170,'thinking'),(200,'adore')):
             require(mapped.get(i)==str(stock(n)),'Factory emotion mapping changed')
         def select(ids):
             require(ids in (ORIGINAL_IDS,FLY_IDS),'Unexpected playlist')
@@ -190,13 +268,15 @@ def factory_playlist():
         node.destroy_node();rclpy.shutdown()
 
 
-def verified_skin(pack,backup_hash):
+def verified_skin(pack,backup_hash,originals):
     plan=json.loads((pack/'skin.json').read_text())
     paths=fixtures()
-    require(backup_hash==plan['backup'] and set(plan['files'])=={key(p) for p in paths},
+    legacy = legacy_pack(plan)
+    require(backup_hash==plan['backup'] and (legacy or set(plan['files'])=={key(p) for p in paths}),
             'Pack and backup do not match')
-    skin={p:(pack/name).read_bytes() for p,name in paths.items()}
+    skin={p:(pack/name).read_bytes() for p,name in paths.items() if key(p) in plan['files']}
     require(all(digest(buf)==plan['files'][key(p)] for p,buf in skin.items()),'Skin pack changed')
+    if legacy: skin.update({stock(s):originals[key(stock(s))] for s in VOICE_SLOTS})
     return skin
 
 
@@ -204,8 +284,8 @@ def switch(archive,pack,restore=False,*,from_pack=None,where=lambda p:p,write=sw
     import yaml
     require(not (restore and from_pack), 'Use --from-pack only to switch between installed themes')
     meta,originals=read_backup(archive)
-    skin=verified_skin(pack,meta['archive_sha256'])
-    previous=verified_skin(from_pack,meta['archive_sha256']) if from_pack else {}
+    skin=verified_skin(pack,meta['archive_sha256'],originals)
+    previous=verified_skin(from_pack,meta['archive_sha256'],originals) if from_pack else {}
     factory_cfg=yaml.safe_load(originals[key(CONFIG)])
     require(factory_cfg['default_emotion']=={'emotion_ids':ORIGINAL_IDS,'counts':COUNTS},'Different original playlist')
     def ids():
@@ -233,22 +313,37 @@ def switch(archive,pack,restore=False,*,from_pack=None,where=lambda p:p,write=sw
             require(current==h,'Unexpected file: '+r)
     require(checked.keys()==skin.keys(),'Original backup is missing media')
     require(ids() in ([FLY_IDS] if previous else [ORIGINAL_IDS,FLY_IDS]),'Default playlist changed outside the exhibit')
+    new_private=private_films(pack); old_private=private_films(from_pack) if from_pack else None
+    plan={}
+    if new_private is not None or old_private is not None:
+        saved=private_originals(archive,where)
+        for n,base in saved.items():
+            path=where(BUTTONS/n); actual=current_film(path)
+            installed=(old_private or (new_private if restore else None) or saved)[n]
+            target=(saved if restore else (new_private or saved))[n]
+            require(actual in (installed,target),'Unexpected project film: '+n)
+            plan[path]=(actual,target)
     with playlist() as select:
         if restore:set_list(ORIGINAL_IDS,select)
-        changed=[]
+        changed=[];private_changed=[]
         try:
+            for path,(before,target) in plan.items():
+                if before!=target:
+                    replace_film(path,before,target);private_changed.append((path,before,target))
             for p,data in skin.items():
                 target=originals[key(p)] if restore else data
                 before=where(p).read_bytes()
                 require(digest(before)==checked[p],'Concurrent edit: '+p.name)
                 if before!=target:
                     write(p,checked[p],target); changed.append((p,before,target))
+            if not restore:set_list(FLY_IDS,select)
         except Exception:
             for p,before,target in reversed(changed): write(p,digest(target),before)
+            for path,before,target in reversed(private_changed):replace_film(path,target,before)
             raise
-        if not restore:set_list(FLY_IDS,select)
+    require(all(current_film(p)==b for p,(_,b) in plan.items()),'Project film verification failed')
     require(all(where(p).read_bytes()==(originals[key(p)] if restore else skin[p]) for p in skin),'Post-write verification failed')
-    print(f'{"Restored" if restore else "Installed"}: 7 visuals; default IDs {ids()}; counts {COUNTS}')
+    print(f'{"Restored" if restore else "Installed"}: {len(skin)+len(plan)} visuals; default IDs {ids()}; counts {COUNTS}')
 
 
 def main():

@@ -80,6 +80,45 @@ class RecordedDrive(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"起步时限"):s.drive("forward",{"created_mono":l.clock()})
         self.assertEqual([v for _,v,_ in l.writes],[.2,0.]);self.assertLess(l.ms,900)
 
+    def test_new_press_during_walk_to_stand_keeps_only_the_new_entry_stick(self):
+        # Recorded entry/return states, then an extended transition of the duration
+        # seen on site. Do not infer that the physical firmware itself interrupts its animation.
+        for key in ('forward','backward','left','right'):
+            with self.subTest(key=key):
+                l,s=self.prepare()
+                self.assertEqual(s.drive(key,{'created_mono':l.clock()})['phase'],'released')
+                boundary=len(l.writes); l.spin()  # old grip is up at 381 ms; native return at 480
+                self.assertEqual(len(l.writes),boundary)
+                rows=[[t,5,'LOCOMOTION_DEFAULT',200,1,0,'exhibit'] for t in range(580,3381,100)]
+                rows += [[3480,4,'STAND_DEFAULT',100,1,0,'exhibit'],
+                         [3580,4,'LOCOMOTION_DEFAULT',100,1,0,'exhibit']]
+                rows += [[t,5,'LOCOMOTION_DEFAULT',100,1,0,'exhibit'] for t in range(3680,4081,100)]
+                l.rows=iter(rows);s.gate='panel_input'
+                s.end=lambda:'release' if l.ms>=3980 else None
+                result=s.drive(key,{'created_mono':l.clock()})
+                new=l.writes[boundary:];entry=new[0][1:]
+                self.assertTrue(any(entry))
+                self.assertTrue(all((f,w)==entry for t,f,w in new if t<3680))
+                self.assertTrue(any(1000<t<3300 for t,f,w in new if f or w))
+                self.assertEqual((result['end'],new[-1]),('release',(3980,0.,0.)))
+                self.doCleanups()
+
+    def test_new_grip_release_or_handset_during_return_cannot_run_later(self):
+        for takeover in (False,True):
+            with self.subTest(takeover=takeover):
+                l,s=self.prepare();s.drive('left',{'created_mono':l.clock()});l.spin()
+                s.gate='panel_input'
+                l.rows=iter([[t,5,'LOCOMOTION_DEFAULT',200,1,0,
+                              'rc' if takeover and t>=780 else 'exhibit'] for t in range(580,981,100)])
+                s.end=lambda:'release' if l.ms>=780 and not takeover else None
+                if takeover:
+                    with self.assertRaises(HandsetTakeover):s.drive('left',{'created_mono':l.clock()})
+                else:
+                    self.assertEqual(s.drive('left',{'created_mono':l.clock()})['phase'],'released')
+                self.assertFalse(any(t>=780 and (f or w) for t,f,w in l.writes))
+                if not takeover:self.assertEqual(l.writes[-1],(780,0.,0.))
+                self.doCleanups()
+
     def test_unexpected_and_protected_frames_are_not_transitions(self):
         for i,value,expected in ((1,6,"SAFE"),(1,3,"FSM"),(2,"DAMPING_DEFAULT","模式"),
                                  (3,300,"状态"),(4,0,"姿态"),(5,2,"当前动作"),(6,"app_proxy","不会重新启动")):
