@@ -16,6 +16,7 @@ READS = {
     "/api/state": state.snapshot,
     "/api/events": state.events,
     "/api/frame.png": media.simulation_frame,
+    "/api/arena": media.arena,
     "/api/camera.jpg": media.robot_camera,
 }
 

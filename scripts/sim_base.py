@@ -71,9 +71,13 @@ def main():
             raise ValueError("Not a native interactive simulator session")
         import sys
         sys.path.insert(0, "/")
+        from exhibit.arena import ArenaBlocked, ArenaBoundary, PlanarVelocity, check_motion, sim_origin, sim_pose
         from exhibit.contract import BASE, read_decision
         from exhibit.drive import CHORDS, DIRECTIONS, HEADING_GUARD, SWITCH_WINDOW, RenewedVelocity, SimPermit, stall_reason, straight_steering, switch_ticket
         from exhibit.joystick import BodyTravel, DriveStick, speed_bounds
+        launch_origin=sim_origin(startup)
+        marker=session/"arena-preset.json"
+        preset_until=json.loads(marker.read_text())["until"] if marker.exists() else 0.
         decision, root = read_decision(session, args.request)
         if decision["decoded"] in DIRECTIONS:
             permit = SimPermit(root, args.request)
@@ -100,6 +104,9 @@ def main():
     records = []
     failure = None
     sent_motion = False
+    arena_end = None
+    planar = PlanarVelocity() if decision else None
+    velocity_xy = None
     interrupt_state = None
     origin = None
     last_snapshot = 0.
@@ -115,9 +122,23 @@ def main():
     pub = node.create_publisher(McLocomotionVelocity, "/aima/mc/locomotion/velocity", 10)
 
     def publish(value):
-        nonlocal sent_motion
+        nonlocal sent_motion, arena_end
         if permit and value != ZERO and (not permit.read() or cancelled or (root/"sim-stop").exists()):
             value = ZERO
+        if decision and value != ZERO:
+            o=core.odom
+            try:
+                if not o or value[1]!=0: raise ArenaBlocked("没有可用的活动区定位")
+                v,w=check_motion(launch_origin,sim_pose(o.position,o.quaternion),math.hypot(*o.linear[:2]),
+                                 o.angular[2],time.monotonic()-o.received,velocity_xy,forward=value[0],turn=value[2],
+                                 extended=(time.monotonic()<preset_until or not speed_frame or
+                                           speed_frame[1].motion_status.player_state.value!=0))
+                value=(v,0.,w)
+            except ArenaBlocked as exc:
+                # The SDK classifies exceptions from its publisher as transport failures.
+                # Publish neutral through the real SDK; end the grip outside that callback.
+                arena_end=exc
+                value=ZERO
         msg = McLocomotionVelocity()
         msg.header.stamp = node.get_clock().now().to_msg()
         msg.source = SOURCE
@@ -134,10 +155,12 @@ def main():
     core = core_type(publish, fixed_turn=True, feedback_turn=True,
                         turn_velocities={"TURN_LEFT": .8, "TURN_RIGHT": -.8})
     def odom(msg):
-        nonlocal last_yaw, total_turn
+        nonlocal last_yaw, total_turn, velocity_xy
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         v, w = msg.twist.twist.linear, msg.twist.twist.angular
         ok = core.update_odom((p.x, p.y, p.z), (q.x, q.y, q.z, q.w), (v.x, v.y, v.z), (w.x, w.y, w.z))
+        if ok and planar:
+            velocity_xy=planar.sample(core.odom.received,core.odom.position[:2])
         if ok and permit and last_yaw is not None:
             current = yaw(core.odom.quaternion)
             total_turn += angle_delta(current, last_yaw)
@@ -212,8 +235,11 @@ def main():
                 (root/"feedback.tmp").write_text(json.dumps(snap, allow_nan=False))
                 (root/"feedback.tmp").replace(root/"feedback.json")
                 last_snapshot = tic
-        if core.failures and not stopping:
-            raise RuntimeError(str(core.failures))
+        if not stopping:
+            if core.failures: raise RuntimeError(str(core.failures))  # real publisher/feedback failures still win
+            if arena_end is not None:
+                if isinstance(arena_end,ArenaBoundary): raise EndGrip("arena_boundary")
+                raise RuntimeError(str(arena_end))
         time.sleep(max(0, .02-(time.monotonic()-tic)))
 
     def wait(check, timeout, message, stopping=False):

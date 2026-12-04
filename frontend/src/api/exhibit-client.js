@@ -16,6 +16,13 @@ async function faceFailure(response) {
   return new FaceRequestError();
 }
 
+// Read-only projection. A missing pose is not a failed control connection.
+export async function arenaFrame(session, signal) {
+  const response = await fetch('/api/arena?session=' + encodeURIComponent(session), {cache:'no-store', signal});
+  if (!response.ok) throw new Error('Arena observation unavailable');
+  return response.json();
+}
+
 export function createExhibitClient() {
   let token;
   async function snapshot(display) {

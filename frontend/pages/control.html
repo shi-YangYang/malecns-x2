@@ -97,6 +97,21 @@
         </g>
       </svg><svg class="camera-reticle" viewBox="0 0 100 80" aria-hidden="true" hidden><path d="M4 25V9h17m58 0h17v16m0 30v16H79m-58 0H4V55"/><circle cx="50" cy="40" r="14"/><circle cx="50" cy="40" r="4"/></svg><span id="cameraNote">等待画面</span></div>
 
+      <aside id="arenaMap" class="arena-map" data-state="waiting" aria-label="活动区俯视图" title="图上方为开机朝向">
+        <header><strong>活动区</strong><span class="arena-forward" title="图上方为开机朝向">↑ 前</span><span id="arenaSize">6 × 4 m</span></header>
+        <svg class="arena-field" viewBox="-4.15 -2.90 8.3 5.8" aria-hidden="true" focusable="false">
+          <defs><pattern id="arenaGrid" width="1" height="1" patternUnits="userSpaceOnUse">
+            <path d="M0 1V0H1" fill="none" stroke="#527995" stroke-width=".036"/></pattern></defs>
+          <rect id="arenaSite" x="-4" y="-2.75" width="8" height="5.5" rx=".10" fill="none" stroke="#476478" stroke-width=".04"/>
+          <rect id="arenaBuffer" x="-3.4" y="-2.15" width="6.8" height="4.3" rx=".08" fill="#baa16a" fill-opacity=".12" stroke="#d2b276" stroke-width=".035" stroke-dasharray=".12 .09"/>
+          <rect id="arenaBounds" x="-3" y="-2" width="6" height="4" rx=".08" fill="url(#arenaGrid)" stroke="#6194ae" stroke-width=".045"/>
+          <path d="M-.28 0H.28M0-.28V.28" stroke="#a6bdcb" stroke-width=".052"/>
+          <g id="arenaMarker" hidden><circle r=".31" fill="#72ecfd" opacity=".2"/>
+            <path d="M0-.33 .23.23 0 .13 -.23.23Z" fill="#9ff6ff" stroke="#073243" stroke-width=".052" stroke-linejoin="round"/></g>
+          <path id="arenaEdge" hidden d="M-.14.12 0-.13 .14.12" fill="none" stroke="#ffd17d" stroke-width=".085" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="arena-legend"><span class="arena-origin">开机原点</span><span id="arenaStatus">等待定位</span></div>
+      </aside>
       <figure id="facePreview" class="face-preview" hidden>
         <figcaption><span id="previewTitle">表情预览</span><button id="closePreview" aria-label="关闭预览" type="button">×</button></figcaption>
         <video id="previewFilm" muted playsinline preload="none"></video>

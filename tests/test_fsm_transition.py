@@ -69,6 +69,22 @@ class RecordedDrive(unittest.TestCase):
         self.assertEqual(l.writes,[(0,.2,0.),(180,.2,0.),(280,.2,0.),(381,0.,0.)])
         self.assertEqual(l.ms,381)  # release receipt does not wait for the 2080 ms standing frame
 
+    def test_area_contact_ends_a_live_grip_with_only_its_own_neutral_and_no_stop_claim(self):
+        from malecns_lab.exhibit.arena import check_motion
+        l,s=self.prepare(release=9999)
+        send=l.velocity
+        def guarded(f,w):
+            if f or w:
+                tic,v,_,_,xy,_=l.odom
+                f,w=check_motion((0.,0.,1.,0.),(xy[0]+1.89,xy[1],1.,0.),v,0.,l.clock()-tic,forward=f,turn=w)
+            send(f,w)
+            return f,w
+        l.velocity=guarded
+        out=s.drive("forward",{"created_mono":l.clock()})
+        self.assertEqual((out["phase"],out["end"],out["stopped"]),("cancelled","arena_boundary",False))
+        self.assertTrue(any(f for _,f,_ in l.writes));self.assertEqual(l.writes[-1][1:],(0.,0.))
+        self.assertFalse(s.walk_ticket)
+
     def test_release_during_first_200_cannot_resume(self):
         l,s=self.prepare(release=80);result=s.drive("forward",{"created_mono":l.clock()})
         self.assertEqual((result["phase"],result["stopped"]),("released",False))

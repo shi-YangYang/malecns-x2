@@ -2,6 +2,10 @@
 import time
 
 
+def arena(handler, query):
+    return handler.reply(200, handler.server.app.arena_frame(query.get("session", [""])[0]))
+
+
 def simulation_frame(handler, query):
     frame = handler.server.app.camera()
     if frame:

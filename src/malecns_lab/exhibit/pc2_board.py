@@ -8,6 +8,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 
+from .arena_view import pc2_sample
 from .contract import PRESETS, intent_for, qualified
 from .drive import DIRECTIONS, LEASE_SECONDS
 from .handoff import HANDSET_TAKEOVER
@@ -73,14 +74,19 @@ class BoardRounds:
         self.case=None;self.seq=0;self.until=0.;self.ended=False;self.hold=True;self.closed=False
         self.seen=set();self.release_ok=False;self.nominated=None;self.revoked=set()
 
-    def link(self):
+    def link(self, *, view=False):
         try:
             m=load(self.root/"link.json")
             if (m["mode"]=="real" and m["session"]==self.sid and 0<=time.monotonic()-m["t"]<.55 and
                     type(m["ready"]) is bool and type(m["handset_generation"]) is int and m["handset_generation"]>=0):
-                return dict(ready=m["ready"],reason=m["reason"],handset_generation=m["handset_generation"],
+                report = dict(ready=m["ready"],reason=m["reason"],handset_generation=m["handset_generation"],
                             presets_ready=m["ready"] and m.get("presets_ready") is True,
                             direction_transfer=m.get("direction_transfer") is True,next_only=m.get("next_only"))
+                if view:
+                    pose = pc2_sample(self.root.parent.parent, m.get("arena_identity"), time.monotonic())
+                    if pose is not None:
+                        report["arena"] = pose
+                return report
         except (OSError,KeyError,TypeError,ValueError): pass
         return dict(ready=False,reason="等待 PC2 的运控反馈",handset_generation=0)
 
@@ -119,7 +125,7 @@ class BoardRounds:
 
     def snapshot(self):
         with tx_lock(self.root): self.expire()
-        msg=dict(link=self.link())
+        msg=dict(link=self.link(view=True))
         if self.case:
             for key in ("feedback","done"):
                 p=self.case/(key+".json")

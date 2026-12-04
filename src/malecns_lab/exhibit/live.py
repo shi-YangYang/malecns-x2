@@ -22,6 +22,7 @@ from .handoff import HANDSET_TAKEOVER
 from .media import FACES, MediaClient
 from .pc2_wire import LINK_WINDOW
 from .session_history import exit_receipt
+from .arena_view import layout, to_wire
 from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
 
 def load(path):
@@ -110,7 +111,7 @@ class LiveExhibit:
 
     def snapshot(self):
         with self.cv:
-            return dict(seq=self.seq,target_status=self.state["sim"],target_error=self.state["sim_error"],
+            return dict(seq=self.seq,play_area=layout(),target_status=self.state["sim"],target_error=self.state["sim_error"],
                         **deepcopy(self.state))
 
     def _suggestion_key(self, cue, link=None):
@@ -708,6 +709,7 @@ class LiveExhibit:
             with self.cv:
                 cur=self.state["current"]
                 ordinary=(self.grip and self.grip.ended=="release" and cur.get("input_cause") in NORMAL_RELEASES
+                          and (cur.get("result") or {}).get("end")!="arena_boundary"
                           and cur["phase"] in ("released","neutral","completed","cancelled","stopped") and not self.stop_flag.is_set())
                 if ordinary:
                     self.last_direction=(rid,self.grip.key,self.state["session"],self.press_generation,self.press_pc2,
@@ -788,6 +790,13 @@ class LiveExhibit:
                     self._end_drive(HANDSET_TAKEOVER)
                     self._finish(rid,phase,done["message"],end=HANDSET_TAKEOVER,stopped=False,handset_generation=gen)
                     return
+                if done.get("end")=="arena_boundary":
+                    if (phase not in ("cancelled","not_started") or done.get("stopped") is not False
+                            or not (decoded in DIRECTIONS or decoded in PRESETS)):
+                        raise RuntimeError("活动区回执不匹配")
+                    self._end_drive("arena_boundary")
+                    self._finish(rid,phase,done["message"],end="arena_boundary",stopped=False)
+                    return
                 if phase in ("released","accepted","not_started"):
                     finish=done.get("end")
                     allowed=({"released":{"release"},"not_started":{"no_gait"}} if decoded in DIRECTIONS else
@@ -837,9 +846,14 @@ class LiveExhibit:
         return (distance if linear=="forward" else -distance)>.015 and (yaw_deg if turn=="left" else -yaw_deg)>2
 
     def _drive_result(self,rid,key,done,body):
+        end=body.get("drive_end")
+        if (end=="arena_boundary" and done["exit_code"]==0 and not body["failure"] and
+                body.get("request_id")==rid and (not body["sent_motion"] or body["final_stop"])):
+            self._end_drive(end)
+            self._finish(rid,"cancelled" if body["sent_motion"] else "not_started",
+                         "已到活动区边界，请松开方向键",end=end,stopped=bool(body["sent_motion"]));return
         if body.get("drive_end")=="direction_change" and done["exit_code"]==0 and not body["failure"]:
             self._neutral_result(rid,body);return
-        end=body.get("drive_end")
         if (end=="release" and body.get("input_released") is True and done["exit_code"]==0 and not body["failure"]
                 and body["request_id"]==rid and self.grip and self.grip.ended=="release"):
             self._finish(rid,"released","方向输入已结束。",end=end,stopped=False);return
@@ -899,6 +913,8 @@ class LiveExhibit:
         if (body["request_id"]!=rid or body["key"]!=key or (body["motion"],body["area"])!=(p["motion"],p["area"])
                 or body["asset_sha256"]!=p["sha256"] or body["failure"] or done["exit_code"]!=0):
             raise RuntimeError("预设未确认："+str(body.get("failure") or "回执不匹配"))
+        if body["outcome"]=="arena_boundary" and body["sent_at"] is None and not body["ack"]:
+            self._finish(rid,"not_started",body["arena_message"],end="arena_boundary",stopped=False);return
         if body["outcome"]=="not_sent" and self.stop_flag.is_set() and body["sent_at"] is None:
             self._finish(rid,"cancelled","已停止。本次预设没有发出。");return
         ack=body["ack"]
@@ -936,7 +952,7 @@ class LiveExhibit:
         key=cur.get("decoded")
         if metrics.get("end")=="link_lost": line="无线连接断了，没有收到机器人最后的回执。"
         elif metrics.get("receipt_recovered") and metrics.get("stopped"): line="机器人已回报停稳。连接恢复后可以重新点选。"
-        elif phase in ("accepted","released","not_started"): line=message
+        elif metrics.get("end")=="arena_boundary" or phase in ("accepted","released","not_started"): line=message
         elif phase=="neutral": line="方向键回中了。"
         elif self.mode=="real" and phase=="completed" and key in DIRECTIONS:
             line="收到运动反馈，松手后机器人停稳了。"
@@ -1021,6 +1037,26 @@ class LiveExhibit:
             return {"status":"accepted","speech_accepted":isinstance(receipt,dict) and receipt.get("speech_accepted") is True}
         finally:
             with self.cv: self.face_until=time.monotonic()+3.
+
+    def arena_frame(self, sid):
+        # A read cannot start a session, extend its idle life, or renew an input.
+        with self.cv:
+            pose = None
+            if (sid and sid == self.state["session"] and self.simroot and self.proc
+                    and self.proc.poll() is None and not self.closing.is_set()
+                    and not (self.simroot/"shutdown").exists()):
+                if self.mode == "real":
+                    pose = to_wire(self._robot_report().get("arena"), time.monotonic())
+                else:
+                    # The simulator may run in a Linux VM on Mac. Its monotonic clock
+                    # is not the host's: a short UTC deadline fails closed on skew.
+                    try:
+                        view = load(self.simroot/"arena-view.json")
+                        if view["session"] == sid:
+                            pose = to_wire(view["arena"], time.time())
+                    except (OSError, KeyError, ValueError, TypeError):
+                        pass
+            return {"session": self.state["session"], "pose": pose}
 
     def camera(self):
         with self.cv:

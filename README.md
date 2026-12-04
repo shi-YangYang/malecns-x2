@@ -35,6 +35,8 @@ From the project root, choose one command below. **No `npm install` is needed.**
 
 A Mac can run both pages. To see the X2 move in the official MuJoCo simulator, use an x86-64 Ubuntu host with the vendor’s simulation runtime, motion controller and ROS 2 Humble. At the venue, use the original handset to stand the X2 upright before opening the controls. Without npm, use `./run dev`, `./run prod` or `./run prod:wired`, respectively.
 
+Before power-on, place X2 on the centre mark, facing along the **4 m axis**. Keep it there until localization is ready. The floor marks extend 2 m forward/back and 3 m left/right. Keep an 8 × 5.5 m area clear around the same centre. The robot slows near the marks, can use a limited buffer and can move back in. Gestures need extra room. The factory handset is independent of this software boundary. Use the PC2 receiver for physical motion; the legacy wired sender has no boot reference and will not send motion. See [venue setup](docs/展厅部署.md#开机活动区).
+
 ### Start with speech (optional)
 
 **At the venue:** X2 reads replies in its factory voice. Tap **Talk to Pip** in the touchscreen chat, wait for Pip’s greeting and ask your question. No wake word is needed. Until you tap, the exhibit neither subscribes to X2’s microphone nor runs speech recognition. Whisper transcribes locally; the exhibit’s agent answers. No wake model, voice pack or `voice:setup` is needed. Use the [venue template](assets/voice/dialogue.venue.example.json) for `dialogue.json`, enable `voice_enabled` on the paired PC2 receiver, then run:

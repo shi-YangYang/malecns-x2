@@ -1,5 +1,8 @@
 // Visitor-facing exhibit copy; identifiers, data, visitor input and agent replies are not translated.
 const copy = new Map(Object.entries({
+  '活动区俯视图':'Play area, top view','活动区':'Play area','开机原点':'Origin',
+  '↑ 前':'↑ Fwd','图上方为开机朝向':'Up is the initial heading',
+  '等待定位':'No position','实时定位':'Tracking','已在界外':'Outside area','缓冲区':'Buffer zone',
   '探索脑图':'Explore brain','控制机器人':'Robot controls',
   '看果蝇中枢 · 果蝇游乐场':'Neural atlas · Fly Arcade','玩机器人 · 果蝇游乐场':'Robot controls · Fly Arcade',
   '果蝇中枢展示屏':'Fly neural atlas','可旋转的果蝇中枢神经系统':'Interactive fly nervous system',
@@ -96,6 +99,14 @@ const copy = new Map(Object.entries({
   '无线连接已变化，请重新点选动作':'Wireless connection changed. Select the move again.',
   '执行端已离线，未发送动作':'Robot offline. No move was sent.',
   '控制源已变更，没有发送预设动作':'Control source changed. No preset move was sent.',
+  '已到活动区边界，请松开方向键':'At the play area boundary. Release the direction button.',
+  '靠近活动区边界，未留足动作空间':'Too close to the boundary for this gesture.',
+  '等待确认开机活动区原点，请将机器人保持在开机标记处':'Waiting for the starting position. Keep X2 at the centre mark.',
+  '开机坐标已失效，请由现场人员在中心标记处重新开机':'Position reference lost. Ask staff to restart X2 at the centre mark.',
+  '活动区定位未确认，本次未发运动指令':'Position unavailable. No new movement sent.',
+  '此连接没有开机活动区定位，请使用 PC2 展台接收器':'This link has no play area reference. Use the PC2 receiver.',
+  '此动作的活动范围尚未核定':'This gesture has no verified movement envelope.',
+  '活动区定位已失效，本次未放行':'Position data expired. Movement blocked.',
   '方向输入已结束。':'Direction input ended.','运控已接受本次动作。':'Motion request accepted.','运控未确认起步。':'Walking was not confirmed.','运控未接受本次动作。':'Motion request declined.','执行端暂不可用':'Controls are temporarily unavailable.',
   '方向键回中了。':'The direction pad is centered.','收到运动反馈，松手后机器人停稳了。':'Motion confirmed. The robot stopped after release.',
   '无线连接断了，没有收到机器人最后的回执。':'The wireless link dropped before the final acknowledgement.','机器人已回报停稳。连接恢复后可以重新点选。':'Standstill confirmed. Choose again once reconnected.',

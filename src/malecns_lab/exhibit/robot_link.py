@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 import time
 
+from .arena import check_motion
+from .arena_store import ArenaReader
+from .contract import PRESETS
 from .handoff import FRESH, MC, ODOM, VELOCITY, SDK_PRIORITY, SOURCE_TIMEOUT_MS, PhysicalFeedback, external_velocity_readers
 from .session_history import reaped_source, source_name
 from .mc_profile import WireProfile
@@ -43,6 +46,9 @@ class RobotLink(PhysicalFeedback):
         self.Velocity, self.Register, self.Preset, self.Op = McLocomotionVelocity, SetMcInputSource, SetMcPresetMotion, McInputAction
         super().__init__(source_name(sid), retired_proof=lambda name: reaped_source(runs, name),
                          wire_profile=WireProfile.read(runs) if wire_profile is None else wire_profile)
+        self.arena = ArenaReader(runs)
+        # A previous session may have submitted a preset immediately before reconnect.
+        self.preset_until = time.monotonic()+2+max(r["duration_ms"] for r in PRESETS.values())/1000
         self.registered = False
         self.joints = {}
         self.robot_readers = 0
@@ -104,6 +110,8 @@ class RobotLink(PhysicalFeedback):
         obj.name, obj.priority, obj.timeout = self.source, SDK_PRIORITY, SOURCE_TIMEOUT_MS
 
     def registration(self, op):
+        if op in (self.Op.INPUTACTION_ADD,self.Op.INPUTACTION_ENABLE):
+            self.arena.sample(self)  # Do not offer a sender without a trusted play area.
         r = self.Register.Request()
         r.request.header.stamp = self.node.get_clock().now().to_msg()
         r.action.value = op
@@ -111,13 +119,22 @@ class RobotLink(PhysicalFeedback):
         return self.reg.call_async(r)
 
     def velocity(self, forward, turn):
+        if forward != 0 or turn != 0:
+            sample=self.arena.sample(self)
+            extended=(time.monotonic()<self.preset_until or not self.mc or
+                      self.mc[1].motion_status.player_state.value!=0)
+            forward,turn=check_motion(*sample, forward=forward, turn=turn, extended=extended)
         m = self.Velocity()
         m.header.stamp = self.node.get_clock().now().to_msg()
         m.source = self.source
         m.forward_velocity, m.lateral_velocity, m.angular_velocity = forward, 0., turn
         self.pub.publish(m)
+        return forward,turn
 
     def preset(self, row, cancel=False):
+        if not cancel:
+            check_motion(*self.arena.sample(self), preset=row)
+            self.preset_until=max(self.preset_until,time.monotonic()+2+row["duration_ms"]/1000)
         r = self.Preset.Request()
         r.header.stamp = self.node.get_clock().now().to_msg()
         self._source(r.input_source)

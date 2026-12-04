@@ -44,6 +44,18 @@ class BootIdentity(unittest.TestCase):
     def write(self,name,obj):
         path=self.dir/name;path.write_text(json.dumps(obj));path.chmod(0o600)
 
+    def test_area_startup_only_with_recent_authenticated_robot_and_writer(self):
+        for boot,writer,expected in ((42.,9.,True),(200.,9.,False),(80.,48.,False),(5.,9.,False),(60.,None,False)):
+            self.proof.update(boot_age_s=boot,writer_age_s=writer)
+            self.write("current.json",self.rec)
+            self.assertTrue(self.w.matches(self.node))
+            self.assertEqual(self.w.arena_startup,expected)
+        ident=self.w.arena_identity
+        self.rec["stream"]="9"*32;self.write("current.json",self.rec)
+        self.assertTrue(self.w.matches(self.node));self.assertEqual(self.w.arena_identity,ident)
+        self.rec["expires"]=self.now-1;self.write("current.json",self.rec)
+        self.assertFalse(self.w.matches(self.node));self.assertIsNone(self.w.arena_identity)
+
     def test_reboot_replacement_fences_cached_state_and_old_grip_even_without_a_gap(self):
         self.write("current.json",self.rec)
         fb=PhysicalFeedback(wire_profile=self.w);fb.sample_graph(self.node);self.assertTrue(fb.profile_ok)

@@ -13,6 +13,7 @@
     "components/atlas/neurite-view.js",
     "components/control/action-menu.js",
     "components/control/agent-confirm.js",
+    "components/control/arena-map.js",
     "components/control/cockpit.js",
     "components/control/drive-pad.js",
     "components/display/activity-feed.js",

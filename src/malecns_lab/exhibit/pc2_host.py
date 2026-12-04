@@ -3,6 +3,7 @@ import math
 import socket
 import time
 
+from .arena_view import from_wire
 from .contract import read_robot_decision
 from .drive import DIRECTIONS, DrivePermit, switch_ticket
 from .handoff import HANDSET_TAKEOVER
@@ -19,6 +20,7 @@ class HostRounds:
             raise ValueError("不是 9000p 无线场次")
         # Even a manually restarted proxy must not re-sign a previous press.
         with (root/"pc2-client.claim").open("x"): pass
+        self.last_round=time.monotonic()
         self.peer=self.case=self.permit=None
         self.seen=set();self.seq=0;self.gen=None;self.ended=False;self.feedback_at=None
 
@@ -37,7 +39,12 @@ class HostRounds:
         self.peer=peer
         link=m["link"];gen=link["handset_generation"]
         if type(gen) is not int or gen<0 or type(link["ready"]) is not bool: raise ValueError("无效 PC2 状态")
-        atomic(self.root/"link.json",dict(mode="real",session=self.sid,pc2_session=peer,t=time.monotonic(),
+        now=time.monotonic()
+        # PC2 and the host have independent clocks. A full round is a conservative transit bound.
+        arena=from_wire(link.get("arena"),now,now-self.last_round)
+        self.last_round=now
+        atomic(self.root/"link.json",dict(mode="real",session=self.sid,pc2_session=peer,t=now,
+               **({"arena": arena} if arena else {}),
                ready=link["ready"],reason=link["reason"],handset_generation=gen,presets_ready=link.get("presets_ready") is True,
                next_only=link.get("next_only")))
         op=self.operation(m,gen)

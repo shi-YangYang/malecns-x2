@@ -99,6 +99,7 @@ def run(root):
         require(start["status"]=="ready" and start["process_identity"]["translated"] is False
                 and start["process_identity"]["executable"]==str(SIM) and start["session_id"]==reg["session_id"],
                 "Foreign simulator")
+        spawn("arena-view",["python3","/scripts/live_sim/arena_view.py",str(root)])
         cap=spawn("camera",["python3","/scripts/capture_sim.py",str(root),"--latest"])
         wait(lambda: (root/"frame.png").is_file(),5,"No camera frame")
         atomic(root/"ready.json",dict(session=reg["session_id"],pid=start["simulator_pid"],sim_only=True))

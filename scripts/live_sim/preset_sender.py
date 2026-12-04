@@ -1,5 +1,6 @@
 """One old-ABI Set client. Only the owned simulator and a qualified catalog entry are admitted."""
 import json
+import math
 import os
 from pathlib import Path
 import socket
@@ -13,6 +14,7 @@ from session import atomic, read, require
 
 def send(root, rid):
     sys.path.insert(0, "/")
+    from exhibit.arena import ArenaBlocked, check_motion, sim_origin, sim_pose
     from exhibit.contract import PRESETS, read_decision
     require(root.parent == Path("/agibot/data/var") and socket.if_nameindex() == [(1, "lo")]
             and os.environ.get("ROS_LOCALHOST_ONLY") == "1" and os.environ.get("ROS_DOMAIN_ID") == "47"
@@ -25,9 +27,19 @@ def send(root, rid):
             and start["process_identity"].get("translated") is False, "No verified official simulator")
     import rclpy
     from aimdk_msgs.srv import SetMcPresetMotion
+    from nav_msgs.msg import Odometry
+    from rclpy.qos import qos_profile_sensor_data
     rclpy.init()
     node = rclpy.create_node("malecns_documented_preset_set")
     try:
+        origin=sim_origin(start)
+        latest=None
+        def position(msg):
+            nonlocal latest
+            p,q=msg.pose.pose.position,msg.pose.pose.orientation
+            v,w=msg.twist.twist.linear,msg.twist.twist.angular
+            latest=(time.monotonic(),(p.x,p.y),(q.x,q.y,q.z,q.w),math.hypot(v.x,v.y),w.z)
+        node.create_subscription(Odometry,"/aima/hal/odom/state",position,qos_profile_sensor_data)
         client = node.create_client(SetMcPresetMotion, SERVICE)
         abi.runtime_identity(abi.LINUX_ROOT, "v1.0.0")
         def stop():
@@ -50,12 +62,19 @@ def send(root, rid):
             atomic(case/(prefix+"-ack.json"), ack)
             require(ack["code"] == 0 and ack["state"] == 400, "MC rejected " + prefix + ": " + str(ack))
         while not stop():
-            if client.service_is_ready() and (case/"authorize-set").is_file(): break
+            if latest and client.service_is_ready() and (case/"authorize-set").is_file(): break
             require(time.monotonic() - d["created_mono"] < 5, "Preset admission expired")
             rclpy.spin_once(node, timeout_sec=.01)
         if stop(): return
         read_decision(root, rid)  # recheck age and votes immediately before actuating
         if stop(): return
+        try:
+            tic,xy,q,speed,turn=latest
+            check_motion(origin,sim_pose(xy,q),speed,turn,time.monotonic()-tic,preset=p)
+        except ArenaBlocked as exc:
+            atomic(case/"arena-refusal.json",dict(request_id=rid,message=str(exc)))
+            return
+        atomic(root/"arena-preset.json",dict(until=time.monotonic()+2+p["duration_ms"]/1000))
         call(False)
         until = time.monotonic() + 25
         while not (case/"close-sender").exists():

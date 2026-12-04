@@ -40,6 +40,7 @@ test('a normal short release is quiet only with a positive standstill receipt', 
 });
 
 test('panel locks are asymmetric, including before SSE and just after local UP', () => {
+  assert.equal(actionNotice('real',{phase:'cancelled',end:'arena_boundary',message:'已到活动区边界，请松开方向键'}),'已到活动区边界，请松开方向键');
   assert.equal(actionNotice('real',{phase:'not_started',message:'运控未接受本次动作。'}),'运控未接受本次动作。');
   for (const bits of [{localHeld:true},{remoteDrive:true}])
     assert.deepEqual(panelLocks(bits),{drive:true,preset:true,face:true});

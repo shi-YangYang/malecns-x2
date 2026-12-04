@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import time
 
+from .arena import ArenaBlocked, chest_forward_xy
 from .contract import PRESETS, read_robot_decision
 from .drive import DIRECTIONS, DrivePermit, SWITCH_WINDOW, heading_tripped, stall_reason, switch_ticket
 from .live import atomic, load
@@ -15,18 +16,6 @@ from .joystick import BodyTravel, DriveStick
 # The observed native walk -> stand transition lasted 2.99 s. Allow one bounded
 # low-stick bridge for a fresh hold; never extend normal cold-start or ownership deadlines.
 REPRESS_WINDOW = 3.5 + WALK_ENTRY_WINDOW
-
-
-def chest_forward_xy(attitude):
-    # Commissioned leg_odom / lidar_imu_chest_front, NOT the simulator FLU frame.
-    # Sensor -Z points forward; its horizontal projection agrees with the
-    # archived torso IMU +X. Reject a near-vertical projection rather than guessing a yaw.
-    x, y, z, w = attitude
-    dx, dy = -2*(x*z + w*y), -2*(y*z - w*x)
-    length = math.hypot(dx, dy)
-    if not math.isfinite(length) or length < .90:
-        raise ValueError("未确认胸部里程计的前进轴")
-    return dx/length, dy/length
 
 
 def registration(root):
@@ -124,6 +113,8 @@ class RobotSession:
                 why = why or "手柄或运控状态已变更，本次按住已结束"
             atomic(self.root/"link.json",dict(mode="real",session=self.sid,t=now,ready=not why,
                    reason=why,handset_generation=gen,
+                   arena_identity=(getattr(getattr(self.link,"wire_profile",None),"arena_identity",None)
+                                   if getattr(self.link,"profile_ok",False) else None),
                    next_only=next_only, direction_transfer=True,
                    presets_ready=standing_ready and not why and (self.venue or self.link.owns())))
             self.reported_ready,self.reported_generation=not why,gen
@@ -201,8 +192,8 @@ class RobotSession:
         with self.tx_fence():
             self.check_handset()
             if self.end(): return False
-            self.link.velocity(forward,turn)
-            return True
+            applied=self.link.velocity(forward,turn)
+            return (forward,turn) if applied is None else applied
 
     def drive(self, key, d):
         self.before_send(d)
@@ -317,16 +308,23 @@ class RobotSession:
                 if end:
                     self.gate="drive_settle"
                     break
-                if not self.publish_held(linear,angular):
+                applied=self.publish_held(linear,angular)
+                if not applied:
                     end=self.end() or "expired";self.gate="drive_settle";break
                 sent+=1
-                self.feedback(measured,gate=self.gate,nonzero_sent=sent,forward_m_s=linear,angular_rad_s=angular,
+                self.feedback(measured,gate=self.gate,nonzero_sent=sent,forward_m_s=applied[0],angular_rad_s=applied[1],
                               travel_m=round(math.dist(xy0,self.link.odom[4]),4),yaw_deg=round(math.degrees(yaw),2))
                 self.tick()
+        except ArenaBlocked as exc:
+            end="arena_boundary";self.walk_ticket=None
+            return result("cancelled" if sent else "not_started", str(exc), end="arena_boundary")
         finally:
             with self.tx_fence():
                 if sent and self.may_stop_own_command() and (self.venue or self.link.mc[1].motion_status.player_state.value==0):
                     self.link.velocity(0.,0.);zero_sent=True
+                    if end=="arena_boundary" and self.venue:
+                        self.panel_epoch=(self.epoch,self.press_generation)
+                        self.last_release=(*self.panel_epoch,self.clock())
         # Do not keep publishing zero over somebody else's control. Confirm the
         # stop using independent fresh samples; no branch here can re-arm the grip.
         if self.venue and end=="release":
@@ -474,6 +472,8 @@ class RobotSession:
             if not (self.warm_start or (self.panel_input() and self.link.registered and self.link.owns())):
                 self.register(d)
             return self.drive(key,d) if key in DIRECTIONS else self.gesture(key,d)
+        except ArenaBlocked as exc:
+            return result("not_started",str(exc),end="arena_boundary")
         except HandsetTakeover:
             return result("yielded","手柄已接管，展台已停止发送。",end=HANDSET_TAKEOVER,
                           handset_generation=self.link.rc.handset_generation)

@@ -1,3 +1,4 @@
+import {setupArenaMap} from './arena-map.js';
 import { t } from '../../shared/locale.js';
 import {cameraFrame, FaceRequestError} from '../../api/exhibit-client.js';
 import {message} from '../shared/message.js';
@@ -39,6 +40,7 @@ export function actionNotice(mode, d) {
   const reason = d?.message;
   if (d?.end === 'link_lost') return '无线连接中断，没收到机器人最后的回执。正在自动重连。';
   if (d?.receipt_recovered && d?.stopped) return '机器人已回报停稳。无线连接正在恢复。';
+  if (d?.end === 'arena_boundary' && typeof reason === 'string') return reason;
   if (d?.phase === 'yielded') return '手柄已接管。等机器人站稳，再重新按方向键。';
   if (
     d?.phase !== 'failed' &&
@@ -83,6 +85,7 @@ function connectionBadge(s, online) {
 const $=id=>document.getElementById(id);
 export function setupCockpit(post,onBusyChange){
   if(!$('camera'))return null;
+  const arenaMap=setupArenaMap($('arenaMap'));
   let state,online=false,available=false,instance,session,tab='gestures',faceEpoch=0,faceBusy=false;
   const faceClipMs=3000;
   let previewEpoch=0, motionBusy=false, clipTimer, previewTimer;
@@ -232,6 +235,7 @@ export function setupCockpit(post,onBusyChange){
     tick();
   }
   function sync(s,connected,bodyBusy=motionBusy){
+    arenaMap.sync(s,connected);
     motionBusy=bodyBusy;
     const newSession=instance!==s.instance||session!==s.session;
     const changed=newSession||(!connected&&online);
@@ -255,5 +259,5 @@ export function setupCockpit(post,onBusyChange){
   }
   const visibility=()=>{if(state)sync(state,online);};
   document.addEventListener('visibilitychange',visibility);
-  return {sync,agentPreview,get pending(){return faceBusy;},destroy(){clearTimeout(clipTimer);resetCamera('');clearInterval(clock);++faceEpoch;if(!preview.hidden)closePreview();document.removeEventListener('visibilitychange',visibility);}};
+  return {sync,agentPreview,get pending(){return faceBusy;},destroy(){arenaMap.destroy();clearTimeout(clipTimer);resetCamera('');clearInterval(clock);++faceEpoch;if(!preview.hidden)closePreview();document.removeEventListener('visibilitychange',visibility);}};
 }

@@ -22,10 +22,21 @@ def fingerprint(key):
     return "SHA256:"+base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
 
 
+# The only supported upgrade is from our byte-verified previous *read-only* probe.
+PRE_ARENA_SHA = "de3daacdd8cc6229f173e83788a7c45dae956ea90da1f4106ee9213d892bae24"
+
+
+def swap_project_line(original, old, new):
+    rows = original.splitlines(keepends=True)
+    require(sum(r.rstrip(b"\r\n")==old for r in rows)==1,"旧核验器授权不唯一")
+    return b"".join(new+r[len(old):] if r.rstrip(b"\r\n")==old else r for r in rows)
+
+
 def main():
     import paramiko  # Only commissioning needs it; normal operation uses OpenSSH.
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("fingerprint", help="SOC0 Ed25519 SHA256 fingerprint verified at commissioning")
+    cli.add_argument("--upgrade-probe",action="store_true",help="升级本项目先前登记的只读采样器，保留主机登记、公钥和限制")
     args = cli.parse_args()
     os.umask(0o077)
     CONF.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -79,8 +90,27 @@ def main():
             try: owned(auth,False); original=read(auth,1024*1024)
             except FileNotFoundError: newfile(auth,b"",0o600); original=b""
             found=[x for x in original.splitlines() if pub[1].encode() in x.split()]
-            if found:
-                require(found==[line],"该公钥已有不同用途，未修改")
+            if found and found!=[line] and args.upgrade_probe:
+                previous=remote.parent/("source-proof-"+PRE_ARENA_SHA[:16])/"probe.py"
+                old=line.replace(str(target).encode(),str(previous).encode())
+                require(found==[old],"不改动其他用途的公钥")
+                owned(previous,False)
+                require(hashlib.sha256(read(previous,65536)).hexdigest()==PRE_ARENA_SHA,"旧只读采样器字节不符")
+                backup=remote/"authorized_keys.before"
+                try: newfile(backup,original,0o600)
+                except OSError: require(read(backup,1024*1024)==original,"授权备份不匹配")
+                updated=swap_project_line(original,old,line)
+                tmp=auth.parent/("malecns-authorized-"+os.urandom(12).hex())
+                newfile(tmp,updated,0o600)
+                try:
+                    require(read(auth,1024*1024)==original and read(tmp,1024*1024)==updated,"授权列表正在变更")
+                    s.posix_rename(str(tmp),str(auth))
+                finally:
+                    try: s.remove(str(tmp))
+                    except FileNotFoundError: pass
+                require(read(auth,1024*1024)==updated,"只读核验器切换结果不符")
+            elif found:
+                require(found==[line],"该公钥已有不同用途，未修改；升级本项目旧核验器须显式 --upgrade-probe")
             else:
                 backup=remote/"authorized_keys.before"
                 try: newfile(backup,original,0o600)

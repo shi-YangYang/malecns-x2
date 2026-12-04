@@ -1,4 +1,5 @@
 """PC2's read-only view of pin + expiring, host-boot-bound evidence; no DDS learning."""
+import hashlib
 import json
 import math
 import os
@@ -67,9 +68,11 @@ class BootWireProfile:
         self.pin = enrollment(pin_root)
         self.host_boot = host_boot or BOOT_FILE.read_text().strip()
         self.identity, self.reason = None, WAIT
+        self.arena_identity, self.arena_startup = None, False
 
     def matches(self, node):
         self.identity, self.reason = None, WAIT
+        self.arena_identity, self.arena_startup = None, False
         try:
             rec = private_json(self.root / "current.json")
             deadline = rec["expires"]
@@ -84,6 +87,12 @@ class BootWireProfile:
             self.reason = MISMATCH
             if not wire.matches(node): return False
             self.identity = (rec["stream"], p["boot"], p["pid"], p["ticks"], p["build"], wire.endpoints)
+            # Ignore the proof transport nonce/stream; only a robot boot creates a new origin.
+            writer = hashlib.sha256(json.dumps([p["robot"], *self.identity[2:]]).encode()).hexdigest()
+            self.arena_identity = (p["boot"], writer)
+            ages = (p.get("boot_age_s"), p.get("writer_age_s"))
+            self.arena_startup = (all(type(t) in (float,int) and math.isfinite(t) for t in ages)
+                                  and 0 <= ages[1] <= ages[0] <= 120-TTL and ages[1] <= 35-TTL)
             return True
         except (OSError, ValueError, TypeError, KeyError):
             return False

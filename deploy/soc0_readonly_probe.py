@@ -142,7 +142,8 @@ def sample(cache):
         require(current()[0] == epoch)
         cache.update(epoch=epoch, proof=dict(robot=robot, board=board, firmware=fw, build=build,
                      boot=boot, pid=pid, ticks=ticks, log=Path(tag).name, **pair))
-    return cache["proof"]
+    age = time.clock_gettime(time.CLOCK_BOOTTIME)
+    return dict(cache["proof"], boot_age_s=age, writer_age_s=age-epoch[3]/os.sysconf("SC_CLK_TCK"))
 
 
 def main():

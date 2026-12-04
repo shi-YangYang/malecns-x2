@@ -1,11 +1,14 @@
 """PC2-only paired Wi-Fi receiver. Listening never registers a control source or moves the X2."""
 import argparse
+from contextlib import contextmanager
+import errno
 import os
 from pathlib import Path
 import signal
 import socket
 import subprocess
 import sys
+import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 from malecns_lab.exhibit.boot_identity import BootWireProfile
@@ -49,13 +52,28 @@ def listen(listener,cfg,ctx,launch):
                 print(f"无线场次结束：{exc}",file=sys.stderr,flush=True)
 
 
+@contextmanager
+def boot_observer(config):
+    proc=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),"--config",str(config),"--observe-arena"],
+                          stdin=subprocess.DEVNULL)
+    try: yield proc
+    finally:
+        proc.terminate()
+        try: proc.wait(timeout=3)
+        except subprocess.TimeoutExpired: proc.kill();proc.wait()
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config",type=Path,required=True)
     g=p.add_mutually_exclusive_group();g.add_argument("--check",action="store_true");g.add_argument("--worker",type=Path,help=argparse.SUPPRESS)
+    g.add_argument("--observe-arena",action="store_true",help=argparse.SUPPRESS)
     args=p.parse_args();cfg=site(args.config)
     os.umask(0o077)
     board_environment(cfg)
+    if args.observe_arena:
+        from malecns_lab.exhibit.arena_observer import observe_boot
+        return observe_boot(cfg["state_dir"])
     if args.worker: return sdk_worker(cfg,args.worker.resolve(strict=True))
     ctx=tls(cfg,server=True)
     if args.check:
@@ -65,8 +83,15 @@ def main():
     def launch(root,log):
         return subprocess.Popen([sys.executable,str(Path(__file__).resolve()),"--config",str(args.config.resolve()),"--worker",str(root)],
                                 stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
-    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind((cfg["ip"],cfg["port"]));s.listen(1)
+    with boot_observer(args.config.resolve()) as observer, socket.socket(socket.AF_INET,socket.SOCK_STREAM) as s:
+        # Do not lose the boot pose just because the venue Wi-Fi is not up yet.
+        s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        while True:
+            try: s.bind((cfg["ip"],cfg["port"]));break
+            except OSError as exc:
+                if exc.errno!=errno.EADDRNOTAVAIL or observer.poll() is not None: raise
+                time.sleep(1)
+        s.listen(1)
         print(f"PC2 等待已配对控制端：{s.getsockname()}",flush=True)
         with media_lane(cfg=cfg, context=ctx, receipt=lambda sid,rid:closed_receipt(cfg["state_dir"],sid,rid)):
             listen(s,cfg,ctx,launch)

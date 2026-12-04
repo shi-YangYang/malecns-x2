@@ -124,6 +124,9 @@ def execute(root, rid):
                 if cancel is not None and cancel_ack is None: cancel_ack=marker("cancel-ack")
                 rclpy.spin_once(node, timeout_sec=.01)
                 now = stamp()
+                refusal=marker("arena-refusal")
+                if not sent and refusal and refusal.get("request_id")==rid:
+                    outcome="arena_boundary";result["arena_message"]=refusal["message"];break
                 if panel and ack and ack.get("request_id")==rid and sent is not None:
                     if ack["code"]!=0 or ack["state"]==400:
                         outcome="rejected" if ack["code"] else "accepted"

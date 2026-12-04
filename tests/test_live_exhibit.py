@@ -1,4 +1,5 @@
 """Admission and stop races isolated from ROS. Body validation belongs to the official simulation."""
+import json
 from pathlib import Path
 import tempfile
 import threading
@@ -21,6 +22,23 @@ class InteractionGates(unittest.TestCase):
         app.brain=Mock(); app.brain.graph_hash="test"
         app.decoder=Mock()
         self.rid="f"*32; self.key="e"*32
+
+    def test_area_receipt_is_not_a_fault_or_a_claim_of_physical_standstill(self):
+        app=self.app;app.mode="real";app.environment="production"
+        case=app.simroot/"requests"/self.rid;case.mkdir()
+        for phase,key in (("cancelled","forward"),("not_started","wave")):
+            app.state["current"]={"phase":"sent","decoded":key}
+            (case/"done.json").write_text(json.dumps(dict(target="real",session="test",request_id=self.rid,
+                phase=phase,end="arena_boundary",message="靠近活动区边界，未留足动作空间",stopped=False)))
+            app._await_feedback(self.rid,case,app.simroot,key)
+            self.assertEqual(app.state["current"]["phase"],phase)
+            self.assertIs(app.state["current"]["result"]["stopped"],False)
+            self.assertFalse(app.state["halted"])
+        app.mode="simulation";app.state["current"]={"phase":"sent","decoded":"forward"}
+        with app.cv:
+            app._drive_result(self.rid,"forward",{"exit_code":0},
+                              dict(request_id=self.rid,drive_end="arena_boundary",sent_motion=False,failure=None))
+        self.assertEqual(app.state["current"]["phase"],"not_started")
 
     def test_mismatch_is_not_dispatched_and_retry_is_idempotent(self):
         self.app.brain.observe.return_value=([],[{"spikes":2}])
