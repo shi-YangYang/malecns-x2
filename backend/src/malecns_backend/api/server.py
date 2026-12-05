@@ -8,6 +8,7 @@ import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
 from malecns_lab.exhibit.agent import VisitorAgent
+from malecns_lab.exhibit.agent_config import settings
 from malecns_lab.exhibit.agent_provider import ProviderError, VisitorGone
 from malecns_lab.exhibit.live import Unavailable
 
@@ -24,6 +25,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, port, exhibit, *, agent_env=None, chat_db=None):
         self.app = exhibit
+        self.mode_pin = settings(agent_env, keys=("X2_MODE_PIN",))["X2_MODE_PIN"]
         self.agent = VisitorAgent(agent_env)
         self.chat_contexts = ContextStore(db_path=chat_db)
         self.assets = FrontendAssets()

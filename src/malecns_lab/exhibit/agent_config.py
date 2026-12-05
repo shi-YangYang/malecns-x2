@@ -4,7 +4,7 @@ from pathlib import Path
 
 KEYS = ("X2_AGENT_CHAT_URL", "X2_AGENT_MODEL", "X2_AGENT_API_KEY", "X2_VENUE_NAME", "X2_VENUE_LATITUDE", "X2_VENUE_LONGITUDE")
 
-def settings(path=None):
+def settings(path=None, *, keys=KEYS):
     values = {}
     if path is not None and Path(path).is_file():
         try:
@@ -15,7 +15,7 @@ def settings(path=None):
             for line in raw.decode("utf-8-sig").splitlines():
                 key, sep, value = line.strip().partition("=")
                 key, value = key.strip(), value.strip()
-                if not sep or key not in KEYS:
+                if not sep or key not in keys:
                     continue
                 if value.startswith(('"', "'")):
                     if len(value) < 2 or value[-1] != value[0]:
@@ -29,4 +29,4 @@ def settings(path=None):
         except (OSError, ValueError):
             # Don't start a partially configured cloud session or log any file contents.
             values.clear()
-    return {k:os.environ.get(k, values.get(k,"")) for k in KEYS}
+    return {k:os.environ.get(k, values.get(k,"")) for k in keys}

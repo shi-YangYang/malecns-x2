@@ -100,7 +100,7 @@ def confirmation(cue,lang,offered):
 
 def free_refusal(lang):
     return choose(lang, "我在自由模式中，不能按你的指令移动、做动作或换表情。我们可以继续聊天。",
-                  "I’m in Free Agent mode, so I can’t move, perform or change expression on request. We can still chat.")
+                  "I’m in free mode, so I can’t move, perform or change expression on request. We can still chat.")
 
 # Match a whole standalone request. Extra targets, destinations, conditions or
 # a second command never acquire an action ticket just because a cue was mentioned.
@@ -220,7 +220,7 @@ class VisitorAgent:
         if source := world_intent(q):
             return self.engine.run(dict(raw=raw,q=q,lang=lang,state=state,local=(source,{}),online=False,read_only=read_only))
         if re.fullmatch(r".{0,12}(?:急停|立即停止|停下来|如何停止|怎么停|停下).{0,8}|(?:how (?:do|can) i )?(?:emergency stop|stop(?: the robot| it)?)(?: safely)?",q):
-            return local(("按住方向键时，松手就会结束输入。语音短走或转向会自行收步。自由模式可在控制页点「切回人工」；需要马上接管，请找持手柄的工作人员。","Stop a held move by releasing the direction. Voice moves end automatically. In Free Agent mode, select Take control. For immediate intervention, ask the staff member holding the handset."),("怎么停止？","How do I stop it?"))
+            return local(("按住方向键时，松手就会结束输入。语音短走或转向会自行收步。自由模式可在控制页点「切回人工」并输入模式密码；需要马上接管，请找持手柄的工作人员。","Stop a held move by releasing the direction. Voice moves end automatically. In free mode, select Take control and enter the mode PIN. For immediate intervention, ask the staff member holding the handset."),("怎么停止？","How do I stop it?"))
         if re.fullmatch(r"(?:(?:点点|pip)[,， ]*)?(?:你好|您好|嗨|你是谁|你是(?:一只)?小?果蝇吗|你是什么昆虫|你叫什么(?:名字)?|你叫啥|点点|"
                         r"hi|hello|hey|who are you|what are you|are you a (?:fruit )?fly|what(?:'s| is) your name)(?:[,， ]*(?:点点|pip))?",q):
             return local(INTRO,("认识点点","Meet Pip"))

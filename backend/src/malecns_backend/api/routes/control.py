@@ -1,4 +1,5 @@
 """Validate control-panel commands before handing them to the existing session."""
+import hmac
 import re
 
 from malecns_lab.exhibit.drive import DIRECTIONS
@@ -70,7 +71,13 @@ def display_connect(server, body):
 
 
 def operation_mode(server, body):
-    return 200, server.autonomy.switch(body)
+    # Authorize explicit panel requests only; handset takeover and automatic release never use this route.
+    if not re.fullmatch(r"[0-9]{4}", server.mode_pin):
+        return 503, {"error": "模式密码未配置，请联系工作人员"}
+    pin = body.get("pin")
+    if not isinstance(pin, str) or not re.fullmatch(r"[0-9]{4}", pin) or not hmac.compare_digest(pin, server.mode_pin):
+        return 403, {"error": "模式密码不正确"}
+    return 200, server.autonomy.switch({k: v for k, v in body.items() if k != "pin"})
 
 
 def operation_lease(server, body):

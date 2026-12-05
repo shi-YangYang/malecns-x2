@@ -32,7 +32,8 @@ def check():
         app.state.update(brain="ready",sim="ready",session=sid)
         app.arena_frame=lambda stamp: {"session":sid,"pose":{"forward_m":0,"left_m":0,"yaw_deg":0,"ttl_ms":580}}
         app._free_body_idle=lambda link: True
-        server=Server(0,app,agent_env="/not-a-config");server.agent=agent;server.voice=None
+        config=Path(tmp)/".env";config.write_text("X2_MODE_PIN=3857\n")
+        server=Server(0,app,agent_env=config);server.agent=agent;server.voice=None
         server.autonomy.planner=lambda *_:("wait",5)  # Only the visitor uses the scripted provider.
         hold,requested,release,fail_atlas,fail_transition=Event(),Event(),Event(),Event(),Event()
         transition_requested,allow_transition=Event(),Event()
@@ -66,7 +67,11 @@ def check():
                 for kind in ("keyDown","keyUp"):
                     panel("Input.dispatchKeyEvent",type=kind,key="Escape",code="Escape",windowsVirtualKeyCode=27)
                 until(lambda:p("!operationDialog.open"),"Escape did not dismiss")
-                p("operationSwitch.click();operationDialog.querySelector('[data-enable]').click()")
+                assert p("operationSwitch.textContent==='自由模式'")
+                p("operationSwitch.click();operationPin.value='0000';operationForm.requestSubmit()")
+                until(lambda:p("document.body.innerText.includes('模式密码不正确') && !operationPin.disabled"),"wrong PIN not rejected")
+                assert p("operationDialog.open && operationPin.value==='' && manualMask.hidden")
+                p("operationPin.value='3857';operationForm.requestSubmit()")
                 until(lambda:p("!manualMask.hidden && document.querySelector('.pad').inert && document.querySelector('.direction-well').inert && !operationSwitch.disabled"),"controls not locked")
                 assert p("""[...document.querySelectorAll('#baseActions button,#presetActions button')].every(b=>{
                   const r=b.getBoundingClientRect();return !r.width||!!document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('#manualMask');
@@ -106,6 +111,8 @@ def check():
                 assert p("getComputedStyle(screenLoading,'::before').animationName==='none'")
                 until(lambda:p("location.pathname==='/control' && "+ready+" && !manualMask.hidden && !operationSwitch.disabled"),"return failed")
                 p("operationSwitch.click()")
+                assert p("operationDialog.open && operationPin.value==='' && !manualMask.hidden")
+                p("operationPin.value='3857';operationForm.requestSubmit()")
                 until(lambda:p("manualMask.hidden && !document.querySelector('.pad').inert && !document.querySelector('#baseActions button').disabled"),"manual controls did not return")
                 print("Return: reduced motion respected; control page reopened in free mode; Take control unlocked manual inputs.")
                 fail_atlas.set()

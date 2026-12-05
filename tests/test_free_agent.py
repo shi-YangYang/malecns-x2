@@ -327,7 +327,10 @@ class Arbitration(unittest.TestCase):
 
     def test_http_current_visitors_can_chat_but_only_the_performer_has_body_tools(self):
         for mock in self.loops: mock.stop()
-        actual=Server(0,self.server.app,agent_env="/does-not-exist")
+        with TemporaryDirectory() as cfg:
+            config=Path(cfg)/".env";config.write_text("X2_MODE_PIN=3857\n")
+            with patch.dict("os.environ",clear=True):
+                actual=Server(0,self.server.app,agent_env=config)
         actual.autonomy._stage=self.stage
         Thread(target=actual.serve_forever,daemon=True).start()
         def post(path,payload,token=None,revision=None):
@@ -341,7 +344,10 @@ class Arbitration(unittest.TestCase):
                            words("我的复眼喜欢追着亮点看。")]) as (actual.agent,requests):
                 op={"mode":"free","revision":actual.autonomy.rev,"language":"zh","supervised":True}
                 self.assertEqual(post("operation-mode",op,actual.chat_token)[0],403)
-                status,ticket=post("operation-mode",op);self.assertEqual(status,200)
+                for invalid in ({},{"pin":"0000"},{"pin":3857},{"pin":"１２１２"}):
+                    self.assertEqual(post("operation-mode",{**op,**invalid})[0],403)
+                    self.assertEqual((actual.autonomy.mode,actual.autonomy.rev),("manual",op["revision"]))
+                status,ticket=post("operation-mode",{**op,"pin":"3857"});self.assertEqual(status,200)
                 for p in ("cue","press","renew","face","connect","resume","agent/connect","agent/chat","agent/reset",
                           "agent/voice","agent/accept","agent/dismiss","projection"):
                     token=actual.chat_token if p.startswith("agent/") or p=="projection" else actual.token
@@ -359,13 +365,17 @@ class Arbitration(unittest.TestCase):
                 self.assertIn("点点",ask("你是谁"))
                 for q in ("前进","请向右转","挥手","播放星星眼"):
                     self.assertIn("自由模式",ask(q,read_only=False))
-                self.assertIn("Free Agent mode",ask("turn left","en"))
+                self.assertIn("free mode",ask("turn left","en"))
                 for p in ("press","cue","face","agent/accept"):
                     self.assertEqual(post(p,{},actual.chat_token if p.startswith("agent/") else actual.token,rev)[0],409)
                 self.assertEqual(post("agent/operation-lease",dict(revision=rev,owner="invalid"),actual.chat_token,rev)[0],409)
                 self.assertEqual(post("agent/operation-lease",dict(revision=rev,owner=ticket["owner"]),actual.chat_token,rev)[0],200)
                 self.assertFalse(self.stage.calls)
-                status,back=post("operation-mode",{"mode":"manual","revision":ticket["revision"]})
+                reclaim={"mode":"manual","revision":ticket["revision"]}
+                for invalid in ({},{"pin":"0000"}):
+                    self.assertEqual(post("operation-mode",{**reclaim,**invalid})[0],403)
+                    self.assertEqual((actual.autonomy.mode,actual.autonomy.rev),("free",ticket["revision"]))
+                status,back=post("operation-mode",{**reclaim,"pin":"3857"})
                 self.assertEqual((status,back["mode"]),(200,"manual"))
                 self.assertEqual(post("agent/chat",{"text":"你是谁"},actual.chat_token,op["revision"])[0],409)
                 status,reply=post("agent/chat",{"text":"你是谁"},actual.chat_token,back["revision"])

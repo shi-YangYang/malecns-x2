@@ -36,7 +36,7 @@
         <span id="readiness" class="connection-tag" role="status" aria-atomic="true" data-state="connecting">连接中</span>
         <div class="camera-tools">
         <button type="button" class="locale-toggle" data-locale-toggle lang="en" aria-label="Switch to English">EN</button>
-        <button type="button" class="locale-toggle operation-switch" id="operationSwitch" aria-pressed="false" disabled>自由 Agent</button>
+        <button type="button" class="locale-toggle operation-switch" id="operationSwitch" aria-pressed="false" disabled>自由模式</button>
         <a class="screen-nav" href="/display">探索脑图</a>
         </div>
       </div>
@@ -128,10 +128,22 @@
 </main>
 <aside id="operationNote" class="operation-note" role="status" aria-live="polite" hidden><i aria-hidden="true"></i><div><strong></strong><span data-verbatim></span></div></aside>
 <dialog id="operationDialog" aria-labelledby="operationTitle"><article>
-  <header><h2 id="operationTitle">让点点自由活动？</h2><button type="button" data-close aria-label="关闭" autofocus>×</button></header>
-  <p>点点将自行移动、表演和说话。你可以继续提问，但不能指挥它行动。</p>
-  <p>请确认活动区无人、有人持原厂手柄看护。保持触摸屏页面打开，可在控制页随时切回人工。</p>
-  <footer><button type="button" data-cancel>留在人工模式</button><button type="button" data-enable>开启自由模式</button></footer>
+  <header>
+    <span class="mode-mark" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4"/></svg></span>
+    <h2 id="operationTitle">让点点自由活动？</h2>
+    <button type="button" data-close aria-label="关闭" autofocus><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  </header>
+  <div data-free-brief>
+    <p>点点会自主移动、表演和说话。你仍可聊天，但不能指定动作。</p>
+  </div>
+  <form id="operationForm" method="dialog" autocomplete="off">
+    <label for="operationPin">模式密码</label>
+    <div class="mode-pin-entry">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>
+      <input id="operationPin" type="password" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" required autocomplete="off" placeholder="4 位数字">
+    </div>
+  </form>
+  <footer><button type="button" data-cancel>取消</button><button type="submit" form="operationForm" data-enable>开启自由模式</button></footer>
 </article></dialog>
 <dialog id="credits" aria-labelledby="creditsTitle"><article><header><strong id="creditsTitle">关于作品</strong><button id="closeCredits" type="button" aria-label="关闭">×</button></header><div id="creditText"></div></article></dialog>
 <script type="module" async src="/static/shared/screen-transition.js"></script>
