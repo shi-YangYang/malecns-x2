@@ -24,43 +24,8 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 
-# init.sh 下载的连接组、生成的参考图和本地训练输出
-/data/*
-!/data/voice/
-/data/voice/*
-!/data/voice/clips/
-/data/voice/clips/*
-# 只提交点点预制台词；不包含聊天、录音或模型。
-!/data/voice/clips/wake-*.wav
-!/data/voice/clips/head_touch-*.wav
-!/data/voice/clips/curious-*.wav
-!/data/voice/clips/wink-*.wav
-!/data/voice/clips/starry-*.wav
-!/data/voice/clips/hearts-*.wav
-!/data/voice/clips/joy-2eecec7e4e05.wav
-!/data/voice/clips/giggle-01b9f4a01897.wav
-!/data/voice/clips/cheer-479eeedbc57b.wav
-!/data/voice/clips/proud-4681fb3694e6.wav
-!/data/voice/clips/blush-58f3833a49ee.wav
-!/data/voice/clips/cuddle-92b959b64e65.wav
-!/data/voice/clips/fond-55d56af2365b.wav
-!/data/voice/clips/touched-3ff5a288d260.wav
-!/data/voice/clips/sad-dc576cc4149e.wav
-!/data/voice/clips/teary-c7c34bc76e14.wav
-!/data/voice/clips/sympathy-c5c208c2b5b7.wav
-!/data/voice/clips/grumpy-cfae475ef386.wav
-!/data/voice/clips/furious-a9a44fc89edf.wav
-!/data/voice/clips/serious-88eb7f79d278.wav
-!/data/voice/clips/puzzled-b0ff454efdad.wav
-!/data/voice/clips/startled-07cecf4b6d57.wav
-!/data/voice/clips/sleepy-76622393ea5b.wav
-!/data/voice/clips/nap-c27e7bb87198.wav
-!/data/voice/clips/bored-d2dc01b1271a.wav
-!/data/voice/clips/dizzy-c26545cbefa3.wav
-!/data/voice/clips/peek-0be8ad3f5d2c.wav
-!/data/voice/clips/focus-cfb75f7700f8.wav
-!/data/voice/clips/mischief-764ec4ae34c5.wav
-!/data/voice/clips/pixel-e2747e686f23.wav
+# 本地模型、数据、音频缓存与运行输出
+/data/
 /runs/
 /checkpoints/
 

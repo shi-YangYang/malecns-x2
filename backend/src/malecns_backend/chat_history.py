@@ -13,6 +13,16 @@ def display_reply(reply):
     return {key: reply[key] for key in _PUBLIC if key in reply}
 
 
+def encode_turn(seq, turn, question, reply):
+    """Both history backends store the same display-only record, byte for byte."""
+    item = {"seq": seq, "turn": turn, "question": question, "reply": display_reply(reply)}
+    return json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+
+
+def completed_reply(record):
+    return {**record["reply"], "history_seq": record["seq"]}
+
+
 class ContextStale(RuntimeError):
     """The conversation has been reset or its owner is no longer current."""
 
@@ -27,8 +37,7 @@ class History:
 
     def append(self, turn, question, reply):
         seq = self.base + len(self.offsets)
-        item = {"seq": seq, "turn": turn, "question": question, "reply": display_reply(reply)}
-        self.data.extend(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
+        self.data.extend(encode_turn(seq, turn, question, reply))
         self.offsets.append(len(self.data))
         self.turns[turn] = seq
         return seq
@@ -41,7 +50,7 @@ class History:
         if seq is None: return None
         pos = seq - self.base - 1
         row = json.loads(self.data[self.offsets[pos]:self.offsets[pos+1]])
-        return {**row["reply"], "history_seq":seq}
+        return completed_reply(row)
 
     def retain(self, count):
         drop = len(self.offsets) - 1 - count

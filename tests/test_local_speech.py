@@ -17,7 +17,8 @@ from malecns_backend.chat_context import ContextStore
 from malecns_backend.local_voice import LocalNarrator, PipeSynth, development_narrator
 from malecns_lab.exhibit.agent import VisitorAgent
 from malecns_lab.exhibit.media import FACES
-from malecns_lab.exhibit.speech import CUES, VOICE, configured_voice, cue_path, read_config, sentences, wav_info
+from malecns_lab.exhibit.speech import (BUNDLED_CLIPS, CUES, LOCAL_CLIPS, VOICE, available_cue,
+                                         configured_voice, cue_path, read_config, sentences, wav_info)
 from malecns_lab.exhibit.speech_engine import RapidGentle, render
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +49,20 @@ class SpeechContracts(unittest.TestCase):
         self.assertEqual(pieces[:2], ["你好！", "我是点点。"])
         self.assertTrue(all(len(p) <= 100 for p in pieces))
         self.assertEqual("".join(pieces[2:]), "飞" * 210)
+
+    def test_cue_lookup_prefers_local_then_matching_bundled_clip(self):
+        with tempfile.TemporaryDirectory() as d:
+            local, bundled = Path(d) / "local", Path(d) / "shipped"
+            local.mkdir()
+            bundled.mkdir()
+            shipped = cue_path(bundled, "wink")
+            sample(shipped)
+            self.assertEqual(available_cue(local, "wink", bundled=bundled), shipped)
+            self.assertEqual(available_cue(local, "wink", VOICE, bundled=bundled),
+                             cue_path(local, "wink", VOICE))
+            override = cue_path(local, "wink")
+            sample(override, value=500)
+            self.assertEqual(available_cue(local, "wink", bundled=bundled), override)
 
     def test_bad_render_never_overwrites_good_clip(self):
         with tempfile.TemporaryDirectory() as d:
@@ -108,9 +123,11 @@ class SpeechContracts(unittest.TestCase):
 
 class NarrationRoutes(unittest.TestCase):
     def test_only_completed_reply_spoken_once_not_each_delta_history_or_follow(self):
-        voice=Mock()
-        s=server(voice)
-        voice.begin.return_value=7
+        voice = Mock(spec=LocalNarrator)
+        voice.busy.return_value = False
+        voice.begin.return_value = 7
+        voice.say.return_value = True
+        s = server(voice)
         def reply(body,state,*,on_text,**kw):
             on_text("你"); on_text("好")
             return {"text":"你好。", "lang":"zh"}
@@ -118,7 +135,9 @@ class NarrationRoutes(unittest.TestCase):
         body={"text":"你是谁","session":SID,"turn":"d"*32,"resumable":True}
         frames=[]
         def emit(kind,**row): frames.append(kind)
-        self.assertEqual(guide.chat(s,body,emit=emit)[1]["text"],"你好。")
+        _, answer = guide.chat(s, body, emit=emit)
+        self.assertEqual(answer["text"], "你好。")
+        self.assertTrue(answer["speech_queued"])
         guide.history(s,body); guide.follow(s,body,emit=emit)
         voice.say.assert_called_once_with(7, "你好。")
         guide.reset_context(s,body)
@@ -178,13 +197,13 @@ class Cancellation(unittest.TestCase):
 class ActualVoicePipeline(unittest.TestCase):
     def test_offline_visitor_to_speaker_input_and_cached_face(self):
         cfg=Path(os.environ["X2_TEST_VOICE_CONFIG"])
-        clipdir=ROOT/"data/voice/clips"
+        clipdir=ROOT/LOCAL_CLIPS
         received=queue.Queue()
         def sink(path):
             received.put((path.name, wav_info(path)))
             return DonePlayer()  # Speaker boundary only; never play in an automated test.
         selected=configured_voice(cfg)
-        voice=LocalNarrator(clipdir, PipeSynth(ROOT,cfg), sink, voice=selected)
+        voice=LocalNarrator(clipdir, PipeSynth(ROOT,cfg), sink, voice=selected, bundled=ROOT/BUNDLED_CLIPS)
         try:
             with patch.dict(os.environ, {"X2_AGENT_CHAT_URL":"","X2_AGENT_API_KEY":"","X2_AGENT_MODEL":""}):
                 s=server(voice,VisitorAgent())

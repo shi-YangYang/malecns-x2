@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sqlite3
 
-from .chat_history import ContextStale, PAGE, PAGE_BYTES, display_reply
+from .chat_history import ContextStale, PAGE, PAGE_BYTES, completed_reply, encode_turn
 
 
 def _encode(value):
@@ -59,7 +59,6 @@ class StoredHistory:
 
     def append(self, turn, question, reply, prompt):
         seq = self.seq + 1
-        item = {"seq": seq, "turn": turn, "question": question, "reply": display_reply(reply)}
         with self.database.connect() as db:
             if self.seq:
                 changed = db.execute("""UPDATE chat_context SET seq=?, prompt=?
@@ -70,7 +69,7 @@ class StoredHistory:
             if changed.rowcount != 1:
                 raise ContextStale("对话已更新")
             db.execute("INSERT INTO chat_turn(sid,seq,turn,item) VALUES(?,?,?,?)",
-                       (self.sid, seq, turn, _encode(item).encode("utf-8", "replace")))
+                       (self.sid, seq, turn, encode_turn(seq, turn, question, reply)))
         self.seq = seq
         return seq
 
@@ -83,7 +82,7 @@ class StoredHistory:
             row = db.execute("SELECT item FROM chat_turn WHERE sid=? AND turn=?", (self.sid, turn)).fetchone()
         if row:
             item = json.loads(row[0])
-            return {**item["reply"], "history_seq": item["seq"]}
+            return completed_reply(item)
         return None
 
     def page(self, before=None, after=None):

@@ -9,6 +9,9 @@ import wave
 
 from .face_catalog import LIBRARY
 
+BUNDLED_CLIPS = Path("assets/voice/clips")
+LOCAL_CLIPS = Path("data/voice/clips")
+
 VOICE = "feiyu-gentle-C3-N10"
 KOKORO_PROFILE = "pip_toon_b_v1"
 DEFAULT_VOICE = f"kokoro-v1.1-zh-int8-{KOKORO_PROFILE}"
@@ -85,6 +88,16 @@ def cue_path(directory, key, voice=DEFAULT_VOICE):
     caption = CUES[key]
     tag = hashlib.sha256((voice + "\n" + caption).encode()).hexdigest()[:12]
     return Path(directory) / f"{key}-{tag}.wav"
+
+
+def available_cue(directory, key, voice=DEFAULT_VOICE, *, bundled=None):
+    """Read a matching local clip first. Never change where cue_path writes."""
+    local = cue_path(directory, key, voice)
+    if bundled is not None and not local.is_file():
+        shipped = Path(bundled) / local.name
+        if shipped.is_file():
+            return shipped
+    return local
 
 
 def read_config(path):

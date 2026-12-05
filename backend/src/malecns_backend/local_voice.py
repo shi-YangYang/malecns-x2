@@ -13,7 +13,8 @@ import tempfile
 import threading
 import time
 
-from malecns_lab.exhibit.speech import CUES, DEFAULT_VOICE, configured_voice, cue_path, sentences
+from malecns_lab.exhibit.speech import (BUNDLED_CLIPS, CUES, DEFAULT_VOICE, LOCAL_CLIPS,
+                                         available_cue, configured_voice, sentences)
 from malecns_lab.exhibit.speech_engine import offline_env
 
 LOG = logging.getLogger(__name__)
@@ -85,8 +86,9 @@ class PipeSynth:
 
 class LocalNarrator:
     """One current interaction; a reset or newer input invalidates even in-flight synthesis."""
-    def __init__(self, clips, synth, player, *, voice=DEFAULT_VOICE):
+    def __init__(self, clips, synth, player, *, voice=DEFAULT_VOICE, bundled=None):
         self.voice = voice
+        self.bundled = bundled
         self.clips, self.synth, self.player = Path(clips), synth, player
         self.cv = threading.Condition()
         self.generation = 0
@@ -141,7 +143,7 @@ class LocalNarrator:
     def cue(self, ticket, key):
         if key not in CUES:
             return
-        path = cue_path(self.clips, key, self.voice)
+        path = available_cue(self.clips, key, self.voice, bundled=self.bundled)
         if path.is_file():
             with self.cv:
                 p = self._play(ticket, path)
@@ -264,7 +266,8 @@ def development_narrator(root, mode):
         return None
     config = Path(os.environ.get("X2_VOICE_CONFIG") or root / "data/voice/local.json")
     synth = PipeSynth(root, config) if setting == "1" else None
-    return LocalNarrator(root / "data/voice/clips", synth,
+    return LocalNarrator(root / LOCAL_CLIPS, synth,
                          lambda p: subprocess.Popen([player, str(p)], stdout=subprocess.DEVNULL,
                                                     stderr=subprocess.DEVNULL),
-                         voice=configured_voice(config) if config.is_file() else DEFAULT_VOICE)
+                         voice=configured_voice(config) if config.is_file() else DEFAULT_VOICE,
+                         bundled=root / BUNDLED_CLIPS)

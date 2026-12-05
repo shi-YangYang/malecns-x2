@@ -5,17 +5,19 @@ from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import time
 import wave
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from malecns_lab.exhibit.speech import CUES, backend_voice, cue_path, read_config, wav_info
+from malecns_lab.exhibit.speech import (BUNDLED_CLIPS, CUES, LOCAL_CLIPS, available_cue,
+                                         backend_voice, cue_path, read_config, wav_info)
 from malecns_lab.exhibit.speech_engine import offline_env, open_engine, render
 
 DEFAULT = ROOT / "data/voice/local.json"
-CLIPS = ROOT / "data/voice/clips"
+CLIPS = ROOT / LOCAL_CLIPS
 
 
 def load(cfg):
@@ -46,14 +48,20 @@ def worker(cfg, directory):
 
 def prepare(engine, directory, voice):
     results = []
+    bundled = ROOT / BUNDLED_CLIPS if directory == CLIPS else None
     for key, text in CUES.items():
         dest = cue_path(directory, key, voice)
-        if dest.is_file():
+        cached = available_cue(directory, key, voice, bundled=bundled)
+        if cached.is_file():
             try:
-                results.append({"cue": key, "wav": str(dest), "audio_s": wav_info(dest), "cached": True})
-                continue
+                seconds = wav_info(cached)
             except (OSError, EOFError, ValueError, wave.Error):
                 pass
+            else:
+                if cached != dest:
+                    shutil.copyfile(cached, dest)
+                results.append({"cue": key, "wav": str(dest), "audio_s": seconds, "cached": True})
+                continue
         row = {"cue": key, **render(engine, text, dest)}
         results.append(row)
         print(f"{key}: {row['audio_s']}s audio, {row['file_ready_s']}s synthesis", file=sys.stderr, flush=True)

@@ -1,3 +1,4 @@
+import { createCategoryRail } from './category-rail.js';
 import { $ } from '../../shared/dom.js';
 import { icon } from '../shared/icons.js';
 
@@ -35,44 +36,24 @@ export function createActionMenu() {
     tabsLife = new AbortController();
     const events = { signal: tabsLife.signal };
     let selected = 0;
-    const tabs = entries.map(([, name], i) => {
-      const tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = 'picker-option';
-      tab.id = 'preset-category-' + i;
-      tab.setAttribute('role', 'tab');
-      tab.setAttribute('aria-controls', panel.id);
-      tab.setAttribute('aria-selected', String(i === 0));
-      tab.tabIndex = i === 0 ? 0 : -1;
-      tab.textContent = name;
-      return tab;
-    });
+    const { tabs, select, nextIndex } = createCategoryRail(rail, panel, entries.map(([, label]) => label), 'preset-category-');
     function choose(i, focus = false) {
       if (!tabs[i]) return;
       if (selected !== i) {
-        tabs[selected].tabIndex = -1;
-        tabs[selected].setAttribute('aria-selected', 'false');
         selected = i;
-        tabs[i].tabIndex = 0;
-        tabs[i].setAttribute('aria-selected', 'true');
         rail.setAttribute('data-glide', '');
-        rail.style.setProperty('--choice-index', i);
-        panel.setAttribute('aria-labelledby', tabs[i].id);
+        select(i);
         filter(entries[i][0], true);
       }
       if (focus) tabs[i].focus({preventScroll: true});
       if (rail.scrollWidth > rail.clientWidth) tabs[i].scrollIntoView({block:'nearest',inline:'nearest'});
     }
     rail.removeAttribute('data-glide');
-    rail.style.setProperty('--choice-index', 0);
-    rail.replaceChildren(...tabs);
-    panel.setAttribute('aria-labelledby', tabs[0].id);
+    select(0);
     rail.addEventListener('click', (e) => choose(tabs.indexOf(e.target.closest('[role="tab"]'))), events);
     rail.addEventListener('keydown', (e) => {
       if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      const i = tabs.indexOf(e.target), n = tabs.length;
-      if (i < 0) return;
-      const j = {Home:0, End:n-1, ArrowLeft:(i+n-1)%n, ArrowRight:(i+1)%n}[e.key];
+      const j = nextIndex(tabs.indexOf(e.target), e.key);
       if (j === undefined) return;
       e.preventDefault();
       choose(j, true);

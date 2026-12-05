@@ -5,7 +5,7 @@ import unittest
 from malecns_lab.exhibit import agent_tools
 from malecns_lab.exhibit.contract import MENU
 from malecns_lab.exhibit.face_catalog import FACES, LIBRARY
-from malecns_lab.exhibit.speech import cue_path, wav_info
+from malecns_lab.exhibit.speech import BUNDLED_CLIPS, cue_path, wav_info
 from scripts import pc3_face_skin as skin
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +21,7 @@ class FaceCatalog(unittest.TestCase):
             self.assertEqual(len(files),len(set(files)))
         for f in LIBRARY:
             with self.subTest(f.key):
-                self.assertGreater(wav_info(cue_path(ROOT/'data/voice/clips',f.key)),.1)
+                self.assertGreater(wav_info(cue_path(ROOT/BUNDLED_CLIPS,f.key)),.1)
 
     def test_explicit_bilingual_requests_use_the_expression_tool_only(self):
         for f in LIBRARY:

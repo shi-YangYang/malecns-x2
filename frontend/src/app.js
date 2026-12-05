@@ -1,3 +1,4 @@
+import { useScreenStartup } from './hooks/use-screen-startup.js';
 import { mountKioskGestures } from './shared/kiosk-gestures.js';
 import { bindOperationMode } from './components/control/operation-mode.js';
 import { mountProjection } from './components/display/projection.js';
@@ -357,13 +358,13 @@ document.addEventListener('click', (e) => {
 // Polls and SSE retries describe one outage; never queue a message per attempt.
 let linkReported = false;
 function reportLinkLoss() {
-  if (linkReported || leaving || document.hidden) return;
+  if (linkReported || startup.leaving || document.hidden) return;
   linkReported = true;
   message.error('展台连接中断，正在重新连接。', { key: 'link' });
 }
 async function main() {
   const s = await client.snapshot(wall?'wall':!!$('agentForm'));
-  if (leaving) return;
+  if (startup.leaving) return;
   show('cloudNote', !!s.cloud_chat);
   adoptSnapshot(s);
   render();
@@ -392,7 +393,7 @@ async function main() {
     try {
       const { createAtlas } = await import('./components/atlas/atlas.js');
       atlas = await createAtlas($('atlas'));
-      if(leaving){atlas.destroy();return;}
+      if(startup.leaving){atlas.destroy();return;}
       stopProjection=mountProjection({wall,atlas,client,feed,setLanguage});
       const latest = state.current?.frames?.at(-1);
       if (busy() && latest) atlas.setFrame(latest);
@@ -403,55 +404,21 @@ async function main() {
   }
   if (await linkReady) await agentChat?.initialView();
 }
-let bootTimer,
-  bootFailures = 0,
-  leaving = false;
-async function openScreen() {
-  if (document.hidden || leaving) return;
-  try {
-    await main();
-  } catch {
-    if (!leaving) {
-      reportLinkLoss();
-      text('cameraNote', '暂时没有画面');
-      bootTimer = setTimeout(startScreen, [5000, 10000, 20000, 30000][Math.min(bootFailures++, 3)]);
-    }
-  } finally {
-    if (!leaving && !document.documentElement.hasAttribute('data-screen-ready')) {
-      document.documentElement.dataset.screenReady = '';
-      // If the optional transition hasn't taken ownership, reveal the page ourselves.
-      const curtain = $('screenLoading');
-      if (!curtain.hasAttribute('data-managed')) curtain.hidden = true;
-      window.dispatchEvent(new Event('exhibit:screen-ready'));
-    }
-  }
-}
-let booting = false;
-async function startScreen() {
-  if (booting || source || leaving) return;
-  clearTimeout(bootTimer);
-  booting = true;
-  try {
-    await openScreen();
-  } finally {
-    booting = false;
-  }
-}
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !source) startScreen();
+const startup = useScreenStartup({
+  open: main,
+  hasSource: () => !!source,
+  onFailure() {
+    reportLinkLoss();
+    text('cameraNote', '暂时没有画面');
+  },
+  onLeave() {
+    connector?.destroy();
+    feed.destroy();
+    source?.close();
+    stopProjection?.();
+    atlas?.destroy();
+    cockpit?.destroy();
+    message.destroy();
+  },
 });
-startScreen();
-window.addEventListener('pagehide', () => {
-  leaving = true;
-  clearTimeout(bootTimer);
-  connector?.destroy();
-  feed.destroy();
-  source?.close();
-  stopProjection?.();
-  atlas?.destroy();
-  cockpit?.destroy();
-  message.destroy();
-});
-window.addEventListener('pageshow', (e) => {
-  if (e.persisted) location.reload();
-});
+startup.start();

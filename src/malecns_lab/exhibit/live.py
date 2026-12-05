@@ -22,6 +22,7 @@ from .handoff import HANDSET_TAKEOVER
 from .face_catalog import FACES, LIBRARY
 from .media import MediaClient
 from .pc2_wire import LINK_WINDOW
+from .round_narration import result_line
 from .session_history import exit_receipt
 from .arena_view import layout, to_wire, sim_idle
 from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
@@ -1003,35 +1004,8 @@ class LiveExhibit:
                          "自主授权已收回，本次指令已结束。")
         cur.update(phase=phase,result=dict(message=message,**metrics))
         self._event("terminal",rid,phase=phase,message=message,**metrics)
-        # Visitors hear the outcome, not a ROS error, an identifier or joint diagnostics.
-        # Keep the full measurement/reason on the terminal event and in the request journal.
-        key=cur.get("decoded")
-        if metrics.get("end")=="link_lost": line="无线连接断了，没有收到机器人最后的回执。"
-        elif metrics.get("receipt_recovered") and metrics.get("stopped"): line="机器人已回报停稳。连接恢复后可以重新点选。"
-        elif (metrics.get("end")=="arena_boundary" or phase in ("accepted","released","not_started")
-              or metrics.get("operation_exit") and phase in ("cancelled","stopped") and metrics.get("end") in (None,"expired","release")): line=message
-        elif phase=="neutral": line="方向键回中了。"
-        elif self.mode=="real" and phase=="completed" and key in DIRECTIONS:
-            line="收到运动反馈，松手后机器人停稳了。"
-        elif phase=="completed" and key=="forward":
-            line=f"机器人往前走了 {metrics['forward_m']*100:.0f} 厘米，站稳了！"
-        elif phase=="completed" and key=="backward":
-            line=f"机器人往后退了 {-metrics['forward_m']*100:.0f} 厘米，站稳了！"
-        elif phase=="completed" and key in ("left","right"):
-            line=f"机器人向{'左' if key=='left' else '右'}转了 {abs(metrics['yaw_deg']):.0f}°，站稳了！"
-        elif phase=="completed" and key=="idle": line="机器人站稳了。"
-        elif phase=="completed" and key in PRESETS: line=f"看，机器人做完了「{PRESETS[key]['label']}」！"
-        elif metrics.get("end")==HEADING_GUARD and not self.state["halted"]: line="我有点走偏了，已经站稳。松开方向键，再按就能继续。"
-        elif metrics.get("end")==TURN_STALLED and metrics.get("stopped"): line="没有持续向这个方向转动，机器人已停稳。请松开方向键。"
-        elif metrics.get("end")==LINEAR_STALLED and metrics.get("stopped"): line="没有持续向这个方向移动，机器人已停稳。请松开方向键。"
-        elif metrics.get("end")=="expired": line="按住信号中断了，我停下来了。" if metrics.get("stopped") else "按住信号中断了，这次没有启动。"
-        elif phase=="cancelled" and metrics.get("end")=="release": line="松手了，这次没有启动。"
-        elif phase=="stopped" and metrics.get("stopped"): line="收到，机器人已经停稳了。"
-        elif phase in ("stopped","cancelled"): line="这次动作取消了。"
-        elif phase=="yielded": line="手柄接手了，这次互动已结束。"
-        elif phase=="held": line="这次信号没听清，机器人没有动。"
-        else: line="这次没有确认动作完成。"
-        self._message(rid,line)
+        self._message(rid, result_line(self.mode, phase, cur.get("decoded"), message, metrics,
+                                       halted=self.state.get("halted")))
 
     def _media_session(self, sid):
         return (self.media is not None and sid and sid == self.state["session"] and

@@ -17,7 +17,7 @@ from malecns_backend.spoken_dialogue import Dialogue
 from malecns_backend.spoken_workers import LocalCompletion, Recognizer, load_dialogue
 from malecns_lab.exhibit.agent import VisitorAgent
 from malecns_lab.exhibit.live import Unavailable
-from malecns_lab.exhibit.speech import configured_voice, wav_info
+from malecns_lab.exhibit.speech import BUNDLED_CLIPS, configured_voice, wav_info
 from malecns_lab.exhibit.voice.input import read_wav
 
 
@@ -76,7 +76,8 @@ def main():
         return FilePlayback()
     llm=LocalCompletion(ROOT,cfg)
     synth=PipeSynth(ROOT,cfg['tts_config'])
-    voice=LocalNarrator(cfg['tts_config'].parent/'clips',synth,sink,voice=configured_voice(cfg['tts_config']))
+    voice=LocalNarrator(cfg['tts_config'].parent/'clips',synth,sink,
+                        voice=configured_voice(cfg['tts_config']),bundled=ROOT/BUNDLED_CLIPS)
     server=SimpleNamespace(app=ReplayExhibit(),chat_contexts=ContextStore(),voice=voice,
                            agent=VisitorAgent(local_model=llm))
     dialog=Dialogue(server,Recognizer(ROOT,cfg),on_event=event)

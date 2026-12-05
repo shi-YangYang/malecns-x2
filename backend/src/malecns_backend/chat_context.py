@@ -1,7 +1,7 @@
 """Private display history and prompt context; active stream and dispatch tickets are process-local."""
 from __future__ import annotations
 
-from collections import deque, OrderedDict
+from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import re
@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from .context_tokens import count_tokens as count_context_tokens
 from .chat_history import ContextStale, History, LiveReply, TurnFailure, display_reply
+from .chat_prompt import PromptMemory
 from .chat_sqlite import ChatDatabase, StoredHistory
 
 COMPACT_AT_TOKENS = 50_000_000
@@ -19,58 +20,6 @@ _SESSION = re.compile(r"[0-9a-f]{32}")
 
 class ContextBusy(RuntimeError):
     """Another turn is pending, or all session slots are in use."""
-
-
-def _excerpt(text: bytes, budget: int) -> bytes:
-    """Return a UTF-8-safe excerpt of both ends; the gap is explicit, not a fabricated quote."""
-    if len(text) <= budget:
-        return text
-    room = max(0, budget - 3)
-    left = (room * 2) // 3
-    head = text[:left].decode("utf-8", "ignore").encode()
-    if not head:
-        # Even a tight budget should retain a whole leading glyph when possible.
-        head = text[:room].decode("utf-8", "ignore")[:1].encode()
-    right = room - len(head)
-    tail = text[-right:].decode("utf-8", "ignore").encode() if right else b""
-    return head + ("…".encode() if budget >= 3 else b"") + tail
-
-
-@dataclass(frozen=True)
-class _Pair:
-    user: bytes
-    assistant: bytes
-
-    @property
-    def size(self):
-        return len(self.user) + len(self.assistant)
-
-    def within(self, budget):
-        if self.size <= budget:
-            return self
-        ask = min(len(self.user), budget - min(len(self.assistant), budget // 2))
-        return _Pair(_excerpt(self.user, ask), _excerpt(self.assistant, budget - ask))
-
-
-@dataclass
-class _Prompt:
-    recent: deque = field(default_factory=deque)
-    notes: list = field(default_factory=list)
-    recent_size: int = 0
-    retained_tokens: int = 0
-    compactions: int = 0
-
-    def copy(self):
-        return _Prompt(self.recent.copy(), self.notes.copy(), self.recent_size, self.retained_tokens, self.compactions)
-
-    def dump(self):
-        return {"recent": [[p.user.decode(), p.assistant.decode()] for p in self.recent],
-                "notes": self.notes, "tokens": self.retained_tokens, "compactions": self.compactions}
-
-    @classmethod
-    def restore(cls, data):
-        recent = deque(_Pair(q.encode(), a.encode()) for q, a in data["recent"])
-        return cls(recent, data["notes"], sum(p.size for p in recent), data["tokens"], data["compactions"])
 
 
 @dataclass
@@ -82,7 +31,7 @@ class _Session:
     history: History | StoredHistory = field(default_factory=History)
     live: LiveReply | None = None
     display_history: bool = False
-    prompt: _Prompt = field(default_factory=_Prompt)
+    prompt: PromptMemory = field(default_factory=PromptMemory)
 
     def retire(self):
         self.retired = True
@@ -91,7 +40,7 @@ class _Session:
         if self.live:
             self.live.close(error="context_reset")
             self.live = None
-        self.prompt = _Prompt()
+        self.prompt = PromptMemory()
 
 
 @dataclass(frozen=True)
@@ -162,7 +111,7 @@ class ContextStore:
             history = StoredHistory(self._database, sid)
             saved = history.restore()
             if saved is not None:
-                return _Session(now, history=history, display_history=True, prompt=_Prompt.restore(saved))
+                return _Session(now, history=history, display_history=True, prompt=PromptMemory.restore(saved))
             if create:
                 return _Session(now, history=history)
         elif create:
@@ -203,12 +152,7 @@ class ContextStore:
             state.touched = self._clock()
             state.active = nonce = object()
             state.live = LiveReply(turn, question) if turn is not None else None
-            recent = []
-            for item in state.prompt.recent:
-                pair = item.within(self.recent_bytes)
-                recent.extend(({"role": "user", "content": pair.user.decode()},
-                               {"role": "assistant", "content": pair.assistant.decode()}))
-            return ContextTicket(session, {"summary": "\n".join(state.prompt.notes), "recent": recent}, state, nonce, state.live)
+            return ContextTicket(session, state.prompt.for_agent(self.recent_bytes), state, nonce, state.live)
         finally:
             state.lock.release()
 
@@ -285,44 +229,6 @@ class ContextStore:
             finally:
                 ticket._state.touched = self._clock()
 
-    def _fold(self, state, pair):
-        # Short, attributed extracts; neither commands nor inferred robot measurements.
-        note = pair.within(max(12, min(640, self.summary_bytes // 3) - 8))
-        clean = lambda b: " ".join(b.decode().split())
-        line = "Q: " + clean(note.user) + " / A: " + clean(note.assistant)
-        if line not in state.notes:
-            state.notes.append(line)
-            # Anchor the opening subject, then favor the newest non-duplicate exchanges.
-            while len("\n".join(state.notes).encode()) > self.summary_bytes and len(state.notes) > 1:
-                del state.notes[1 if len(state.notes) > 2 else 0]
-
-    def _compact(self, state):
-        """Commit the incrementally folded prefix, then re-tokenize the surviving text."""
-        def checkpoint_tokens():
-            return self._count_tokens("\n".join(state.notes)) + sum(
-                self._count_tokens(p.user.decode()) + self._count_tokens(p.assistant.decode())
-                for p in state.recent)
-
-        # The independent model projection normally fits easily. For a smaller
-        # threshold, preserve complete recent pairs before resorting to excerpts.
-        while (tokens := checkpoint_tokens()) >= self.compact_at_tokens:
-            if len(state.recent) > 1:
-                older = state.recent.popleft()
-                state.recent_size -= older.size
-                self._fold(state, older)
-            elif state.notes:
-                if len(state.notes) > 1:
-                    state.notes.pop(0)
-                else:
-                    note = state.notes[0].encode()
-                    state.notes[:] = [_excerpt(note, len(note) // 2).decode()] if len(note) > 6 else []
-            else:
-                pair = state.recent[0]
-                state.recent[0] = pair.within(pair.size // 2)
-                state.recent_size = state.recent[0].size
-        state.retained_tokens = tokens
-        state.compactions += 1
-
     def finish(self, ticket, user, assistant, *, reply=None, remember=True):
         if not isinstance(user, str) or not isinstance(assistant, str):
             raise ValueError("无效的对话内容")
@@ -334,7 +240,8 @@ class ContextStore:
             if remember:
                 turn = ticket.live.turn if ticket.live else uuid4().hex
                 prompt = s.prompt.copy()
-                self._remember(prompt, user, assistant)
+                prompt.remember(user, assistant, count_tokens=self._count_tokens, recent_bytes=self.recent_bytes,
+                                summary_bytes=self.summary_bytes, threshold=self.compact_at_tokens)
                 if isinstance(s.history, StoredHistory):
                     # Publish neither history_seq nor new model context until COMMIT succeeds.
                     seq = s.history.append(turn, user, public, prompt.dump())
@@ -356,23 +263,6 @@ class ContextStore:
             s.touched = self._clock()
             s.active = None
             return True
-
-    def _remember(self, s, user, assistant):
-        pair = _Pair(user.encode("utf-8", "replace"), assistant.encode("utf-8", "replace"))
-        tokens = self._count_tokens(user) + self._count_tokens(assistant)
-        s.recent.append(pair)
-        s.recent_size += pair.size
-        s.retained_tokens += tokens
-        while len(s.recent) > 1 and (s.recent_size > self.recent_bytes or len(s.recent) > 12):
-            older = s.recent.popleft()
-            s.recent_size -= older.size
-            self._fold(s, older)
-        if s.recent_size > self.recent_bytes:
-            # Only the bounded model projection is excerpted, never the display transcript.
-            s.recent[0] = s.recent[0].within(self.recent_bytes)
-            s.recent_size = s.recent[0].size
-        if s.retained_tokens >= self.compact_at_tokens:
-            self._compact(s)
 
     def cancel(self, ticket, error="chat_error"):
         s = ticket._state

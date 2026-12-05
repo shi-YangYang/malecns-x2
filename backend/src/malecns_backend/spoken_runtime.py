@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 
-from malecns_lab.exhibit.speech import CUES, configured_voice, cue_path
+from malecns_lab.exhibit.speech import BUNDLED_CLIPS, CUES, available_cue, configured_voice
 from malecns_lab.exhibit.agent import VisitorAgent
 from malecns_lab.exhibit.voice.lane import host_stream
 from .native_voice import NativeNarrator
@@ -47,8 +47,9 @@ class SpokenRuntime:
         if real and not server.app.pc2_client:raise ValueError('语音实机模式需要已配对的 PC2 媒体通道')
         if not real:
             clips=cfg['tts_config'].parent/'clips'
+            bundled=root/BUNDLED_CLIPS
             voice=configured_voice(cfg['tts_config'])
-            if any(not cue_path(clips,k,voice).is_file() for k in CUES):
+            if any(not available_cue(clips,k,voice,bundled=bundled).is_file() for k in CUES):
                 raise ValueError('缺少预制唤醒、表情或摸头台词，请先运行 voice -- prepare')
             exe=shutil.which('afplay' if sys.platform=='darwin' else 'aplay')
             if not exe:raise ValueError('没有本机 WAV 播放器')
@@ -59,7 +60,7 @@ class SpokenRuntime:
         elif not server.agent.cloud:
             raise ValueError('请先为点点配置问答服务' if real else '语音自由问答需要本地模型或已配置的点点问答提供方')
         self.narrator=server.voice=(NativeNarrator() if real else
-            LocalNarrator(clips,PipeSynth(root,cfg['tts_config']),play,voice=voice))
+            LocalNarrator(clips,PipeSynth(root,cfg['tts_config']),play,voice=voice,bundled=bundled))
         asr=Recognizer(root,cfg)
         self.server=server
         self.dialog=Dialogue(server,asr,playback_guarded=real)
