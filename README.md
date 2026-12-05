@@ -59,7 +59,7 @@ On the development machine, use the following command **instead of** `npm run de
 X2_VOICE_PREVIEW=1 npm run dev
 ```
 
-One tap records one question. The microphone overlay closes as soon as you finish speaking. To ask a follow-up, wait for Pip to finish the reply and tap again. You can cancel while listening; silence, leaving the page, or disconnecting also closes the microphone. See the [voice setup guide (Chinese)](specs/spec-001-arcade-exhibit/spec.md#点点的语音对话).
+One tap records one question. The microphone overlay closes as soon as you finish speaking. To ask a follow-up, wait for Pip to finish the reply and tap again. You can cancel while listening; silence, leaving the page, or disconnecting also closes the microphone. See the [voice setup guide (Chinese)](docs/语音对话.md).
 
 ## Talk to Pip
 
@@ -76,3 +76,15 @@ Set `X2_MODE_PIN` in the local `.env` and restart the exhibit. Both directions r
 A configured Pip model, a ready simulator or robot, and fresh positioning are required. For a real X2, update both the kiosk and the PC2 receiver. From the startup point, the play area extends 3 m left/right and 2 m forward/back. The controller reserves space for the body, arms and braking. This is not obstacle avoidance; odometry does not replace supervision. Keep the same touchscreen tab open; you can switch between the control and brain pages. Losing the operator connection or positioning, or handset takeover, ends autonomy; reconnecting does not replay commands. An accepted factory gesture may finish on its own.
 
 Both manual chat and free mode can use the venue weather and recent science news. For Open-Meteo weather, set `X2_VENUE_NAME`, `X2_VENUE_LATITUDE` and `X2_VENUE_LONGITUDE` in the local `.env`. News comes from the Chinese Academy of Sciences in Chinese and NASA in English. Unavailable sources are not presented as current facts. Without audio output, narration appears as captions.
+
+## Project layout
+
+| Contents | Location |
+|---|---|
+| Touchscreen and wall display pages | [frontend/](frontend/) |
+| Exhibit service and HTTP API | [backend/src/malecns_backend/](backend/src/malecns_backend/) |
+| Fly brain model and shared exhibit logic | [src/malecns_lab/](src/malecns_lab/) |
+| Voice tools and head display asset tools | [scripts/voice/](scripts/voice/), [scripts/headscreen/](scripts/headscreen/) |
+| User guides and deployment files | [docs/](docs/), [deploy/](deploy/) |
+
+Downloaded models and data live in `data/`; run output goes in `runs/`. Neither is tracked by Git.

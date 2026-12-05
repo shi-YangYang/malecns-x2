@@ -1,4 +1,4 @@
-import {arenaFrame} from '../../api/exhibit-client.js';
+import {arenaFrame} from '../../api/media.js';
 
 // Fixed to the launch pose: top is boot-forward; a left turn is counter-clockwise.
 export function setupArenaMap(root) {

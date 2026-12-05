@@ -1,0 +1,51 @@
+import { bindTouchKeyboard } from './touch-keyboard.js';
+import { bindChatVoice } from './chat-voice.js';
+import { $ } from '../../shared/dom.js';
+
+export function bindChatComposer(form, {state, ask, voiceRequest, voiceTurns}) {
+  const input = $('agentPrompt'), send = $('agentSend'), reset = $('agentReset');
+  const welcome = $('chatWelcome'), starters = [...welcome.querySelectorAll('.starter-prompt')];
+  let composing = false, edits = 0;
+  const mic = bindChatVoice($('agentVoice'),voiceRequest,sync,voiceTurns);
+  bindTouchKeyboard(input);
+  function sync() {
+    const {online, busy} = state();
+    mic?.sync(online, busy);
+    const blocked = busy || !!mic?.locksText();
+    if (!online || blocked) composing = false;
+    input.disabled = !online || blocked;
+    send.disabled = input.disabled || composing || !input.value.trim();
+    reset.disabled = blocked; // An idle visitor can clear the conversation even offline.
+    for (const button of starters) button.disabled = input.disabled;
+    form.setAttribute('aria-busy', String(blocked));
+  }
+  function setDraft(text) {
+    input.value = text;
+    sync();
+  }
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    if (!input.disabled && !send.disabled && !composing) void ask();
+  });
+  for (const button of starters) {
+    button.addEventListener('click', e => {
+      if (button.disabled || welcome.hidden) return;
+      if (!e.detail) input.focus({preventScroll:true});
+      // A preset submits its own text; it never takes over the visitor's draft or IME.
+      void ask(button.textContent.trim());
+    });
+  }
+  input.addEventListener('input', () => { edits++; sync(); });
+  input.parentElement.addEventListener('click', e => {
+    if (e.target === e.currentTarget && !input.disabled) input.focus();
+  });
+  input.addEventListener('compositionstart', () => { edits++; composing = true; sync(); });
+  input.addEventListener('compositionend', () => { composing = false; sync(); });
+  input.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || composing || e.keyCode === 229) return;
+    e.preventDefault();
+    if (!e.repeat && !send.disabled) form.requestSubmit(send);
+  });
+  return {sync, setDraft, checkPlayback: queued => mic?.checkPlayback(queued), stopVoice() { mic?.stop(); }, clear() { composing = false; setDraft(''); },
+    draft: () => input.value, revision: () => edits};
+}

@@ -9,7 +9,7 @@ import sys
 import time
 import wave
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from malecns_lab.exhibit.speech import CUES, backend_voice, cue_path, read_config, wav_info
 from malecns_lab.exhibit.speech_engine import offline_env, open_engine, render

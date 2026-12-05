@@ -59,7 +59,7 @@ npm run voice:setup
 X2_VOICE_PREVIEW=1 npm run dev
 ```
 
-一次只收一个问题。说完稍停，收音遮罩会自动关闭。点点思考、回答时都不开麦；等它说完，再点麦克风即可追问。收音中可以取消；安静约 32 秒、离开页面或断线也会关麦。详见[语音对话配置](specs/spec-001-arcade-exhibit/spec.md#点点的语音对话)。
+一次只收一个问题。说完稍停，收音遮罩会自动关闭。点点思考、回答时都不开麦；等它说完，再点麦克风即可追问。收音中可以取消；安静约 32 秒、离开页面或断线也会关麦。详见[语音对话配置](docs/语音对话.md)。
 
 ## 和点点聊天
 
@@ -74,3 +74,15 @@ X2_VOICE_PREVIEW=1 npm run dev
 需要已配置的点点模型、就绪的仿真或真机，以及有效定位。实机须同步更新展台和 PC2 接收器。范围以开机点为中心：左右各 3 米、前后各 2 米，动作还会预留手臂和刹车空间。它不会避让观众，里程计也不能代替现场看护。请保持开启自由模式的触摸屏页面打开，可以在控制页与脑图间切换。该页面失联、手柄接管或定位丢失后，点点不再发新指令，也不会在重连后自行恢复。已经开始的原厂表演不一定能中断。
 
 人工聊天和自由模式都可以查展馆天气和近期科学新闻。天气使用 Open-Meteo；在本机 `.env` 配置 `X2_VENUE_NAME`、`X2_VENUE_LATITUDE`、`X2_VENUE_LONGITUDE`。中文新闻取自中国科学院，英文取自 NASA；查询失败不编造结果。未启用语音输出时，播报以字幕展示。
+
+## 项目目录
+
+| 内容 | 位置 |
+|---|---|
+| 触摸屏与壁挂屏页面 | [frontend/](frontend/) |
+| 展台服务和 HTTP 接口 | [backend/src/malecns_backend/](backend/src/malecns_backend/) |
+| 果蝇脑模型与共用的展台逻辑 | [src/malecns_lab/](src/malecns_lab/) |
+| 语音工具、头屏素材制作工具 | [scripts/voice/](scripts/voice/)、[scripts/headscreen/](scripts/headscreen/) |
+| 使用指南、部署文件 | [docs/](docs/)、[deploy/](deploy/) |
+
+本机下载的模型和数据放在 `data/`，运行输出放在 `runs/`；两者都不提交到 Git。

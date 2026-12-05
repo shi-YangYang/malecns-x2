@@ -13,6 +13,8 @@ const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Content
 if (!chrome) throw new Error('Set CHROME_BIN to run the chat interaction checks.');
 const root = resolve('frontend');
 const page = (await readFile(join(root, 'pages/display.html'), 'utf8'))
+  // The fixture replaces app.js: start in its ready state, not behind the startup curtain.
+  .replace('<html ', '<html data-screen-ready ')
   .replace('/static/app.js', '/fixture.mjs');
 const fixture = await readFile(new URL('./fixtures/agent-chat-races.mjs', import.meta.url));
 const server = createServer(async (req, res) => {

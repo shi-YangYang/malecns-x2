@@ -46,7 +46,7 @@ class PipeSynth:
         with self.lock:
             if self.closed:
                 raise OSError("语音预览已关闭")
-            cmd = [sys.executable, "-B", str(self.root / "scripts/exhibit_voice.py"),
+            cmd = [sys.executable, "-B", str(self.root / "scripts/voice/exhibit_voice.py"),
                    "--config", str(self.config), "worker", "--output", self.directory.name]
             # Child libraries don't need the exhibit/LLM credentials.
             env = {k: v for k, v in os.environ.items() if k in (

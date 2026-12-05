@@ -6,8 +6,8 @@ RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-bina
 COPY src/malecns_lab/ src/malecns_lab/
 COPY backend/src/malecns_backend/ backend/src/malecns_backend/
 COPY frontend/ frontend/
-COPY scripts/start_exhibit.py scripts/pc2_client.py scripts/exhibit_voice.py scripts/
-COPY scripts/voice/asr.py scripts/voice/model.mjs scripts/voice/
+COPY scripts/start_exhibit.py scripts/pc2_client.py scripts/
+COPY scripts/voice/exhibit_voice.py scripts/voice/asr.py scripts/voice/model.mjs scripts/voice/
 COPY deploy/venue-entry.py deploy/
 # Build contexts can contain owner-only source files; the runtime uses the host UID.
 RUN chmod -R a+rX src backend frontend scripts deploy

@@ -17,8 +17,8 @@
 !scripts/
 !scripts/start_exhibit.py
 !scripts/pc2_client.py
-!scripts/exhibit_voice.py
 !scripts/voice/
+!scripts/voice/exhibit_voice.py
 !scripts/voice/asr.py
 !scripts/voice/model.mjs
 !deploy/

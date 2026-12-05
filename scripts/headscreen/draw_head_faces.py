@@ -9,7 +9,7 @@ if __package__:
 else:
     import headscreen_eyes as eyes
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DEST = ROOT/"frontend/public/faces"
 SYSTEM = ROOT/"assets/head-screen/system"
 IDS = ("wink", "curious", "starry", "hearts", *eyes.repertoire.POSES)

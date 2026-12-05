@@ -1,35 +1,11 @@
+import { mountCameraView } from './camera-view.js';
 import {mountFaceShelf} from './face-shelf.js';
 import {setupArenaMap} from './arena-map.js';
 import { t } from '../../shared/locale.js';
-import {cameraFrame, FaceRequestError} from '../../api/exhibit-client.js';
+import {FaceRequestError} from '../../api/exhibit-client.js';
 import {message} from '../shared/message.js';
 
-// Connect-only scheduler. Render/SSE events, multiple visibility changes and a slow
-// request all share one timer. A server retry deadline is authoritative across tabs.
-export function panelConnection(ensure, eligible, {now=()=>performance.now(), later=setTimeout, cancel=clearTimeout}={}){
-  let timer=null, due=0, inFlight=false, disposed=false, failures=0, generation=0;
-  function sync(ready=false){
-    if(ready){if(inFlight)generation++;failures=0;due=0;}
-    if(disposed||!eligible()){
-      if(timer!==null){cancel(timer);timer=null;}
-      return;
-    }
-    if(timer!==null||inFlight)return;
-    timer=later(async()=>{
-      timer=null;
-      if(disposed||!eligible())return;
-      inFlight=true;
-      const attempt=generation;
-      const delay=[5000,10000,20000,30000][Math.min(failures++,3)];
-      try{
-        const reply=await ensure();
-        if(attempt===generation)due=now()+Math.max(1000,reply.retry_after_ms||delay);
-      }catch{if(attempt===generation)due=now()+delay;}
-      finally{inFlight=false;sync();}
-    },Math.max(0,due-now()));
-  }
-  return {sync,destroy(){disposed=true;sync();}};
-}
+export { usePanelConnection as panelConnection } from '../../hooks/use-panel-connection.js';
 
 // A normal UP ends the input lock, not necessarily the robot's motion.
 export function panelLocks({localHeld,localReleased,remoteDrive,normalRelease,preset,face}) {
@@ -91,8 +67,8 @@ export function setupCockpit(post,onBusyChange){
   let revealFace=()=>{};
   const faceClipMs=3000;
   let previewEpoch=0, motionBusy=false, clipTimer, previewTimer;
-  let channel='',epoch=0,request,objectUrl,expiry,discard,recovered,displayed=false;
-  const video=$('previewFilm'), preview=$('facePreview'), image=$('camera'), standby=$('cameraOff');
+  const camera = mountCameraView();
+  const video=$('previewFilm'), preview=$('facePreview');
   const text=(el,value)=>{if(el.textContent!==t(value))el.textContent=value;};
   function closePreview(){
     ++previewEpoch;clearTimeout(previewTimer);video.onended=video.onerror=null;
@@ -167,70 +143,6 @@ export function setupCockpit(post,onBusyChange){
     revealFace=mountFaceShelf(state.faces||[],choose);
     pick('gestures');
   }
-  function clearFrame(){
-    clearTimeout(expiry);clearTimeout(discard);clearTimeout(recovered);recovered=null;
-    $('cameraSignal').hidden=true;delete image.dataset.stale;displayed=false;image.hidden=true;standby.hidden=false;image.removeAttribute('src');
-    if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null;}
-  }
-  function resetCamera(next){
-    ++epoch;channel=next;request?.abort();request=null;clearFrame();
-  }
-  async function poll(){
-    if(!channel||request||document.hidden)return;
-    const current=epoch, control=new AbortController();request=control;
-    const real=state.mode==='real',started=performance.now();
-    const timer=setTimeout(()=>control.abort(),real?920:1600);let temp;
-    try{
-      const r=await cameraFrame(real,session,control.signal);
-      if(!r.ok)throw Error();
-      const ttl=real?Number(r.headers.get('X-Frame-Ttl-Ms')):1900;
-      if(!Number.isFinite(ttl)||ttl<=0)throw Error();
-      // TTL is measured *after* the server has fetched the JPEG. Count the
-      // HTTP transit and local decode, not the same Wi-Fi trip a second time.
-      const work=real?Number(r.headers.get('X-Frame-Work-Ms')):0;
-      const prepaid=Number.isFinite(work)?Math.max(0,Math.min(work,performance.now()-started)):0;
-      temp=URL.createObjectURL(await r.blob());const check=new Image();check.src=temp;await check.decode();
-      const left=Math.min(ttl,real?850:1900)-(performance.now()-started-prepaid);
-      if(current!==epoch||control.signal.aborted||left<=0)throw Error();
-      const old=objectUrl;objectUrl=temp;temp=null;image.src=objectUrl;
-      image.hidden=false;standby.hidden=true;displayed=true;if(old)URL.revokeObjectURL(old);
-      clearTimeout(expiry);clearTimeout(discard);delete image.dataset.stale;
-      if(real&&!$('cameraSignal').hidden&&!recovered){
-        recovered=setTimeout(()=>{recovered=null;$('cameraSignal').hidden=true;},1200);
-      }
-      expiry=setTimeout(()=>{
-        if(!real){clearFrame();return;}
-        // A delayed view is explicitly marked, never presented as live. Keep
-        // its layout through short radio gaps; erase it on timeout or new session.
-        clearTimeout(recovered);recovered=null;
-        image.dataset.stale='';$('cameraSignal').hidden=false;
-        discard=setTimeout(clearFrame,5000);
-      },left);
-      return true;
-    }catch{
-      // One missed real frame is not a disconnect. Its predecessor still has
-      // its original expiry timer; never rearm that timer on a miss.
-      if(!real&&current===epoch&&displayed)clearFrame();
-    }
-    finally{clearTimeout(timer);if(temp)URL.revokeObjectURL(temp);if(request===control)request=null;}
-  }
-  let clock;
-  function startPoll(){
-    clearTimeout(clock);
-    if(!channel)return;
-    if(state.mode!=='real'){poll();clock=setInterval(poll,380);return;}
-    // Keep at most one image in flight. A slow capture drops a refresh slot,
-    // not the last frame's expiry or the next control heartbeat.
-    const ticket=epoch;
-    async function tick(){
-      if(ticket!==epoch||!channel||document.hidden)return;
-      const start=performance.now(),fresh=await poll();
-      if(ticket===epoch&&channel&&!document.hidden){
-        clock=setTimeout(tick,Math.max(12,(fresh||displayed?100:220)-(performance.now()-start)));
-      }
-    }
-    tick();
-  }
   function sync(s,connected,bodyBusy=motionBusy){
     arenaMap.sync(s,connected);
     motionBusy=bodyBusy;
@@ -246,15 +158,9 @@ export function setupCockpit(post,onBusyChange){
     text(badge,caption);
     if(instance!==s.instance){mount();instance=s.instance;}
     session=s.session;syncKeys();
-    const real=s.mode==='real';document.body.dataset.cameraKind=real?'real':'sim';
-    standby.querySelector('.camera-reticle').hidden=!real;
-    image.alt=real?'灵犀 X2 前置相机实时视野':'灵犀 X2 的实时仿真画面';
-    const looking=real?['starting','waiting','ready'].includes(s.target_status):s.target_status==='ready';
-    const next=(online||real)&&session&&looking&&!document.hidden?s.mode+':'+session:'';
-    if(next!==channel){resetCamera(next);startPoll();}
-    text($('cameraNote'),real?'等待相机画面':s.target_status==='error'?'仿真暂无画面':'等待仿真画面');
+    camera.sync(s, connected);
   }
   const visibility=()=>{if(state)sync(state,online);};
   document.addEventListener('visibilitychange',visibility);
-  return {sync,agentPreview,get pending(){return faceBusy;},destroy(){arenaMap.destroy();clearTimeout(clipTimer);resetCamera('');clearInterval(clock);++faceEpoch;if(!preview.hidden)closePreview();document.removeEventListener('visibilitychange',visibility);}};
+  return {sync,agentPreview,get pending(){return faceBusy;},destroy(){arenaMap.destroy();clearTimeout(clipTimer);camera.destroy();++faceEpoch;if(!preview.hidden)closePreview();document.removeEventListener('visibilitychange',visibility);}};
 }

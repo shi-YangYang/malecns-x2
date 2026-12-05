@@ -5,7 +5,8 @@ import { mountLocale } from './shared/locale.js';
 import { $, show, text } from './shared/dom.js';
 import { createExhibitClient } from './api/exhibit-client.js';
 import { watchExhibitEvents } from './api/exhibit-events.js';
-import { setupCockpit, panelConnection, actionNotice, panelLocks } from './components/control/cockpit.js';
+import { setupCockpit, actionNotice, panelLocks } from './components/control/cockpit.js';
+import { usePanelConnection } from './hooks/use-panel-connection.js';
 import { bindDrivePad } from './components/control/drive-pad.js';
 import { bindConfirmation } from './components/control/agent-confirm.js';
 import { createActionMenu } from './components/control/action-menu.js';
@@ -52,7 +53,7 @@ const cockpit = setupCockpit(postPanelInput,render);
 // Direct entry on the touch display also needs a link to offer confirmations.
 // The passive wall never starts or retries a robot connection.
 const linkRoute = $('baseActions') ? 'connect' : !wall && $('agentForm') ? 'agent/connect' : null;
-const connector = linkRoute && panelConnection(
+const connector = linkRoute && usePanelConnection(
     () => post(linkRoute),
     () =>
       state?.operation?.mode !== 'free' && state?.environment === 'production' &&

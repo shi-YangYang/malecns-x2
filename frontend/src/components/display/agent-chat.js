@@ -1,67 +1,19 @@
-import { bindTouchKeyboard } from './touch-keyboard.js';
-import { bindChatVoice } from './chat-voice.js';
+import { bindChatComposer } from './chat-composer.js';
 import { getLocale } from '../../shared/locale.js';
 // Only the display owns a composer. View navigation and action suggestions are distinct.
 import { AgentBusyError, AgentContextResetError } from '../../api/agent-stream.js';
-import { historyWindow, tabContext } from './chat-history.js';
+import { historyWindow } from './chat-history.js';
+import { useTabContext } from '../../hooks/use-tab-context.js';
 import { message } from '../shared/message.js';
-const $ = id => document.getElementById(id);
+import { $ } from '../../shared/dom.js';
 const newSession = () => crypto.randomUUID().replaceAll('-', '');
 const regions = {left:'左视叶', right:'右视叶', central:'中央脑', vnc:'腹神经索'};
-
-function bindComposer(form, {state, ask, voiceRequest, voiceTurns}) {
-  const input = $('agentPrompt'), send = $('agentSend'), reset = $('agentReset');
-  const welcome = $('chatWelcome'), starters = [...welcome.querySelectorAll('.starter-prompt')];
-  let composing = false, edits = 0;
-  const mic = bindChatVoice($('agentVoice'),voiceRequest,sync,voiceTurns);
-  bindTouchKeyboard(input);
-  function sync() {
-    const {online, busy} = state();
-    mic?.sync(online, busy);
-    const blocked = busy || !!mic?.locksText();
-    if (!online || blocked) composing = false;
-    input.disabled = !online || blocked;
-    send.disabled = input.disabled || composing || !input.value.trim();
-    reset.disabled = blocked; // An idle visitor can clear the conversation even offline.
-    for (const button of starters) button.disabled = input.disabled;
-    form.setAttribute('aria-busy', String(blocked));
-  }
-  function setDraft(text) {
-    input.value = text;
-    sync();
-  }
-  form.addEventListener('submit', e => {
-    e.preventDefault();
-    if (!input.disabled && !send.disabled && !composing) void ask();
-  });
-  for (const button of starters) {
-    button.addEventListener('click', e => {
-      if (button.disabled || welcome.hidden) return;
-      if (!e.detail) input.focus({preventScroll:true});
-      // A preset submits its own text; it never takes over the visitor's draft or IME.
-      void ask(button.textContent.trim());
-    });
-  }
-  input.addEventListener('input', () => { edits++; sync(); });
-  input.parentElement.addEventListener('click', e => {
-    if (e.target === e.currentTarget && !input.disabled) input.focus();
-  });
-  input.addEventListener('compositionstart', () => { edits++; composing = true; sync(); });
-  input.addEventListener('compositionend', () => { composing = false; sync(); });
-  input.addEventListener('keydown', e => {
-    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || composing || e.keyCode === 229) return;
-    e.preventDefault();
-    if (!e.repeat && !send.disabled) form.requestSubmit(send);
-  });
-  return {sync, setDraft, checkPlayback: queued => mic?.checkPlayback(queued), stopVoice() { mic?.stop(); }, clear() { composing = false; setDraft(''); },
-    draft: () => input.value, revision: () => edits};
-}
 
 export function bindAgentChat({stream, voiceRequest, history, follow, historical, begin, write, observation, openNeuron,
   clearVisitorTurns, clearAll, endSession, discard, onNarrating}) {
   const form = $('agentForm');
   if (!form) return null;
-  const book = history ? tabContext() : null, prior = book?.read() ?? {};
+  const book = history ? useTabContext() : null, prior = book?.read() ?? {};
   let session = prior.id || newSession(), sessionUsed = !!prior.used;
   let topic = prior.topic ?? null, view = prior.view ?? null, focus = prior.focus ?? null;
   let forgottenRound = prior.omit ?? null, viewRevision = prior.nav ?? 0;
@@ -78,7 +30,7 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
       pending, origin, voiceCandidate, retired:[...retired]});
   }
   const busy = () => !!(current || (narrating && !freeMode) || recovering || (needsRead && (online || pending)));
-  const composer = bindComposer(form, {
+  const composer = bindChatComposer(form, {
     state: () => ({online, busy: busy()}), ask, voiceRequest,
     voiceTurns:{
       context() {

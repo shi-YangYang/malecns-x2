@@ -9,7 +9,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'src'),str(ROOT/'backend/src')]
 from malecns_backend.chat_context import ContextStore
 from malecns_backend.local_voice import LocalNarrator, PipeSynth
