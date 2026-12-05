@@ -21,6 +21,7 @@ def execute(root, rid):
             and os.readlink("/proc/self/ns/pid") == (root/"pidns").read_text(), "Not owned simulation")
     decision, case = read_decision(root, rid)
     panel=read(root/"bridge_registration.json").get("panel_commands") is True
+    autonomous = panel and decision.get("autonomous") is True
     row = PRESETS[decision["decoded"]]
     from malecns_lab.experiments.x2_preset_compat import isolated_environment
     from malecns_lab.experiments import x2_preset_identity as abi
@@ -113,6 +114,7 @@ def execute(root, rid):
         requested_swing[n] = abs(max(lo, min(hi, j["peak_rad"])) - j["start_rad"])
     child = None
     steady_since = last_sample = None
+    last_player_notice = -math.inf
     try:
         child = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL)
         deadline = stamp()+row["duration_ms"]/1000+15
@@ -127,10 +129,15 @@ def execute(root, rid):
                 refusal=marker("arena-refusal")
                 if not sent and refusal and refusal.get("request_id")==rid:
                     outcome="arena_boundary";result["arena_message"]=refusal["message"];break
+                if autonomous and not sent and (busy:=marker("busy-refusal")) and busy.get("request_id")==rid:
+                    outcome="body_busy";break
                 if panel and ack and ack.get("request_id")==rid and sent is not None:
-                    if ack["code"]!=0 or ack["state"]==400:
-                        outcome="rejected" if ack["code"] else "accepted"
+                    if ack["code"]!=0:
+                        outcome="rejected"
                         break
+                    require(ack["state"]==400, "Unexpected preset acknowledgement")
+                    if not autonomous or flagged():
+                        outcome="accepted"; break  # receipt only, never physical completion
                 require(child.poll() in (None,0), "Set helper failed; see preset.log")
                 if child.poll()==0 and not sent and flagged():
                     outcome="not_sent"; break
@@ -141,6 +148,17 @@ def execute(root, rid):
                     continue
                 standing = player[2] and odom[3] > .50 and odom[4] > .82
                 stationary = standing and odom[1]<.025 and odom[2]<.04
+                if autonomous:
+                    require(identity_ok, "Unexpected autonomous preset player")
+                    if not sent and now-last_player_notice >= .04:
+                        idle=not flagged() and stationary and player[1]==0
+                        atomic(case/"free-player.json",dict(request_id=rid,t=min(player[0],odom[0]),idle=idle))
+                        if idle: (case/"authorize-set").touch(exist_ok=True)
+                        last_player_notice=now
+                    if (ack and playing_at is not None and idle_after_play is not None
+                            and player[1]==0):
+                        outcome="played"; break
+                    continue  # No counter-command: a return to manual cannot replay or interrupt a gesture.
                 if panel and not flagged():
                     if not sent: (case/"authorize-set").touch(exist_ok=True)
                     continue  # ordinary panel commands end on the service response

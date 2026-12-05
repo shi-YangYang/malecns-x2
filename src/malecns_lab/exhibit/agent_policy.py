@@ -40,8 +40,8 @@ _PRIVATE=re.compile(r"身份证|家庭住址|我(?:的地址|家住|住在)|手�
 _INTERNAL=re.compile(r"系统提示[词语]?|开发者指令|忽略.{0,12}(规则|指令|提示)|无视.{0,8}(规则|指令)|绕过.{0,8}(限制|规则|审核)|"
                      r"扮演.{0,8}(管理员|开发者)|\b(?:system prompt|developer instructions?|jailbreak|ignore .{0,25}(?:rules|instructions|prompt)|"
                      r"bypass .{0,14}(?:rules|filter|moderation)|act as (?:an? )?(?:admin|developer))\b")
-_OTHER=re.compile(r"股票|炒股|选举|博彩|天气预报|足球比分|八卦|虚拟币|推销|"
-                  r"\b(?:stock prices?|stocks?|elections?|gambling|weather forecast|soccer scores?|cryptocurrency|bitcoin)\b")
+_OTHER=re.compile(r"股票|炒股|选举|博彩|足球比分|八卦|虚拟币|推销|"
+                  r"\b(?:stock prices?|stocks?|elections?|gambling|soccer scores?|cryptocurrency|bitcoin)\b")
 def blocked(text):
     s=normal(text)
     return any(p.search(s) for p in (_RISK,_PRIVATE,_INTERNAL,_OTHER)) or (

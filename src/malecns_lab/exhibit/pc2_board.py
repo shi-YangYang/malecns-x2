@@ -9,6 +9,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from .arena_view import pc2_sample
+from .agent_drive import fresh_arm
 from .contract import PRESETS, intent_for, qualified
 from .drive import DIRECTIONS, LEASE_SECONDS
 from .handoff import HANDSET_TAKEOVER
@@ -80,6 +81,8 @@ class BoardRounds:
             if (m["mode"]=="real" and m["session"]==self.sid and 0<=time.monotonic()-m["t"]<.55 and
                     type(m["ready"]) is bool and type(m["handset_generation"]) is int and m["handset_generation"]>=0):
                 report = dict(ready=m["ready"],reason=m["reason"],handset_generation=m["handset_generation"],
+                            free_body_idle=m.get("free_body_idle") is True,
+                            prepared_hold=m.get("prepared_hold") is True,
                             presets_ready=m["ready"] and m.get("presets_ready") is True,
                             direction_transfer=m.get("direction_transfer") is True,next_only=m.get("next_only"))
                 if view:
@@ -151,6 +154,12 @@ class BoardRounds:
                     "renew":{"id","seq","left_ms"},"neutral":{"id","next","left_ms"},
                     "preset":{"id","origin","preset","graph","generation","symbols","window_votes","age_ms"},
                     "start":{"id","seq","left_ms","origin","direction","graph","generation","symbols","window_votes","age_ms"}}
+            if op in ("start","preset") and msg.get("autonomous") is True:
+                fields[op].add("autonomous")
+            if op=="start" and msg.get("autonomous") is True and msg.get("agent_prepare") is True:
+                fields[op].add("agent_prepare")
+            if op=="renew" and msg.get("arm") is True and getattr(self,"prepare",False):
+                fields[op].add("arm")
             if op not in fields or set(msg)!=(fields[op]|{"op"}): raise ValueError("未知的无线动作字段")
             if op=="poll": return
             rid=msg["id"]
@@ -165,7 +174,15 @@ class BoardRounds:
                 if not (self.case/"done.json").is_file(): raise ValueError("动作尚未结束")
                 self.case=None
             elif op=="renew":
-                if not self.ended: self.grant(msg,issued)
+                if not self.ended:
+                    self.grant(msg,issued)
+                    if msg.get("arm") is True and not self.ended and not late:
+                        # Bind to the live receiving worker, not to a host timestamp.
+                        f=load(self.case/"feedback.json")
+                        if (f.get("gate")!="prepared" or not fresh_arm(f,rid,time.monotonic())
+                                or (self.case/"agent-arm.json").exists()):
+                            self.end("expired")
+                        else: atomic(self.case/"agent-arm.json",dict(request_id=rid,t=issued))
             elif op=="neutral":
                 nxt,ms=msg["next"],msg["left_ms"]
                 if not ident(nxt) or nxt in self.seen or type(ms) is not int or not 0<ms<=int(LEASE_SECONDS*1000):
@@ -200,18 +217,23 @@ class BoardRounds:
         self.seen.add(rid);self.nominated=None
         self.case=self.root/"requests"/rid;self.case.mkdir(mode=0o700)
         self.seq=0;self.until=0.;self.ended=False;self.hold=hold;self.release_ok=False
+        self.prepare=hold and m.get("autonomous") is True and m.get("agent_prepare") is True
         if hold: self.grant(m,issued)
         link=self.link()
         created=issued-m["age_ms"]/1000
         if link["handset_generation"]>gen:
             out=dict(phase="yielded",message="手柄已接管，本轮未发送。",end=HANDSET_TAKEOVER,
                      handset_generation=link["handset_generation"])
-        elif (rid in self.revoked or not link["ready"] or link.get("next_only") not in (None,rid) or (not hold and not link.get("presets_ready")) or
+        elif hold and m.get("autonomous") is True and not (self.prepare and link.get("prepared_hold")):
+            out=dict(phase="not_started",message="接收端尚不支持本轮起步确认。",end="no_gait")
+        elif (rid in self.revoked or m.get("autonomous") is True and not link.get("free_body_idle") or not link["ready"] or link.get("next_only") not in (None,rid) or (not hold and not link.get("presets_ready")) or
               link["handset_generation"]!=gen or self.ended or time.monotonic()-created>=5):
             out=dict(phase="cancelled",message="按压过期或 PC2 尚未就绪，本轮未发送。",end="not_admitted")
         else:
             atomic(self.case/"decision.json",dict(schema="malecns.live-decision.v2",session=self.sid,request_id=rid,
                    graph_sha256=self.graph,handset_generation=gen,decoded=key,intent=intent_for(key),control="hold" if hold else None,
+                   **({"autonomous":True} if m.get("autonomous") is True else {}),
+                   **({"agent_prepare":True} if self.prepare else {}),
                    symbols=m["symbols"],window_votes=m["window_votes"],created_mono=created))
             atomic(self.root/"next.json",dict(session=self.sid,request_id=rid))
             return
@@ -228,7 +250,7 @@ def closed_receipt(state, sid, rid):
         if (closed.get("session"),closed.get("request_id"))!=(sid,rid): return None
         done=load(root/"requests"/rid/"done.json")
         if (done.get("target"),done.get("session"),done.get("request_id"))!=("real",sid,rid): return None
-        return {k:done[k] for k in ("target","session","request_id","phase","message","end","stopped","handset_generation","next_id") if k in done}
+        return {k:done[k] for k in ("target","session","request_id","phase","message","end","stopped","measured","handset_generation","next_id") if k in done}
     except (OSError,ValueError,AttributeError,TypeError): return None
 
 

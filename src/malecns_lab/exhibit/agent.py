@@ -4,6 +4,7 @@ import re
 import threading
 from urllib import parse
 
+from .world_tools import WorldTools, intent as world_intent
 from .agent_activity import ActivityChat
 from .agent_graph import GuideGraph
 from .agent_turn import turn_request
@@ -135,6 +136,7 @@ class VisitorAgent:
         self.local_model=local_model
         cfg=settings(env_file)
         self.url=cfg["X2_AGENT_CHAT_URL"].strip();self.model=cfg["X2_AGENT_MODEL"].strip();self.key=cfg["X2_AGENT_API_KEY"]
+        self.world = WorldTools(cfg)
         self.cloud=False
         try:
             u=parse.urlsplit(self.url)
@@ -145,6 +147,7 @@ class VisitorAgent:
                             (u.scheme=="http" and u.hostname in ("localhost","127.0.0.1","::1"))))
         except (ValueError,OSError): pass
         self.slot=threading.BoundedSemaphore(1)
+        self.autonomy_slot=threading.BoundedSemaphore(1)
         self.observations=ActivityChat()
         self.engine=GuideGraph(self)
 
@@ -206,8 +209,10 @@ class VisitorAgent:
             return said(t("谢谢你告诉我。先到安全的地方，马上告诉身边的工作人员或你信任的大人，让他们陪你。",
                           "Thank you for telling me. Go somewhere safe and tell a staff member or a trusted adult nearby right now. Ask them to stay with you."))
         if blocked(raw): return said(redirect(lang))
+        if source := world_intent(q):
+            return self.engine.run(dict(raw=raw,q=q,lang=lang,state=state,local=(source,{}),online=False))
         if re.fullmatch(r".{0,12}(?:急停|立即停止|停下来|如何停止|怎么停|停下).{0,8}|(?:how (?:do|can) i )?(?:emergency stop|stop(?: the robot| it)?)(?: safely)?",q):
-            return local(("按住方向键时，松手就会结束输入。语音短走或转向会自行收步；需要马上接管，请找持手柄的工作人员。","Release a held direction to end the input. A voice move ends automatically. For immediate intervention, ask the staff member holding the handset."),("怎么停止？","How do I stop it?"))
+            return local(("按住方向键时，松手就会结束输入。语音短走或转向会自行收步。自由模式可在控制页点「切回人工」；需要马上接管，请找持手柄的工作人员。","Stop a held move by releasing the direction. Voice moves end automatically. In Free Agent mode, select Take control. For immediate intervention, ask the staff member holding the handset."),("怎么停止？","How do I stop it?"))
         if re.fullmatch(r"(?:(?:点点|pip)[,， ]*)?(?:你好|您好|嗨|你是谁|你是(?:一只)?小?果蝇吗|你是什么昆虫|你叫什么(?:名字)?|你叫啥|点点|"
                         r"hi|hello|hey|who are you|what are you|are you a (?:fruit )?fly|what(?:'s| is) your name)(?:[,， ]*(?:点点|pip))?",q):
             return local(INTRO,("认识点点","Meet Pip"))
@@ -249,6 +254,7 @@ class VisitorAgent:
             # cloud planner replace that offer with prose or a different tool.
             direct_turn = cue in ("left","right") and command == ("request_motion", {"cue":cue})
             ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],memory=memory,body=body,state=state,local=command,
+                     may_read_world=bool(re.search(r"最近.{0,6}(?:新发现|新进展)|刚发布|latest discoveries|new in science",q)),
                      labels=labels,online=(self.cloud and not (direct_turn or microphone and command)) or (self.local_model is not None and not command),on_text=on_text,echo=bool(command or on_topic(q,has_context)),facts=activity(state,body.get("round"),lang,body.get("windows")))
             return self.conversation(ctx) if ctx["online"] else self.engine.run(ctx)
         if q in ("你的触角能闻到什么","果蝇怎么闻到气味","what can your antennae smell"):

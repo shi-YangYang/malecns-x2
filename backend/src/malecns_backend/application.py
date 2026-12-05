@@ -49,6 +49,7 @@ def serve(options, root):
         try:
             server.serve_forever(poll_interval=.2)
         finally:
+            server.autonomy.close()
             if speech:
                 speech.close()
             elif server.voice:

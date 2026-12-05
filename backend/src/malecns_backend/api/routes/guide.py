@@ -38,6 +38,12 @@ def follow(server, body, *, emit=None):
 
 
 def chat(server, body, *, emit=None, transient=False, voice_ticket=None, spoken=None):
+    guard = getattr(server, "autonomy", None)
+    with guard.manual(internal=True) if guard else nullcontext():
+        return _manual_chat(server, body, emit=emit, transient=transient, voice_ticket=voice_ticket, spoken=spoken)
+
+
+def _manual_chat(server, body, *, emit=None, transient=False, voice_ticket=None, spoken=None):
     # Legacy clients are stateless. Never use the shared exhibit/display token
     # or the robot session as the visitor's conversation identity.
     contexts = server.chat_contexts if "session" in body else None

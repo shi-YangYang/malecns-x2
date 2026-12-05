@@ -21,6 +21,8 @@ READS = {
 }
 
 COMMANDS = {
+    "/api/operation-mode": Command(control.operation_mode),
+    "/api/operation-lease": Command(control.operation_lease),
     "/api/projection": Command(projection.publish, display_token=True),
     "/api/connect": Command(control.connect),
     "/api/start": Command(control.connect),  # Existing clients.

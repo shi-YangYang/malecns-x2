@@ -123,7 +123,7 @@ class RobotLink(PhysicalFeedback):
             sample=self.arena.sample(self)
             extended=(time.monotonic()<self.preset_until or not self.mc or
                       self.mc[1].motion_status.player_state.value!=0)
-            forward,turn=check_motion(*sample, forward=forward, turn=turn, extended=extended)
+            forward,turn=check_motion(*sample, forward=forward, turn=turn, extended=extended, autonomous=getattr(self,"autonomous",False))
         m = self.Velocity()
         m.header.stamp = self.node.get_clock().now().to_msg()
         m.source = self.source
@@ -133,7 +133,7 @@ class RobotLink(PhysicalFeedback):
 
     def preset(self, row, cancel=False):
         if not cancel:
-            check_motion(*self.arena.sample(self), preset=row)
+            check_motion(*self.arena.sample(self), preset=row, autonomous=getattr(self,"autonomous",False))
             self.preset_until=max(self.preset_until,time.monotonic()+2+row["duration_ms"]/1000)
         r = self.Preset.Request()
         r.header.stamp = self.node.get_clock().now().to_msg()

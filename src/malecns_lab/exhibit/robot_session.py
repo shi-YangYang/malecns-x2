@@ -6,6 +6,7 @@ import re
 import time
 
 from .arena import ArenaBlocked, chest_forward_xy
+from .agent_drive import PREPARE_SECONDS, fresh_arm, quarter_turn_rate
 from .contract import PRESETS, read_robot_decision
 from .drive import DIRECTIONS, DrivePermit, SWITCH_WINDOW, heading_tripped, stall_reason, switch_ticket
 from .live import atomic, load
@@ -95,6 +96,12 @@ class RobotSession:
     def panel_input(self):
         return self.venue and self.panel_epoch==(self.link.rc.epoch,self.link.rc.handset_generation)
 
+    def free_body_idle(self, now):
+        link = self.link
+        return bool(link.mc and link.odom and all(0 <= now-t <= .20 for t in (link.mc[0], link.odom[0]))
+                    and link.mc[1].motion_status.player_state.value == 0 and link.stationary()
+                    and now >= getattr(link, "preset_until", math.inf))
+
     def tick(self):
         self.link.spin()
         now = self.clock()
@@ -113,6 +120,8 @@ class RobotSession:
                 why = why or "手柄或运控状态已变更，本次按住已结束"
             atomic(self.root/"link.json",dict(mode="real",session=self.sid,t=now,ready=not why,
                    reason=why,handset_generation=gen,
+                   free_body_idle=standing_ready and not why and self.free_body_idle(now),
+                   prepared_hold=True,
                    arena_identity=(getattr(getattr(self.link,"wire_profile",None),"arena_identity",None)
                                    if getattr(self.link,"profile_ok",False) else None),
                    next_only=next_only, direction_transfer=True,
@@ -197,6 +206,26 @@ class RobotSession:
 
     def drive(self, key, d):
         self.before_send(d)
+        if d.get("autonomous") is True and not self.free_body_idle(self.clock()):
+            return result("not_started","自由模式未收到空闲反馈，本次没有发送。",end="body_busy")
+        if d.get("autonomous") is True:
+            # Registration only involved the SDK control source; no velocity can be
+            # sent until the operator host explicitly arms this freshly observed round.
+            grant=self.case/"agent-arm.json"
+            while True:
+                if (d.get("agent_prepare") is not True or self.end()
+                        or self.clock()-d["created_mono"]>=PREPARE_SECONDS):
+                    return result("not_started","未收到本轮起步确认。",end="no_gait")
+                self.check_handset()
+                if not self.free_body_idle(self.clock()):
+                    return result("not_started","机身尚未空闲。",end="body_busy")
+                if grant.is_file():
+                    if not fresh_arm(load(grant),self.case.name,self.clock()):
+                        return result("not_started","本轮起步确认已过期。",end="no_gait")
+                    break
+                self.feedback(False,gate="prepared",yaw_deg=0.,nonzero_sent=0)
+                self.tick()
+            self.before_send(d)
         attitude0,xy0=self.link.odom[3:5]
         try:
             stick=DriveStick(key,self.link.mc[1])
@@ -303,6 +332,8 @@ class RobotSession:
                     self.gate="drive_settle"
                     break
                 linear,_,angular=target
+                if d.get("autonomous") is True and key in ("left","right"):
+                    angular=quarter_turn_rate(key,angular,yaw)
                 # Never publish a ramp step after a release, expiry or stop.
                 end=self.end()
                 if end:
@@ -332,6 +363,8 @@ class RobotSession:
             if zero_sent:
                 self.panel_epoch=(self.epoch,self.press_generation)
                 self.last_release=(*self.panel_epoch,self.clock())
+            if d.get("autonomous") is True and not measured:
+                return result("not_started","未确认本次起步。",end="no_gait")
             return result("released","方向输入已结束。",end="release",measured=measured)
         stopped_at=self.clock(); stop=_StopObservation(stopped_at+8.,STILL_FOR)
         if end==stalled:
@@ -363,6 +396,8 @@ class RobotSession:
         # This is a command receipt, not a claim that the gesture has finished.
         with self.tx_fence():
             self.before_send(d)
+            if d.get("autonomous") is True and not self.free_body_idle(self.clock()):
+                return result("not_started","自由模式未收到空闲反馈，本次没有发送。",end="body_busy")
             reply=self.link.preset(PRESETS[key])
         deadline=self.clock()+2.
         while not reply.done():
@@ -375,7 +410,34 @@ class RobotSession:
         if ack.state.value!=400: raise RuntimeError("预设应答无效")
         self.check_handset()
         self.panel_epoch=(self.epoch,self.press_generation)
+        if d.get("autonomous") is True:
+            return self.observe_free_preset(PRESETS[key])
         return result("accepted","运控已接受本次动作。",end="preset_accepted")
+
+    def observe_free_preset(self, row):
+        """After the single Set, wait read-only for this player, not a timer or joint pose."""
+        until = self.clock()+row["duration_ms"]/1000+5.
+        names = {str(row["motion"]),row["asset"],Path(row["asset"]).stem}
+        playing = None
+        while self.clock() < until:
+            self.tick()
+            self.check_handset()
+            if self.end():
+                return result("accepted","运控已接受本次动作。",end="preset_accepted")
+            mc = self.link.mc
+            if not mc or not 0 <= self.clock()-mc[0] < FRESH:
+                raise RuntimeError("缺少新鲜的运控播放器反馈")
+            m = mc[1].motion_status
+            if m.player_state.value in (1,2):
+                if (m.control_area.value!=row["area"] or m.type.value!=1 or Path(m.motion).name not in names):
+                    raise RuntimeError("运控正在播放其他动作")
+                if m.player_state.value==2: playing=mc[0]
+            elif m.player_state.value==0:
+                if playing is not None and mc[0]>playing:
+                    return dict(phase="completed",message="本次动作已播放完毕。",end="preset_played",stopped=False)
+            else:
+                raise RuntimeError("本次播放器已中断")
+        raise RuntimeError("未观测到本次动作从播放回到空闲")
 
     def gesture(self, key, d):
         if self.venue: return self.panel_preset(key,d)
@@ -455,6 +517,7 @@ class RobotSession:
     def handle(self, rid):
         d,case=read_robot_decision(self.root,rid)
         self.case=case
+        self.link.autonomous = d.get("autonomous") is True
         key=d["decoded"]
         if key not in DIRECTIONS: self.last_release=None
         self.permit=DrivePermit(case,rid) if key in DIRECTIONS else None
@@ -467,6 +530,8 @@ class RobotSession:
         self.press_generation=d["handset_generation"]
         self.last_sample=-math.inf
         try:
+            if self.link.autonomous and not self.free_body_idle(self.clock()):
+                return result("not_started","自由模式未收到新的静止反馈，本轮没有执行。",end="body_busy")
             self.before_send(d)
             if key=="idle": return result("completed","真机保持静止。")
             if not (self.warm_start or (self.panel_input() and self.link.registered and self.link.owns())):
@@ -480,6 +545,7 @@ class RobotSession:
         except InterruptedError:
             return result("cancelled","本次没有发出动作。",end=self.end())
         finally:
+            self.link.autonomous = False
             self.case=self.permit=None;self.warm_start=False
             self.gate="standby"; self.epoch=self.press_generation=None
 

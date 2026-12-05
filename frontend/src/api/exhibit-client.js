@@ -24,12 +24,14 @@ export async function arenaFrame(session, signal) {
 }
 
 export function createExhibitClient() {
-  let token;
+  let token, revision;
+  const revisionHeader = () => revision ? {'X-Operation-Revision':revision} : {};
   async function snapshot(display) {
     const response = await fetch(display === 'wall' ? '/api/state?view=wall' : display ? '/api/state?view=display' : '/api/state', {signal: AbortSignal.timeout(6500)});
     if (!response.ok) throw new Error('控制服务未连接');
     const { token: viewToken, ...state } = await response.json();
     token = viewToken;
+    revision = state.operation?.revision;
     return state;
   }
   async function post(route, payload = {}, keepalive = false) {
@@ -40,12 +42,16 @@ export function createExhibitClient() {
         keepalive,
         // Bound a lost HTTP response, not a robot lease. Never retry a command here.
         signal: AbortSignal.timeout((route === 'connect' || route === 'agent/connect') ? 6500 : route === 'renew' ? 750 : 4500),
-        headers: { 'Content-Type': 'application/json', 'X-Exhibit-Token': token },
+        headers: { 'Content-Type': 'application/json', 'X-Exhibit-Token': token, ...revisionHeader() },
         body: JSON.stringify(payload),
       });
     } catch {
       if (route === 'face') throw new FaceRequestError();
       throw new Error('未收到展台回执，请先确认当前状态。');
+    }
+    if (!response.ok && route === 'operation-mode') {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || '无法切换模式');
     }
     if (!response.ok && route === 'face') throw await faceFailure(response);
     if (!response.ok)
@@ -69,7 +75,7 @@ export function createExhibitClient() {
   function guideRequest(route, payload, accept, signal) {
     return fetch('/api/agent/' + route, {
       method: 'POST', signal, cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', Accept: accept, 'X-Exhibit-Token': token },
+      headers: { 'Content-Type': 'application/json', Accept: accept, 'X-Exhibit-Token': token, ...revisionHeader() },
       body: JSON.stringify(payload),
     });
   }
@@ -88,10 +94,10 @@ export function createExhibitClient() {
     if(!res.ok)throw Error('projection');return res.json();
   }
   function project(body,signal){
-    return fetch('/api/projection',{method:'POST',headers:{'Content-Type':'application/json','X-Exhibit-Token':token},
+    return fetch('/api/projection',{method:'POST',headers:{'Content-Type':'application/json','X-Exhibit-Token':token,...revisionHeader()},
       body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(4500)])});
   }
-  return { projection, project, snapshot, events, post, chat:readStream('chat'), follow:readStream('follow'), history };
+  return { setRevision:value=>{revision=value;}, projection, project, snapshot, events, post, chat:readStream('chat'), follow:readStream('follow'), history };
 }
 
 export function cameraFrame(real, session, signal) {

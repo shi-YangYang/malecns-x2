@@ -6,6 +6,7 @@ from typing_extensions import TypedDict  # Also supported by Pydantic on Python 
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 
+from .world_tools import DESCRIPTIONS as WORLD_READS
 from .agent_policy import choose, redirect
 from .agent_tools import (DENIAL, FACE_EN, FACES, REGION_NAMES, cell_result, find_cells,
                           neuron_index, schemas, valid_call)
@@ -67,8 +68,12 @@ class GuideGraph:
                 # Serialize inside the visitor payload, never as a system, tool or assistant turn.
                 public["conversation"] = c["memory"]
             offered = [t for t in s["tools"] if intent and t["function"]["name"] == intent[0]]
+            if not intent and c.get("may_read_world"):
+                offered = [t for t in s["tools"] if t["function"]["name"] in WORLD_READS]
             result = self.guide._completion(public, tools=offered, trail=s["trail"], on_text=c.get("on_text"))
             if isinstance(result, str):
+                if offered and not intent and c.get("may_read_world"):
+                    result = choose(c["lang"],"这次没有查到经核实的进展。","I didn’t verify a recent update this time.")
                 if intent and intent[0] in ("request_motion", "play_expression", "open_neuron", "open_region"):
                     # No completed tool call means no effect: only a local receipt can describe execution.
                     result = choose(c["lang"], "这次没有发送操作。", "No operation was sent this time.")
@@ -78,16 +83,21 @@ class GuideGraph:
             if not intent:
                 return self._reject(c)
             call = {"name": intent[0], "args": intent[1], "id": "local"}
-        if (not valid_call(call.get("name"), call.get("args"), s["tools"]) or not _matches(call, intent)):
+        if (not valid_call(call.get("name"), call.get("args"), s["tools"]) or not (_matches(call, intent) or
+                not intent and c.get("may_read_world") and call["name"] in WORLD_READS)):
             return self._reject(c)
         return {"call":call,"hops":s["hops"]+1}
 
     def _tool(self,s):
-        c=s["ctx"]; call=s["call"]; name,args=call["name"],call["args"]; value=next(iter(args.values()))
+        c=s["ctx"]; call=s["call"]; name,args=call["name"],call["args"]; value=next(iter(args.values()),None)
         lang=c["lang"]; t=lambda cn,en:choose(lang,cn,en)
         def done(text,label,**extra):
             return {"reply":{"lang":lang,"question":label,"text":text,**extra}}
         # Tool outputs are receipts and registered IDs; no arbitrary output becomes a command.
+        if name in WORLD_READS:
+            if DENIAL.search(c["q"]): return self._reject(c)
+            item = self.guide.world.lookup(name,lang)
+            return done(self.guide.world.describe(item,lang),c["raw"],**({"source":item["url"]} if item["available"] else {}))
         if name=="find_neurons":
             found,n=find_cells(value)
             if n==1 and not re.search(r"查找|找找|搜索|\bfind |\bsearch ",c["q"]):

@@ -20,6 +20,7 @@ from unittest.mock import patch
 from scripts.start_exhibit import arguments
 from malecns_lab.exhibit.codec import symbols_for
 from malecns_lab.exhibit.contract import intent_for
+from malecns_lab.exhibit.drive import DIRECTIONS
 from malecns_lab.exhibit.live import LiveExhibit, atomic, load
 from malecns_lab.exhibit.pc2_board import BoardRounds, board_environment
 from malecns_lab.exhibit.pc2_wire import MAX_HOLD, PROTOCOL, ROUND, receive, send, site, tls
@@ -85,12 +86,15 @@ class Radio:
         self.closed=True;self.cut();self.sock.close();self.thread.join(1)
 
 
-def package(root,reg,rid,key,origin,gen):
+def package(root,reg,rid,key,origin,gen,*,autonomous=False):
     case=root/"requests"/rid;case.mkdir()
     word=list(symbols_for(key))
     decision=dict(schema="malecns.live-decision.v2",session=reg["session_id"],request_id=rid,
-                  graph_sha256=reg["graph_sha256"],decoded=key,intent=intent_for(key),control="hold",handset_generation=gen,
+                  graph_sha256=reg["graph_sha256"],decoded=key,intent=intent_for(key),control="hold" if key in DIRECTIONS else None,handset_generation=gen,
                   pc2_session=origin,symbols=word,window_votes=[[x,x] for x in word],created_mono=time.monotonic())
+    if autonomous:
+        decision["autonomous"]=True
+        if key in DIRECTIONS: decision["agent_prepare"]=True
     atomic(case/"decision.json",decision);atomic(case/"drive-lease.json",dict(id=rid,seq=1,until=time.monotonic()+.75))
     atomic(root/"next.json",dict(request_id=rid,session=reg["session_id"]))
     return case
@@ -161,6 +165,46 @@ class PairedLoopback(unittest.TestCase):
         return c
 
 
+class FreeWireless(PairedLoopback):
+    board_offset=86400  # An arm timestamp cannot be copied between the two machines.
+    def test_missing_or_stale_arm_never_sends_motion(self):
+        r,b,_=self.host()
+        for stale in (False,True):
+            link=wait(lambda:(l if (l:=load(r/"link.json")).get("free_body_idle") else None))
+            c=package(r,load(r/"bridge_registration.json"),uid(),"right",link["pc2_session"],link["handset_generation"],autonomous=True)
+            self.leases[c]=1
+            wait(lambda:load(c/"feedback.json")["gate"]=="prepared")
+            if stale: atomic(c/"agent-arm.json",dict(request_id=c.name,t=time.monotonic()-2.))
+            rr=wait(lambda:load(c/"done.json"))
+            self.assertEqual((rr["phase"],rr["end"]),("not_started","no_gait"))
+            self.assertFalse(moves(rows(b)))
+    def test_free_start_requires_current_host_grant_and_waits_for_own_player_on_tls(self):
+        r,b,_=self.host()
+        def request(key):
+            link=wait(lambda:(l if (l:=load(r/"link.json")).get("free_body_idle") else None))
+            c=package(r,load(r/"bridge_registration.json"),uid(),key,link["pc2_session"],link["handset_generation"],autonomous=True)
+            if key in DIRECTIONS:self.leases[c]=1
+            return c
+        def prepared(c):
+            wait(lambda:load(c/"feedback.json")["gate"]=="prepared")
+        cancelled=request("right");prepared(cancelled)
+        atomic(cancelled/"drive-end.json",dict(id=cancelled.name,reason="release"))
+        atomic(cancelled/"agent-arm.json",dict(request_id=cancelled.name,t=time.monotonic()))
+        self.assertEqual(wait(lambda:load(cancelled/"done.json"))["phase"],"not_started")
+        self.assertFalse(moves(rows(b)))
+        c=request("left");prepared(c)
+        time.sleep(.16);self.assertFalse(moves(rows(b)))
+        atomic(c/"agent-arm.json",dict(request_id=c.name,t=time.monotonic()))
+        wait(lambda:load(c/"feedback.json").get("measured") is True)
+        atomic(c/"drive-end.json",dict(id=c.name,reason="release"))
+        receipt=wait(lambda:load(c/"done.json"))
+        self.assertTrue(receipt["measured"]);self.assertEqual(receipt["phase"],"released")
+        for _ in range(2):
+            g=request("wave")
+            rr=wait(lambda:load(g/"done.json"))
+            self.assertEqual((rr["phase"],rr["end"],rr["stopped"]),("completed","preset_played",False))
+        sent=[i for i in rows(b) if i["kind"]=="preset"]
+        self.assertEqual(len(sent),2);self.assertGreater(sent[1]["t"]-sent[0]["t"],.35)
 class Wireless(PairedLoopback):
     def test_arc_crosses_paired_link_as_one_vector_and_releases_both_axes(self):
         host,board,_=self.host()

@@ -66,3 +66,11 @@ One tap records one question. The microphone overlay closes as soon as you finis
 On Ubuntu, run `sh deploy/install-venue-launchers.sh` as the signed-in desktop user. Open the exhibit from its shortcut and tap the chat field to use the built-in on-screen keyboard and Chinese input method. No separate keyboard is needed.
 
 Type “Open DNd01” on the touchscreen’s brain page to try a command without a cloud model. For open-ended questions, run `cp -n .env.example .env`, enter the full Chat Completions endpoint, model name and API key using the [configuration template](.env.example), then start the service. Whether you type or tap **Talk to Pip**, walking and turning require you to select **Run** on the control screen. Cancel or let 60 seconds pass and the robot stays put. Voice commands for gestures and expressions run directly; typed requests still need confirmation. Walking is a short two-second move, not a measured distance. Turns target a quarter turn using odometry.
+
+## Let Pip take the lead
+
+**Manual** is the default. On the player control screen, tap **Free Agent**. Clear the play area and have a staff member hold the original handset before confirming. Pip chooses its next move, gesture, expression, comment or pause; it does not follow a playlist. Both screens remain live, but visitor controls, chat and the microphone are locked. Tap **Take control** to return to manual.
+
+A configured Pip model, a ready simulator or robot, and fresh positioning are required. For a real X2, update both the kiosk and the PC2 receiver. From the startup point, the play area extends 3 m left/right and 2 m forward/back. The controller reserves space for the body, arms and braking. This is not obstacle avoidance; odometry does not replace supervision. Keep the control screen open. Losing the operator connection or positioning, or handset takeover, ends autonomy; reconnecting does not replay commands. An accepted factory gesture may finish on its own.
+
+Both manual chat and Free Agent can use the venue weather and recent science news. For Open-Meteo weather, set `X2_VENUE_NAME`, `X2_VENUE_LATITUDE` and `X2_VENUE_LONGITUDE` in the local `.env`. News comes from the Chinese Academy of Sciences in Chinese and NASA in English. Unavailable sources are not presented as current facts. Without audio output, narration appears as captions.

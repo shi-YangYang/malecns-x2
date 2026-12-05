@@ -27,6 +27,8 @@ class RosMedia:
         self.stop, self.cache = stop, FrameCache()
         self.lock, self.playing = threading.Lock(), threading.Lock()
         self.thread = self.ros = None
+        self.touch_guard = threading.Lock()
+        self.touch_owner, self.touch_blocked_until, self.touch_busy_until = None, 0., 0.
         self.encoder = None
         if wireless:
             try:
@@ -192,7 +194,22 @@ class RosMedia:
         except Exception:
             self.thought_request=None
 
+    def touch_gate(self, owner, block):
+        # Paired host only. An old owner's release cannot clear a newer owner's lease.
+        with self.touch_guard:
+            now=time.monotonic()
+            if block and (self.touch_busy_until>now or self.touch_blocked_until>now and self.touch_owner!=owner):
+                return False
+            if not block and self.touch_owner!=owner: return False
+            self.touch_owner=owner if block else None
+            self.touch_blocked_until=now+10. if block else 0.
+            return True
+
     def _head_touch(self):
+        with self.touch_guard:
+            if time.monotonic() < self.touch_blocked_until: return
+            self.touch_busy_until=time.monotonic()+3.
+
         # Local sensor edge: play one silent smile and one existing line, even
         # with the chat closed. Never wait for TTS on the ROS executor.
         try: self._submit_face("head_touch")

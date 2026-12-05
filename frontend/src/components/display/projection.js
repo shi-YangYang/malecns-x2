@@ -30,6 +30,7 @@ export function mountProjection({wall,atlas,client,feed,setLanguage}) {
     chat.addEventListener('scroll',scrolled,{passive:true,signal:stop.signal});
     let current=null,departing=false,superseded=false;
     async function publish(){
+      if(document.body.hasAttribute('data-autonomous'))return;
       if(!writer){
         const res=await client.project({open:true},stop.signal);if(!res.ok)throw Error();
         const init=await res.json();writer=init.writer;
@@ -45,7 +46,11 @@ export function mountProjection({wall,atlas,client,feed,setLanguage}) {
       }
       if(update.scene||update.chat){
         const res=await client.project(update,stop.signal);
-        if(res.status===409){superseded=true;return;} // A newer touch page owns the display.
+        if(res.status===409){
+          const reason=await res.json().catch(()=>({}));
+          if(reason.code==='mode_changed')dirty=true;else superseded=true;
+          return;
+        }
         if(!res.ok)throw Error();
         lastScene=s;lastChat=c;
       }

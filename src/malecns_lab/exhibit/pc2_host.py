@@ -4,6 +4,7 @@ import socket
 import time
 
 from .arena_view import from_wire
+from .agent_drive import fresh_arm
 from .contract import read_robot_decision
 from .drive import DIRECTIONS, DrivePermit, switch_ticket
 from .handoff import HANDSET_TAKEOVER
@@ -23,6 +24,7 @@ class HostRounds:
         self.last_round=time.monotonic()
         self.peer=self.case=self.permit=None
         self.seen=set();self.seq=0;self.gen=None;self.ended=False;self.feedback_at=None
+        self.prepare=self.arm_sent=False
 
     def alive(self):
         return (not (self.root/"shutdown").exists() and
@@ -45,6 +47,7 @@ class HostRounds:
         self.last_round=now
         atomic(self.root/"link.json",dict(mode="real",session=self.sid,pc2_session=peer,t=now,
                **({"arena": arena} if arena else {}),
+               free_body_idle=link.get("free_body_idle") is True,
                ready=link["ready"],reason=link["reason"],handset_generation=gen,presets_ready=link.get("presets_ready") is True,
                next_only=link.get("next_only")))
         op=self.operation(m,gen)
@@ -75,11 +78,17 @@ class HostRounds:
             self.gen=d["handset_generation"]
             self.permit=DrivePermit(self.case,rid) if d["decoded"] in DIRECTIONS else None
             self.seq=0;self.ended=False;self.feedback_at=None;self.offered=False;self.stopped=False
+            self.prepare=bool(self.permit and d.get("autonomous") is True and d.get("agent_prepare") is True)
+            self.arm_sent=False
         rid=self.case.name
         ms=max(0,int((self.permit.read()-time.monotonic())*1000)) if self.permit else None
         stop=(self.case/"stop").exists()
         if d is not None:
             age=math.ceil((time.monotonic()-d["created_mono"])*1000)
+            if self.permit and d.get("autonomous") is True and not (self.prepare and m["link"].get("prepared_hold") is True):
+                self.finish(dict(phase="not_started",request_id=rid,target="real",stopped=False,end="no_gait",
+                                 message="接收端尚不支持本轮起步确认。"))
+                return {"op":"poll"}  # Never send an autonomous move to a pre-handshake receiver.
             allowed=bool(ms) if self.permit else m["link"].get("presets_ready") is True
             if (gen!=self.gen or not m["link"]["ready"] or m["link"].get("next_only") not in (None,rid)
                     or not allowed or stop or not 0<=age<5000):
@@ -90,6 +99,8 @@ class HostRounds:
                 return {"op":"poll"}
             proof=dict(id=rid,origin=d["pc2_session"],graph=d["graph_sha256"],symbols=d["symbols"],
                        window_votes=d["window_votes"],generation=self.gen,age_ms=age)
+            if d.get("autonomous") is True: proof["autonomous"]=True
+            if self.prepare: proof["agent_prepare"]=True
             if not self.permit:
                 return dict(op="preset",preset=d["decoded"],**proof)
             self.seq=self.permit.seq
@@ -103,7 +114,12 @@ class HostRounds:
                 return dict(op="release" if self.permit.ended=="release" else "expired",id=rid)
             if self.permit and gen==self.gen and self.permit.seq>self.seq:
                 self.seq=self.permit.seq
-                return dict(op="renew",id=rid,seq=self.seq,left_ms=ms)
+                msg=dict(op="renew",id=rid,seq=self.seq,left_ms=ms)
+                if self.prepare and not self.arm_sent and (self.case/"agent-arm.json").is_file():
+                    if not fresh_arm(load(self.case/"agent-arm.json"),rid,time.monotonic()):
+                        self.ended=True;return dict(op="expired",id=rid)
+                    self.arm_sent=True;msg["arm"]=True
+                return msg
         if (self.ended and self.permit and self.permit.ended=="release" and not self.stopped and not self.offered
                 and gen==self.gen and m["link"].get("direction_transfer") is True):
             now=time.monotonic();ticket=switch_ticket(self.case,now)

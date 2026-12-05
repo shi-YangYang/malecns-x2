@@ -1,4 +1,5 @@
-"""Passive HAL odometry view of the owned simulation; no publishers or service clients."""
+"""Passive HAL pose and MC player view of the owned simulation; no control publishers."""
+import math
 import os
 from pathlib import Path
 import sys
@@ -9,8 +10,9 @@ from session import atomic, read, require
 
 def observe(root):
     sys.path.insert(0, "/")
-    from exhibit.arena_view import SimulationSamples
+    from exhibit.arena_view import BODY_TTL, SimulationSamples
     import rclpy
+    from aimdk_msgs.msg import McCommonState
     from nav_msgs.msg import Odometry
     from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
@@ -26,17 +28,38 @@ def observe(root):
     node = rclpy.create_node("malecns_exhibit_arena_view")
     qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT, durability=DurabilityPolicy.VOLATILE)
 
+    player, last_write, quiet_since = None, -math.inf, None
+
+    def common(msg):
+        nonlocal player, quiet_since
+        player = (time.monotonic(), msg.motion_status.player_state.value == 0
+                  and msg.body_status.value == 1 and msg.action_info.status.value == 100
+                  and msg.action_info.action_desc == "STAND_DEFAULT")
+        if not player[1]: quiet_since=None
+
     def sample(msg):
+        nonlocal last_write, quiet_since
+        now, wall = time.monotonic(), time.time()
+        if now-last_write < .09:
+            return
+        last_write = now
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
-        pose = samples.measure(stamp, (p.x, p.y), (q.x, q.y, q.z, q.w), time.monotonic(), time.time())
-        atomic(path, {"session": sid, "arena": pose})
+        pose = samples.measure(stamp, (p.x, p.y), (q.x, q.y, q.z, q.w), now, wall)
+        twist = msg.twist.twist
+        quiet = math.hypot(twist.linear.x, twist.linear.y) < .035 and abs(twist.angular.z) < .055
+        if pose and quiet and player and player[1] and 0 <= now-player[0] < .2:
+            if quiet_since is None: quiet_since=now
+        else:
+            quiet_since=None
+        until = wall+BODY_TTL-(now-player[0]) if quiet_since is not None and now-quiet_since>=.5 else None
+        atomic(path, {"session": sid, "arena": pose, "body_idle_until": until})
 
     try:
         node.create_subscription(Odometry, "/aima/hal/odom/state", sample, qos)
+        node.create_subscription(McCommonState, "/aima/mc/common/state", common, qos)
         while rclpy.ok() and not (root/"shutdown").exists():
-            rclpy.spin_once(node, timeout_sec=.2)
-            time.sleep(.18)  # KEEP_LAST(1): consume the newest sample rather than a queue.
+            rclpy.spin_once(node, timeout_sec=.1)
     finally:
         path.unlink(missing_ok=True)
         node.destroy_node()

@@ -1,4 +1,5 @@
 """Loopback-only HTTP transport for the exhibit's version-compatible API."""
+from contextlib import nullcontext
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -12,6 +13,7 @@ from malecns_lab.exhibit.live import Unavailable
 
 from ..chat_context import ContextBusy, ContextStale, ContextStore
 from ..chat_history import TurnFailure
+from ..free_mode import FreeMode, OwnershipConflict
 from ..frontend_assets import FrontendAssets
 from .routes import COMMANDS, READS
 from .routes.projection import WallView
@@ -26,9 +28,15 @@ class Server(ThreadingHTTPServer):
         self.chat_contexts = ContextStore(db_path=chat_db)
         self.assets = FrontendAssets()
         self.wall = WallView()
+        self.autonomy = FreeMode(self)
         self.token = secrets.token_urlsafe(32)
         self.chat_token = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
+
+
+    def server_close(self):
+        self.autonomy.close()
+        super().server_close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -147,14 +155,24 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请求格式不符")
             if command is None:
                 return self.reply(404, {"error": "未找到"})
-            if (chat or self.path == "/api/agent/follow") and "application/x-ndjson" in self.headers.get("Accept", "").split(","):
-                return self.chat_stream(command, body)
-            code, data = command.handle(self.server, body)
+            # Atomic admission spans asynchronous model work and effects, not just validation of the packet.
+            free = self.server.autonomy
+            passive = self.path in ("/api/operation-mode", "/api/operation-lease", "/api/agent/history",
+                                    "/api/agent/follow", "/api/stop", "/api/release") or (
+                self.path == "/api/agent/voice" and body.get("op") in ("status","cancel","stop"))
+            guard = nullcontext() if passive else free.manual(
+                self.headers.get("X-Operation-Revision"), body_effect=self.path in ("/api/cue","/api/press","/api/renew","/api/face","/api/agent/accept","/api/agent/voice","/api/agent/chat"))
+            with guard:
+                if (chat or self.path == "/api/agent/follow") and "application/x-ndjson" in self.headers.get("Accept", "").split(","):
+                    return self.chat_stream(command, body)
+                code, data = command.handle(self.server, body)
             return self.reply(code, data)
         except sqlite3.Error:
             return self.reply(503, {"error": "聊天记录暂时不可用，请稍后重试"})
         except (ContextBusy, ContextStale):
             return self.reply(409, {"error": "对话已更新或仍有回复在进行"})
+        except OwnershipConflict as exc:
+            return self.reply(409, {"code":"mode_changed", "error": str(exc)})
         except Unavailable as exc:
             return self.reply(409, {"error": str(exc)})
         except (ValueError, TypeError):

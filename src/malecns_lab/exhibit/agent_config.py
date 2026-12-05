@@ -1,8 +1,8 @@
-"""Read only the exhibit's three provider settings. Never execute or export .env."""
+"""Read only the exhibit's allowlisted provider and venue settings. Never execute or export .env."""
 import os
 from pathlib import Path
 
-KEYS = ("X2_AGENT_CHAT_URL", "X2_AGENT_MODEL", "X2_AGENT_API_KEY")
+KEYS = ("X2_AGENT_CHAT_URL", "X2_AGENT_MODEL", "X2_AGENT_API_KEY", "X2_VENUE_NAME", "X2_VENUE_LATITUDE", "X2_VENUE_LONGITUDE")
 
 def settings(path=None):
     values = {}

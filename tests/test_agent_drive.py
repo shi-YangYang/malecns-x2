@@ -3,7 +3,7 @@ import unittest
 from threading import Event
 
 from malecns_lab.exhibit.agent import VisitorAgent
-from malecns_lab.exhibit.agent_drive import AgentDrive
+from malecns_lab.exhibit.agent_drive import AgentDrive, quarter_turn_rate
 from malecns_lab.exhibit.contract import MENU
 
 
@@ -63,3 +63,26 @@ class AgentMoves(unittest.TestCase):
         self.assertFalse(self.sample(j,100.1));self.assertTrue(j.end_input(100.8,dict(t=100.1,yaw_deg=0,request_id="test")))
         self.assertTrue(self.sample(j,106.1));j.disconnected.set()
         self.assertTrue(self.sample(j,100.3))
+
+    def test_cold_start_requires_a_fresh_prepared_ack_then_keeps_normal_watchdog(self):
+        j=self.job("right");j.prepare_required=True
+        self.assertFalse(j.end_input(102.2,None));self.assertIsNone(j.armed_at)
+        self.assertFalse(self.sample(j,102.4,gate="prepared"))
+        self.assertEqual(j.armed_at,102.4)
+        self.assertFalse(self.sample(j,102.55,-5))
+        self.assertTrue(j.end_input(103.3,None))
+        for f in (None,dict(t=104.6,request_id="test",gate="prepared",yaw_deg=0)):
+            j=self.job("right");j.prepare_required=True
+            self.assertTrue(j.end_input(104.6,f));self.assertIsNone(j.armed_at)
+        for fields in (dict(gate="drive"),dict(gate="prepared",request_id="previous"),dict(gate="prepared",t=100.)):
+            j=self.job("left");j.prepare_required=True
+            f=dict(request_id="test",gate="prepared",t=102.,yaw_deg=0);f.update(fields)
+            self.assertTrue(j.end_input(102.,f));self.assertIsNone(j.armed_at)
+
+    def test_quarter_turn_brakes_only_in_requested_direction_and_never_exceeds_stick(self):
+        import math
+        for cue,sign in (("left",1),("right",-1)):
+            rates=[quarter_turn_rate(cue,sign*.85,sign*math.radians(a)) for a in (0,65,84,95)]
+            self.assertEqual(rates[0],sign*.85)
+            self.assertTrue(all(0 < y*sign <= x*sign for x,y in zip(rates,rates[1:])))
+            self.assertEqual(quarter_turn_rate(cue,sign*.1,0),sign*.1)

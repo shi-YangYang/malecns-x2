@@ -46,7 +46,10 @@ def release(server, body):
 
 
 def stop(server, body):
-    return 200, {"request_id": server.app.stop()}
+    guard = server.autonomy
+    with guard.lock:
+        guard.close()
+        return 200, {"request_id": server.app.stop()}
 
 
 def resume(server, body):
@@ -64,3 +67,11 @@ def display_connect(server, body):
         raise ValueError("仅限展台连接，不接受动作参数")
     link = server.app.ensure_target()
     return 202, {"status": link["status"], "retry_after_ms": link["retry_after_ms"]}
+
+
+def operation_mode(server, body):
+    return 200, server.autonomy.switch(body)
+
+
+def operation_lease(server, body):
+    return 200, server.autonomy.lease(body)

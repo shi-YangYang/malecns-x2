@@ -23,7 +23,7 @@ from .face_catalog import FACES, LIBRARY
 from .media import MediaClient
 from .pc2_wire import LINK_WINDOW
 from .session_history import exit_receipt
-from .arena_view import layout, to_wire
+from .arena_view import layout, to_wire, sim_idle
 from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
 
 def load(path):
@@ -57,6 +57,7 @@ class LiveExhibit:
         self.pc2_client=Path(pc2_client).resolve() if pc2_client is not None else None
         if self.pc2_client and self.environment!="production": raise ValueError("无线 PC2 仅用于显式生产连接")
         self.media = MediaClient(self.pc2_client) if mode=="real" else None
+        self.free_round = None
         self.face_until=0.
         self.press_pc2=None
         self.rearm_generation=0
@@ -184,15 +185,17 @@ class LiveExhibit:
             self._reserve_face(cue, sid)
         return self._play_agent_face(cue, sid)
 
-    def _begin_agent_move(self, cue, origin, permit=None):
+    def _begin_agent_move(self, cue, origin, permit=None, *, autonomous=False):
         if cue not in PRESETS and cue not in AGENT_DIRECTIONS:
             raise Unavailable("未开放的动作")
         rid = uuid.uuid4().hex
         key = uuid.uuid4().hex if cue in AGENT_DIRECTIONS else None
+        if autonomous: self.free_round = rid  # Tag ownership before any worker or lease can start.
         self.submit(cue, rid, grip=key, origin=origin)
         self.spoken_round = (rid, permit) if permit else None
         if key:
-            self.agent_drive = AgentDrive(rid, key, cue, time.monotonic()+9., permit.disconnected if permit else None)
+            self.agent_drive = AgentDrive(rid, key, cue, time.monotonic()+9., permit.disconnected if permit else None,
+                                         prepare_required=self.mode=="dev" or autonomous)
             self._tick_agent_drive()
         return {"status":"requested", "request_id":rid}
 
@@ -212,10 +215,13 @@ class LiveExhibit:
                 return
         cur = self.state["current"]
         now = time.monotonic()
+        was_armed = job.armed_at is not None
         if (job.end_input(now, cur.get("feedback")) or
                 (renew and not self.renew_drive(job.rid, job.key, self.grip.seq+1))):
             self.release_drive(job.rid, job.key)
             self.agent_drive = None
+        elif job.prepare_required and not was_armed and job.armed_at is not None:
+            atomic(self.case/"agent-arm.json", dict(request_id=job.rid, t=now))
 
     def _play_agent_face(self, face, sid):
         result = self._play_reserved_face(face, sid)
@@ -677,10 +683,16 @@ class LiveExhibit:
                 decision=dict(schema="malecns.live-decision.v2",session=self.state["session"],request_id=rid,
                               decoded=decoded,intent=intent_for(decoded),**details,
                               graph_sha256=self.brain.graph_hash,created_mono=time.monotonic(),activity=trace)
+                if getattr(self, "free_round", None) == rid:
+                    if not self._free_body_idle(link):
+                        self._finish(rid,"not_started","机身尚未空闲，本次没有发送。",end="body_busy",stopped=False)
+                        return
+                    decision["autonomous"] = True
                 if self.agent_drive and self.agent_drive.rid == rid:
                     self._tick_agent_drive(renew=False)
                     if cancelled(): raise InterruptedError()
                     self.agent_drive.sent_at = time.monotonic()
+                    if self.agent_drive.prepare_required: decision["agent_prepare"] = True
                 if self.grip: decision["control"]="hold"
                 if self.mode=="real": decision["handset_generation"]=self.press_generation
                 if self.pc2_client: decision["pc2_session"]=self.press_pc2
@@ -780,6 +792,9 @@ class LiveExhibit:
                         or (self.pc2_client and done.get("pc2_session")!=self.press_pc2)):
                     raise RuntimeError("真机回执场次不匹配")
                 phase=done["phase"]
+                if (getattr(self,"free_round",None)==rid and decoded in PRESETS and phase=="completed"
+                        and done.get("end")=="preset_played" and done.get("stopped") is False):
+                    self._finish(rid,phase,done["message"],end="preset_played",stopped=False);return
                 if phase=="neutral":
                     self._neutral_result(rid,done)
                     return
@@ -800,11 +815,16 @@ class LiveExhibit:
                     return
                 if phase in ("released","accepted","not_started"):
                     finish=done.get("end")
+                    if (getattr(self,"free_round",None)==rid and phase=="not_started"
+                            and finish=="body_busy" and done.get("stopped") is False):
+                        self._finish(rid,phase,done["message"],end=finish,stopped=False);return
                     allowed=({"released":{"release"},"not_started":{"no_gait"}} if decoded in DIRECTIONS else
                              {"accepted":{"preset_accepted"},"not_started":{"preset_rejected"}} if decoded in PRESETS else {})
                     if (self.environment!="production" or finish not in allowed.get(phase,()) or done.get("stopped") is not False
                             or (phase=="released" and (not self.grip or self.grip.ended!="release"))):
                         raise RuntimeError("动作指令回执不匹配")
+                    if phase=="released" and getattr(self,"free_round",None)==rid and done.get("measured") is not True:
+                        self._finish(rid,"not_started","未观测到所请求方向的移动。",end="no_gait",stopped=False);return
                     self._finish(rid,phase,done["message"],end=finish,stopped=False,
                                  **({"measured":done.get("measured") is True} if phase=="released" else {}))
                     return
@@ -816,6 +836,8 @@ class LiveExhibit:
                 return
             if (not done["started"] and self.grip and not self.stop_flag.is_set()
                     and done.get("drive_end") in ("release","expired")):
+                if getattr(self,"free_round",None)==rid:
+                    self._finish(rid,"not_started","本次没有起步。",end="no_gait",stopped=False);return
                 self._finish(rid,"cancelled","按住已结束，未发送运动指令。",end=done["drive_end"]); return
             if not done["started"] and self.stop_flag.is_set():
                 self._finish(rid,"cancelled","这次动作在发出前已停止。"); return
@@ -857,6 +879,19 @@ class LiveExhibit:
             self._neutral_result(rid,body);return
         if (end=="release" and body.get("input_released") is True and done["exit_code"]==0 and not body["failure"]
                 and body["request_id"]==rid and self.grip and self.grip.ended=="release"):
+            if getattr(self,"free_round",None)==rid:
+                rows=body["actions"]
+                if not body["sent_motion"] or len(rows)!=1:
+                    self._finish(rid,"not_started","本次未确认起步。",end="no_gait",stopped=False);return
+                row,=rows
+                f,angle=row["forward_m"],math.degrees(row["yaw_rad"])
+                if row["skill"]!=BASE[key]["skill"] or not all(map(math.isfinite,(f,angle))):
+                    raise RuntimeError("无效的本轮移动记录")
+                signed={"forward":f,"backward":-f,"left":angle,"right":-angle}[key]
+                if signed <= (.015 if key in ("forward","backward") else 2.):
+                    self._finish(rid,"not_started","未观测到所请求方向的移动。",end="no_gait",stopped=False);return
+                self._finish(rid,"released","已观测到本次移动，方向输入已结束。",end=end,
+                             measured=True,forward_m=f,yaw_deg=angle,stopped=False);return
             self._finish(rid,"released","方向输入已结束。",end=end,stopped=False);return
         if (done["exit_code"]!=0 or body["failure"] or end not in ("release","expired",HEADING_GUARD,stall_reason(key))
                 or body.get("request_id")!=rid or (body["sent_motion"] and not body["final_stop"])):
@@ -868,6 +903,8 @@ class LiveExhibit:
         if end in (TURN_STALLED,LINEAR_STALLED) and (not done.get("started") or not body["sent_motion"]):
             raise RuntimeError("缺少本次方向收步的运动记录")
         if not body["sent_motion"]:
+            if getattr(self,"free_round",None)==rid:
+                self._finish(rid,"not_started","本次没有发出运动指令。",end="no_gait",stopped=False);return
             self._finish(rid,"cancelled","没有发出运动指令。",end=end); return
         row,=body["actions"]
         if row["skill"]!=BASE[key]["skill"] or row["stopped"] is not True:
@@ -916,9 +953,17 @@ class LiveExhibit:
             raise RuntimeError("预设未确认："+str(body.get("failure") or "回执不匹配"))
         if body["outcome"]=="arena_boundary" and body["sent_at"] is None and not body["ack"]:
             self._finish(rid,"not_started",body["arena_message"],end="arena_boundary",stopped=False);return
+        if body["outcome"]=="body_busy" and getattr(self,"free_round",None)==rid and body["sent_at"] is None and not body["ack"]:
+            self._finish(rid,"not_started","机身尚未空闲，本次没有发送。",end="body_busy",stopped=False);return
         if body["outcome"]=="not_sent" and self.stop_flag.is_set() and body["sent_at"] is None:
             self._finish(rid,"cancelled","已停止。本次预设没有发出。");return
         ack=body["ack"]
+        if (body["outcome"]=="played" and getattr(self,"free_round",None)==rid and ack
+                and ack.get("request_id")==rid and (ack["code"],ack["state"])==(0,400)
+                and body.get("playing_at") is not None and body.get("idle_at") is not None
+                and body["sent_at"] <= body["playing_at"] < body["idle_at"]
+                and body.get("final_player") and body["final_player"][1]==0):
+            self._finish(rid,"completed","本次动作已播放完毕。",end="preset_played",stopped=False);return
         if body["outcome"] in ("accepted","rejected") and ack and ack.get("request_id")==rid:
             if body["outcome"]=="accepted" and (ack["code"],ack["state"])==(0,400):
                 self._finish(rid,"accepted","运控已接受本次动作。",end="preset_accepted",stopped=False);return
@@ -946,6 +991,16 @@ class LiveExhibit:
             self._refresh_robot_status()
         cur=self.state["current"]
         if cur.get("input_cause"): metrics["input_cause"]=cur["input_cause"]
+        if rid==getattr(self,"free_round",None):
+            reason=cur.get("operation_exit")
+            if reason: metrics["operation_exit"]=reason
+            if metrics.get("end")=="arena_boundary":
+                message="已到活动区边界，本次自主指令已结束。"
+            elif reason and phase in ("cancelled","stopped","not_started") and metrics.get("end") in (None,"expired","release"):
+                # Record *why* an autonomous request ended, without inventing a stop
+                # acknowledgement or relabeling an interrupted action as completed.
+                message=("已交还人工，本次自主指令已结束。" if reason=="manual" else
+                         "自主授权已收回，本次指令已结束。")
         cur.update(phase=phase,result=dict(message=message,**metrics))
         self._event("terminal",rid,phase=phase,message=message,**metrics)
         # Visitors hear the outcome, not a ROS error, an identifier or joint diagnostics.
@@ -953,7 +1008,8 @@ class LiveExhibit:
         key=cur.get("decoded")
         if metrics.get("end")=="link_lost": line="无线连接断了，没有收到机器人最后的回执。"
         elif metrics.get("receipt_recovered") and metrics.get("stopped"): line="机器人已回报停稳。连接恢复后可以重新点选。"
-        elif metrics.get("end")=="arena_boundary" or phase in ("accepted","released","not_started"): line=message
+        elif (metrics.get("end")=="arena_boundary" or phase in ("accepted","released","not_started")
+              or metrics.get("operation_exit") and phase in ("cancelled","stopped") and metrics.get("end") in (None,"expired","release")): line=message
         elif phase=="neutral": line="方向键回中了。"
         elif self.mode=="real" and phase=="completed" and key in DIRECTIONS:
             line="收到运动反馈，松手后机器人停稳了。"
@@ -1038,6 +1094,14 @@ class LiveExhibit:
             return {"status":"accepted","speech_accepted":isinstance(receipt,dict) and receipt.get("speech_accepted") is True}
         finally:
             with self.cv: self.face_until=time.monotonic()+3.
+
+    def _free_body_idle(self, link):
+        if self.mode == "real":
+            return link.get("free_body_idle") is True
+        try:
+            return sim_idle(load(self.simroot/"arena-view.json"), self.state["session"], time.time())
+        except (OSError, TypeError, ValueError):
+            return False
 
     def arena_frame(self, sid):
         # A read cannot start a session, extend its idle life, or renew an input.

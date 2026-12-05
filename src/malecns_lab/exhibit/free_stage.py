@@ -1,0 +1,88 @@
+"""Adapter to the existing round/lease/face APIs. The model never sees device handles."""
+import math
+from .agent_drive import DIRECTIONS
+from .arena import HALF_EXTENTS, BODY_RADIUS, PRESET_RADIUS
+from .contract import PRESETS
+from .face_catalog import FACES
+from .live import Unavailable
+
+
+def in_room(pose, cue):
+    if not isinstance(pose, dict) or not 0 < pose.get("ttl_ms", 0) <= 950:
+        return False
+    x, y, yaw = (pose.get(k) for k in ("forward_m","left_m","yaw_deg"))
+    if not all(type(n) in (int, float) and math.isfinite(n) for n in (x,y,yaw)):
+        return False
+    radius = PRESET_RADIUS if cue in PRESETS else BODY_RADIUS
+    # Check current footprint and look ahead before offering a translation.
+    # The receiver independently reserves speed-dependent braking distance each SDK tick.
+    # A two-second walk in the reference simulator exceeded .75 m forward; reserve
+    # some coasting and allow for heading error before offering a full fixed-duration step.
+    # This is a conservative menu preview, not a distance promise or a receiver override.
+    step = {"forward":1., "backward":-.70}.get(cue, 0)
+    a = math.radians(yaw)
+    drift = abs(step)*2*math.sin(math.radians(12)/2)
+    return all(max(abs(n), abs(n+v*step)+drift)+radius+.1 < half
+               for n,v,half in zip((x,y),(math.cos(a),math.sin(a)),HALF_EXTENTS))
+
+
+class FreeStage:
+    def __init__(self, app):
+        self.app = app
+
+    def view(self):
+        a = self.app
+        with a.cv:
+            link = a._robot_frame() if a.mode == "real" else {}
+            sid = a.state["session"]
+            stamp = (sid, link.get("handset_generation"), link.get("pc2_session"))
+            pose = a.arena_frame(sid)["pose"]
+            live = bool(sid and not a.state["halted"] and not a.closing.is_set() and a.proc and a.proc.poll() is None
+                        and a.simroot and not (a.simroot/"shutdown").exists() and
+                        (bool(link and (link["ready"] or a.active)) if a.mode == "real" else a.state["sim"] == "ready"))
+            quiet = bool(live and a._available(link) and not (a.active or a.change or a.state.get("face_busy"))
+                         and a._free_body_idle(link))
+            cur = a.state.get("current") or {}
+            result = cur.get("result") or {}
+            receipt = None
+            if result and cur.get("id") and cur["id"]==getattr(a,"free_round",None):
+                receipt = dict(id=cur["id"],cue=cur.get("decoded"),phase=cur["phase"])
+                for key in ("end","stopped","measured","forward_m","yaw_deg","operation_exit"):
+                    if result.get(key) is not None: receipt[key] = result[key]
+            allowed = {r["key"] for r in a.state["catalog"]}
+            return dict(stamp=stamp, live=live, pose=pose, idle=quiet, phase=cur.get("phase"),body_result=receipt,
+                        moves=sorted(k for k in DIRECTIONS & allowed if in_room(pose,k)),
+                        gestures={k:r["label"] for k,r in PRESETS.items() if k in allowed and in_room(pose,k)
+                                  and (a.mode!="real" or link.get("presets_ready") is True)}, faces=FACES)
+
+    def start(self, stamp, name, key):
+        a = self.app
+        with a.cv:
+            v = self.view()
+            if not (v["idle"] and stamp == v["stamp"] and in_room(v["pose"],key)
+                    and key in v[{"move":"moves","gesture":"gestures","expression":"faces"}[name]]
+                    and a._suggestion_key(key) == stamp):
+                raise Unavailable("场地或执行端状态已变，未执行")
+            if name != "expression":
+                result = a._begin_agent_move(key, stamp, autonomous=True)
+                return result["request_id"]
+            a._reserve_face(key, stamp[0])
+        a._play_agent_face(key, stamp[0])
+        return None
+
+    def touch_gate(self, stamp, owner, block):
+        a = self.app
+        return a.mode != "real" or a.media.request(stamp[0],"touch_gate",owner=owner,block=block) is True
+
+    def revoke(self, reason=None):
+        a = self.app
+        with a.cv:
+            if a.active and a.active == getattr(a, "free_round", None):
+                cur = a.state.get("current") or {}
+                if cur.get("id")==a.active and reason in ("manual","reclaimed"):
+                    cur["operation_exit"] = reason
+                if a.grip: a._end_drive("expired")
+                a.stop_flag.set()
+                if a.case: (a.case/a.stop_marker).touch()
+                a.cv.notify_all()
+            a._forget_suggestion()

@@ -72,6 +72,7 @@ def main():
         import sys
         sys.path.insert(0, "/")
         from exhibit.arena import ArenaBlocked, ArenaBoundary, PlanarVelocity, check_motion, sim_origin, sim_pose
+        from exhibit.agent_drive import fresh_arm, quarter_turn_rate
         from exhibit.contract import BASE, read_decision
         from exhibit.drive import CHORDS, DIRECTIONS, HEADING_GUARD, SWITCH_WINDOW, RenewedVelocity, SimPermit, stall_reason, straight_steering, switch_ticket
         from exhibit.joystick import BodyTravel, DriveStick, speed_bounds
@@ -130,7 +131,7 @@ def main():
             try:
                 if not o or value[1]!=0: raise ArenaBlocked("没有可用的活动区定位")
                 v,w=check_motion(launch_origin,sim_pose(o.position,o.quaternion),math.hypot(*o.linear[:2]),
-                                 o.angular[2],time.monotonic()-o.received,velocity_xy,forward=value[0],turn=value[2],
+                                 o.angular[2],time.monotonic()-o.received,velocity_xy,forward=value[0],turn=value[2],autonomous=decision.get("autonomous") is True,
                                  extended=(time.monotonic()<preset_until or not speed_frame or
                                            speed_frame[1].motion_status.player_state.value!=0))
                 value=(v,0.,w)
@@ -211,6 +212,8 @@ def main():
                                          path.distance if stick.arc else f, angle, trim)
                 if target is None:
                     raise EndGrip(stall_reason(decision["decoded"]))
+                if decision.get("agent_prepare") is True and decision["decoded"] in ("left","right"):
+                    target=(target[0],target[1],quarter_turn_rate(decision["decoded"],target[2],angle))
                 core.target = target
         result = core.tick()
         o = core.odom
@@ -224,6 +227,9 @@ def main():
                 snap = dict(request_id=args.request, t=tic, forward_m=dx*math.cos(h)+dy*math.sin(h),
                             yaw_deg=math.degrees(total_turn if permit else angle_delta(yaw(o.quaternion), h)), state=core.state,
                             v_m_s=math.hypot(*o.linear[:2]), yaw_rate=o.angular[2])
+                if permit and decision.get("agent_prepare") is True:
+                    snap["gate"] = ("drive" if core.state=="FORWARD" and core.mc
+                                    and core.mc.mode=="LOCOMOTION_DEFAULT" and sent_motion else "drive_start")
                 if path: snap["body_forward_m"] = path.distance
                 if trip_yaw is not None:
                     snap.update(drive_end=HEADING_GUARD, trip_yaw_rad=trip_yaw)
@@ -262,6 +268,8 @@ def main():
                 speed_frame[1].motion_status.player_state.value==0)
 
     def admit():
+        if decision and decision.get("autonomous") is True:
+            return bool(standing() and speed_frame and speed_frame[1].motion_status.player_state.value==0)
         if standing(): return True
         if (permit and permit.read() and registration.get("panel_commands") is True
                 and core.ready_reason(allow_empty_source=True) is None and core.mc.mode=="STAND_DEFAULT"):
@@ -309,6 +317,32 @@ def main():
             start = time.monotonic()
             if decision is not None and (start-decision["created_mono"] > 5 or (root/"sim-stop").exists()):
                 raise InterruptedError("Motion admission expired or stopped")
+            if permit and (decision.get("agent_prepare") is True or decision.get("autonomous") is True):
+                # ROS discovery may take seconds. Until the host sees real, fresh
+                # request-specific HAL + MC feedback, this worker can emit only zero.
+                last_ready = -math.inf
+                grant = root/"agent-arm.json"
+                while True:
+                    tick()
+                    now = time.monotonic()
+                    if now-decision["created_mono"] >= 4.8:
+                        raise EndGrip("expired")
+                    if not admit() or not core.odom or not core.mc or now-min(core.odom.received,core.mc.received) >= .2:
+                        continue
+                    if grant.is_file():
+                        response=json.loads(grant.read_text())
+                        # The host may create the grant after the preceding tick. Sample
+                        # age after reading it, not before checking the filesystem.
+                        checked=time.monotonic()
+                        if (checked-decision["created_mono"] >= 4.8
+                                or not fresh_arm(response,args.request,checked) or not permit.read()):
+                            raise EndGrip("expired")
+                        break
+                    if now-last_ready >= .095:
+                        sample=dict(request_id=args.request,t=now,gate="prepared",forward_m=0.,yaw_deg=0.)
+                        (root/"feedback.tmp").write_text(json.dumps(sample,allow_nan=False))
+                        (root/"feedback.tmp").replace(root/"feedback.json")
+                        last_ready=now
             xy, heading = core.odom.position[:2], yaw(core.odom.quaternion)
             origin = (*xy, heading)
             if permit: last_yaw = heading

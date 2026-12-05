@@ -34,6 +34,16 @@ def send(root, rid):
     try:
         origin=sim_origin(start)
         latest=None
+        autonomous=d.get("autonomous") is True
+        def player_idle():
+            # The legacy Set ABI does not define McCommonState. The native ABI
+            # observer supplies only a short-lived, per-request measurement.
+            try:
+                frame=read(case/"free-player.json")
+                return (frame["request_id"]==rid and frame["idle"] is True
+                        and 0 <= time.monotonic()-frame["t"] < .2)
+            except (OSError,ValueError,TypeError,KeyError):
+                return False
         def position(msg):
             nonlocal latest
             p,q=msg.pose.pose.position,msg.pose.pose.orientation
@@ -62,7 +72,9 @@ def send(root, rid):
             atomic(case/(prefix+"-ack.json"), ack)
             require(ack["code"] == 0 and ack["state"] == 400, "MC rejected " + prefix + ": " + str(ack))
         while not stop():
-            if latest and client.service_is_ready() and (case/"authorize-set").is_file(): break
+            if latest and (not autonomous or player_idle()) and client.service_is_ready() and (case/"authorize-set").is_file(): break
+            if autonomous and time.monotonic()-d["created_mono"] >= 4.8:
+                atomic(case/"busy-refusal.json",dict(request_id=rid));return
             require(time.monotonic() - d["created_mono"] < 5, "Preset admission expired")
             rclpy.spin_once(node, timeout_sec=.01)
         if stop(): return
@@ -70,10 +82,14 @@ def send(root, rid):
         if stop(): return
         try:
             tic,xy,q,speed,turn=latest
-            check_motion(origin,sim_pose(xy,q),speed,turn,time.monotonic()-tic,preset=p)
+            check_motion(origin,sim_pose(xy,q),speed,turn,time.monotonic()-tic,preset=p,autonomous=d.get("autonomous") is True)
         except ArenaBlocked as exc:
             atomic(case/"arena-refusal.json",dict(request_id=rid,message=str(exc)))
             return
+        if autonomous and (not player_idle() or speed>=.035 or abs(turn)>=.055):
+            atomic(case/"busy-refusal.json",dict(request_id=rid))
+            return
+        if stop(): return
         atomic(root/"arena-preset.json",dict(until=time.monotonic()+2+p["duration_ms"]/1000))
         call(False)
         until = time.monotonic() + 25

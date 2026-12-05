@@ -112,7 +112,7 @@ def run(root):
                 require(re.fullmatch("[0-9a-f]{32}",rid) and envelope["session"]==reg["session_id"],"Invalid command envelope")
                 case=root/"requests"/rid; decision=read(case/"decision.json")
                 if (case/"sim-stop").exists() or not 0 <= time.monotonic()-decision["created_mono"] < 5:
-                    atomic(case/"done.json",dict(request_id=rid,started=False,exit_code=None)); continue
+                    atomic(case/"done.json",dict(request_id=rid,started=False,exit_code=None,drive_end="expired")); continue
                 decision,case=read_decision(root,rid)
                 grip=SimPermit(case,rid) if decision["decoded"] in DIRECTIONS else None
                 if grip and not grip.read():

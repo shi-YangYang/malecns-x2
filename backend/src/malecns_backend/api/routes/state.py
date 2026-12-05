@@ -3,7 +3,11 @@ import json
 
 
 def screen_snapshot(server):
-    state = server.app.snapshot()
+    if guard := getattr(server, "autonomy", None):
+        with guard.lock:
+            state = {**server.app.snapshot(), "operation":guard.state()}
+    else:
+        state = server.app.snapshot()
     if getattr(server, "voice", None) and server.app.mode == "dev":
         return {**state, "voice_preview": True}
     return state

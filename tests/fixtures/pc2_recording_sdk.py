@@ -39,6 +39,7 @@ class RecordingSDK(PhysicalFeedback):
         self.registered=False;self.v=self.w=self.x=self.yaw=0.
         self.owner="";self.manual=False;self.root=root;self.last=time.monotonic()
         self.row=None;self.play_until=self.gait_until=0.
+        self.preset_until=0.  # This fixture boots an idle player, with no earlier preset.
         self.record("boot")
 
     def record(self,kind,**data):

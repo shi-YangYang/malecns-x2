@@ -87,7 +87,7 @@ class PlanarVelocity:
         return tuple((a-b)/dt for a,b in zip(xy,trail[0][1])) if dt >= .075 else None
 
 
-def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forward=0., turn=0., preset=None, extended=False):
+def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forward=0., turn=0., preset=None, extended=False, autonomous=False):
     """Return the effective stick. Reserve a lost SDK lease and braking before the bounded outer edge."""
     pos, heading = relative(origin, pose)
     if (not all(type(v) in (float,int) and math.isfinite(v) for v in (speed,yaw_rate,age,forward,turn))
@@ -105,18 +105,21 @@ def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forwar
         # Do not discard a larger native speed or infer no drift from noisy differences.
         uncertainty=max(0.,speed-ground)+.06
         speed=max(speed,ground)
+    def limits(radius):
+        # Autonomous rounds keep the entire conservative body/arm envelope inside the marks.
+        return tuple(mark-radius-.10 for mark in HALF_EXTENTS) if autonomous else centre_limits(radius)
     if preset is not None:
         area,motion=preset["area"],preset["motion"]
         if not (area in (1,2,3) and motion in UPPER_ARM or area == 11 and motion in STANDING_PRESETS):
             raise ArenaBlocked("此动作的活动范围尚未核定")
         reserve=speed*(age+REACTION+SOURCE_LEASE)+speed*speed/(2*BRAKE_DECEL)
-        if any(abs(c)+reserve >= h for c,h in zip(pos,centre_limits(PRESET_RADIUS))):
+        if any(abs(c)+reserve >= h for c,h in zip(pos,limits(PRESET_RADIUS))):
             raise ArenaBoundary("靠近活动区边界，未留足动作空间")
         return 0.,0.
 
     faces=[]
     near_directions=[]
-    for i,(c,h,cap) in enumerate(zip(pos,heading,centre_limits(PRESET_RADIUS if extended else BODY_RADIUS))):
+    for i,(c,h,cap) in enumerate(zip(pos,heading,limits(PRESET_RADIUS if extended else BODY_RADIUS))):
         # Once beyond the hard centre envelope, do not authorize more motion on odometry alone.
         if abs(c)>cap:
             raise ArenaBoundary("已到活动区边界，请松开方向键")

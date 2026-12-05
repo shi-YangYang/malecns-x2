@@ -5,6 +5,15 @@ from .arena import HALF_EXTENTS, SITE_HALF_EXTENTS, centre_limits, relative, sim
 
 # The map is an odometry display, not the higher frequency motion guard.
 DISPLAY_TTL = .95
+BODY_TTL = .45
+
+
+def sim_idle(frame, sid, now):
+    """A fresh idle MC player *and* a fresh quiet HAL body, in this simulator session."""
+    if not isinstance(frame, dict) or not sid or frame.get("session") != sid:
+        return False
+    until = frame.get("body_idle_until")
+    return _number(until) and 0 < until-now <= BODY_TTL+.000001
 
 
 def layout():

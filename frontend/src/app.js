@@ -1,4 +1,5 @@
 import { mountKioskGestures } from './shared/kiosk-gestures.js';
+import { bindOperationMode } from './components/control/operation-mode.js';
 import { mountProjection } from './components/display/projection.js';
 import { mountLocale } from './shared/locale.js';
 import { $, show, text } from './shared/dom.js';
@@ -33,6 +34,7 @@ mountCredits();
 message.mount();
 const client = createExhibitClient();
 const { post } = client;
+const syncOperation=bindOperationMode(client);
 const menu = createActionMenu();
 const { label, kind } = menu;
 const feed = createActivityFeed(
@@ -52,7 +54,7 @@ const linkRoute = $('baseActions') ? 'connect' : !wall && $('agentForm') ? 'agen
 const connector = linkRoute && panelConnection(
     () => post(linkRoute),
     () =>
-      state?.environment === 'production' &&
+      state?.operation?.mode !== 'free' && state?.environment === 'production' &&
       connected &&
       !document.hidden &&
       state?.brain === 'ready' &&
@@ -180,13 +182,15 @@ function adoptSnapshot(s) {
 }
 function render() {
   if (!state) return;
+  syncOperation(state.operation,connected);
+  const free=state.operation?.mode==='free';
   menu.sync(state);
   const cur = state.current,
     ready = state.target_status === 'ready' && state.brain === 'ready',
     pending = busy();
   const active = connected && !state.halted && interruptible.has(cur?.phase);
   if (submission && submission.session !== state.session) submission = null;
-  const unavailable = !connected || !ready || state.halted,
+  const unavailable = free || !connected || !ready || state.halted,
     faceLocked = state.face_busy || cockpit?.pending,
     locked = !!submission || pending || faceLocked;
   if (padOwner && (unavailable || padOwner.session !== state.session)) {
@@ -207,9 +211,9 @@ function render() {
   document.body.dataset.phase = cur?.phase ?? 'idle';
   if ($('atlas'))
     document.body.toggleAttribute('data-atlas-idle', connected && state.brain === 'ready' && !pending);
-  cockpit?.sync(state, connected, locks.face);
+  cockpit?.sync(state, connected, locks.face||free);
   connector?.sync(ready);
-  agentChat?.sync(connected);
+  agentChat?.sync(connected && !free);
   approval?.sync(state, !unavailable && !locked);
 }
 function apply(ev) {
