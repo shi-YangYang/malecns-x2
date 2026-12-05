@@ -30,7 +30,6 @@ export function mountProjection({wall,atlas,client,feed,setLanguage}) {
     chat.addEventListener('scroll',scrolled,{passive:true,signal:stop.signal});
     let current=null,departing=false,superseded=false;
     async function publish(){
-      if(document.body.hasAttribute('data-autonomous'))return;
       if(!writer){
         const res=await client.project({open:true},stop.signal);if(!res.ok)throw Error();
         const init=await res.json();writer=init.writer;
@@ -62,14 +61,10 @@ export function mountProjection({wall,atlas,client,feed,setLanguage}) {
       finally{current=null;}
       if(!departing&&!superseded)later(sample,delay);
     }
-    document.querySelector('.screen-nav[href="/control"]').addEventListener('click',async e=>{
-      if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;
-      e.preventDefault();if(departing)return;
-      departing=true;clearTimeout(timer);const url=e.currentTarget.href;
-      // Flush a rapid last rotation/Back before navigating, but never trap a visitor offline.
-      const flush=async()=>{await current;if(!superseded&&!stop.signal.aborted)await publish();};
-      try{await Promise.race([flush(),new Promise(done=>setTimeout(done,350))]);}
-      catch{}if(!stop.signal.aborted)location.assign(url);
+    window.addEventListener('exhibit:before-navigate',e=>{
+      departing=true;clearTimeout(timer);
+      // Flush a visitor's last rotation before the shared transition changes pages.
+      e.detail.waitUntil((async()=>{await current;if(!superseded&&!stop.signal.aborted)await publish();})());
     },{signal:stop.signal});
     sample();
   }else{

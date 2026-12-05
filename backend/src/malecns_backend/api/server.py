@@ -86,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
             return read(self, parse_qs(url.query))
         return self.server.assets.serve(self, url.path)
 
-    def chat_stream(self, command, body):
+    def chat_stream(self, command, body, **scope):
         # One fetch per visitor question; never broadcast via the shared motion SSE.
         self.close_connection = True
         self.send_response(200)
@@ -118,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             try:
-                _, answer = command.handle(self.server, body, emit=emit)
+                _, answer = command.handle(self.server, body, emit=emit, **scope)
             except sqlite3.Error:
                 emit("error", code="chat_error")
             except TurnFailure as exc:
@@ -157,15 +157,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404, {"error": "未找到"})
             # Atomic admission spans asynchronous model work and effects, not just validation of the packet.
             free = self.server.autonomy
-            passive = self.path in ("/api/operation-mode", "/api/operation-lease", "/api/agent/history",
+            mic = self.path == "/api/agent/voice"
+            passive = self.path in ("/api/operation-mode", "/api/operation-lease", "/api/agent/operation-lease", "/api/agent/history",
                                     "/api/agent/follow", "/api/stop", "/api/release") or (
-                self.path == "/api/agent/voice" and body.get("op") in ("status","cancel","stop"))
-            guard = nullcontext() if passive else free.manual(
-                self.headers.get("X-Operation-Revision"), body_effect=self.path in ("/api/cue","/api/press","/api/renew","/api/face","/api/agent/accept","/api/agent/voice","/api/agent/chat"))
-            with guard:
+                mic and body.get("op") in ("status","cancel","stop"))
+            guard = nullcontext() if passive else free.admission(
+                self.headers.get("X-Operation-Revision"),
+                visitor=chat or mic or self.path in ("/api/agent/reset", "/api/projection"),
+                priority=chat or (mic and body.get("op") == "prepare"),
+                body_effect=self.path in ("/api/cue","/api/press","/api/renew","/api/face","/api/agent/accept","/api/agent/voice","/api/agent/chat"))
+            with guard as read_only:
+                scope = {"admitted_read_only":read_only} if chat else {"read_only":True} if mic and read_only else {}
                 if (chat or self.path == "/api/agent/follow") and "application/x-ndjson" in self.headers.get("Accept", "").split(","):
-                    return self.chat_stream(command, body)
-                code, data = command.handle(self.server, body)
+                    return self.chat_stream(command, body, **scope)
+                code, data = command.handle(self.server, body, **scope)
             return self.reply(code, data)
         except sqlite3.Error:
             return self.reply(503, {"error": "聊天记录暂时不可用，请稍后重试"})

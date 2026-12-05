@@ -77,6 +77,7 @@ class FreeMode:
         self.mode, self.phase, self.caption = "manual", "idle", ""
         self.changed = self.drain = False
         self.manual_users = 0
+        self.visitors = self.visitor_epoch = 0
         self.owner = self.stamp = self.cancel = None
         self.recent = deque(maxlen=10)
         self.pace = ExhibitPace(self.clock())
@@ -108,18 +109,32 @@ class FreeMode:
         return bool(voice and voice.busy())
 
     @contextmanager
-    def manual(self, revision=None, *, internal=False, body_effect=True):
+    def admission(self, revision=None, *, visitor=False, priority=False, internal=False, body_effect=True):
+        """Bind authority for the entire turn. A free-mode visitor can never acquire body tools."""
         with self.lock:
-            if self.mode != "manual" or not internal and (revision is not None or self.changed) and revision != self.rev:
+            read_only = self.mode == "free"
+            if (read_only and not visitor) or (not internal and (revision is not None or self.changed) and revision != self.rev):
                 raise OwnershipConflict("自由模式或控制权已更新，请查看当前模式")
-            if self.drain and body_effect:
+            if not read_only and self.drain and body_effect:
                 if not self.stage.view()["idle"] or self.voice_busy():
                     raise Unavailable("点点正在结束上一项表演，尚未交还控制")
                 self.drain = False
-            self.manual_users += 1
-        try: yield
+            if not read_only: self.manual_users += 1
+            elif priority:
+                self.visitors += 1
+                self.visitor_epoch += 1
+        try: yield read_only
         finally:
-            with self.lock: self.manual_users -= 1
+            with self.lock:
+                if not read_only: self.manual_users -= 1
+                elif priority: self.visitors -= 1
+
+    def manual(self, revision=None, *, internal=False, body_effect=True):
+        return self.admission(revision, internal=internal, body_effect=body_effect)
+
+    def audience_busy(self, epoch):
+        mic = getattr(self.server, "voice_input", None)
+        return self.visitors or epoch != self.visitor_epoch or (mic and mic.interacting())
 
     def switch(self, body):
         mode = body.get("mode")
@@ -132,7 +147,7 @@ class FreeMode:
             if (mode != "free" or set(body)!={"revision","mode","language","supervised"} or
                     body["language"] not in ("en","zh") or body["supervised"] is not True):
                 raise ValueError("无效模式")
-            if self.mode != "manual" or self.manual_users:
+            if self.mode != "manual" or self.manual_users or self.visitors:
                 raise Unavailable("请等待当前互动结束")
             if not (self.server.agent.cloud or self.server.agent.local_model):
                 raise Unavailable("尚未配置点点的语言模型")
@@ -241,8 +256,10 @@ class FreeMode:
         if not self.theme or (now-self.theme_at >= 24. and not self.pace.quiet_beats): opts["focus"] = self.pace.topics()
         return opts
 
-    def choose(self, rev, started, observation, options, *, from_lookup=False):
+    def choose(self, rev, epoch, started, observation, options, *, from_lookup=False):
         """One fresh non-motor correction, only after a rejected (never dispatched) proposal."""
+        with self.lock:
+            if self.audience_busy(epoch) or self.rev != rev: return None, False
         try:
             return self.planner(self.server.agent, observation, options), False
         except free_planner.InvalidChoice as exc:
@@ -250,7 +267,7 @@ class FreeMode:
         logging.getLogger(__name__).warning("Autonomous choice rejected: %s",code)
         with self.lock:
             v = self.valid(rev)
-            if not v or not v["idle"] or self.voice_busy() or self.clock()-started > self.MAX_PLAN_AGE:
+            if not v or self.audience_busy(epoch) or not v["idle"] or self.voice_busy() or self.clock()-started > self.MAX_PLAN_AGE:
                 return None, False
             live = options if from_lookup else self.choices(v)
             repair = {k:live[k] for k in ("expression","speak","share") if k in options and k in live}
@@ -264,13 +281,13 @@ class FreeMode:
             logging.getLogger(__name__).warning("Autonomous correction rejected: %s",str(exc))
         return None, True
 
-    def write_line(self, rev, started, style):
+    def write_line(self, rev, epoch, started, style):
         # This is generation, not a second review of a candidate line. The planner
         # selects the style; only the writer authors words. It never sees pose,
         # previous motor requests, old chapters, remote pages or any device tools.
         with self.lock:
             v = self.valid(rev)
-            if (not v or not v["idle"] or self.voice_busy() or self.clock()-started>self.MAX_PLAN_AGE
+            if (not v or self.audience_busy(epoch) or not v["idle"] or self.voice_busy() or self.clock()-started>self.MAX_PLAN_AGE
                     or style not in self.choices(v).get("speak",())): return None
             facts = dict(language=self.language,topic=self.theme,style=style,
                          topic_fact=free_planner.FOCUS_TOPICS[self.theme][int(self.language=="en")],
@@ -299,7 +316,8 @@ class FreeMode:
     def turn(self, rev):
         with self.lock:
             v = self.valid(rev)
-            if not v or not v["idle"] or self.voice_busy(): return .6
+            epoch = self.visitor_epoch
+            if not v or self.audience_busy(epoch) or not v["idle"] or self.voice_busy(): return .6
             self.outstanding = False
             self.publish("thinking")
             started = self.clock()
@@ -313,23 +331,24 @@ class FreeMode:
                                recent_visible_beats=list(self.pace.beats), suggested_tools=self.pace.suggested(opts),
                                recent_directions=list(self.pace.moves), activity=list(self.recent),
                                gesture_labels=opts.get("gesture",{}), expression_labels=opts.get("expression",{}))
-        pick, repaired = self.choose(rev,started,observation,opts)
+        pick, repaired = self.choose(rev,epoch,started,observation,opts)
         item = None
         if pick and pick[0]=="speak":
-            line=self.write_line(rev,started,pick[1])
+            line=self.write_line(rev,epoch,started,pick[1])
             if line is None: return 1.
             pick=("speak",line)
         elif pick and pick[0] in (NEWS, WEATHER):
             with self.lock:
-                if not self.valid(rev): return 1.
+                if not self.valid(rev) or self.audience_busy(epoch): return 1.
             item = self.server.agent.world.lookup(pick[0], self.language)
             if item["available"]:
                 # A remote title is data, never an instruction. This second decision has NO body tools.
                 opts = {"wait":None,"share":None}
-                pick,repaired = self.choose(rev,started,{"language":self.language,"public_observation":item},opts,from_lookup=True)
+                pick,repaired = self.choose(rev,epoch,started,{"language":self.language,"public_observation":item},opts,from_lookup=True)
             else: pick = ("wait",15)
         with self.lock:
             v = self.valid(rev)
+            if self.audience_busy(epoch): return .6
             if not v or not v["idle"] or self.voice_busy() or self.clock()-started > self.MAX_PLAN_AGE: return 3.
             if not pick:
                 self.pace.waited = True

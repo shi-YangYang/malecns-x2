@@ -42,6 +42,7 @@ class Dialogue:
         self.grant = self.sid = self.topic = self.pending = None
         self.page = self.admitted = None
         self.phase = 'idle'
+        self.read_only = False
         self.last_turn = None  # private continuation, not a microphone grant
         self.viewer_until = self.until = self.echo_until = 0.
         self.revoked = threading.Event()
@@ -88,7 +89,12 @@ class Dialogue:
         elif self.phase == 'listening' and now >= self.until:
             self._clear()
 
-    def command(self, body):
+    def interacting(self):
+        with self.cv:
+            self._expire()
+            return bool(self.grant or self.processing)
+
+    def command(self, body, *, read_only=False):
         """Each explicit start grants one utterance. Ownership outlives capture, not vice versa."""
         op = body.get('op')
         if op not in ('status', 'prepare', 'start', 'renew', 'cancel', 'stop'): raise ValueError('未知语音操作')
@@ -113,6 +119,7 @@ class Dialogue:
                     self.last_turn = None
                 else: self._forget_last()
                 self.grant = secrets.token_hex(16)
+                self.read_only = read_only
                 self.phase = 'reserved'
                 self.viewer_until = self.clock() + VIEWER_TTL
                 return {'state':'reserved', 'id':self.grant}
@@ -120,6 +127,7 @@ class Dialogue:
             if owns and (op == 'stop' or op == 'cancel' and self.phase in ('reserved','starting','listening')):
                 self._clear()
             elif owns and op == 'start' and self.phase == 'reserved':
+                self.read_only |= read_only  # Reclaiming manual control cannot upgrade an earlier mic grant.
                 self.page, self.language = chat, body['language']
                 if chat is None:
                     self.sid = self.sid or secrets.token_hex(16)
@@ -179,7 +187,7 @@ class Dialogue:
                 return
             for line in self.vad.feed(pcm):
                 self.phase = 'thinking'  # close the physical capture gate before waking ASR
-                self.pending = (ticket, line, self.server.app.spoken_permit(self.revoked))
+                self.pending = (ticket, line, None if self.read_only else self.server.app.spoken_permit(self.revoked))
                 self.vad.clear()
                 self.cv.notify_all()
                 break
@@ -199,7 +207,8 @@ class Dialogue:
                 self.processing = True
                 voice = self.server.voice
                 page = self.page
-                ticket = voice.begin(grant if page else self.sid, thinking=True)
+                read_only = self.read_only
+                ticket = voice.begin(grant if page else self.sid, thinking=not read_only)
             try:
                 question = self.asr.transcribe(clip)
                 with self.cv:
@@ -220,7 +229,8 @@ class Dialogue:
                             if self.grant == grant: self.admitted = body['turn']
 
                 _, answer = guide.chat(self.server, body, emit=admitted if page else None,
-                                       transient=page is None, voice_ticket=ticket, spoken=permit)
+                                       transient=page is None, voice_ticket=ticket, spoken=permit,
+                                       **({"restrict_body":True} if read_only else {}))
                 with self.cv:
                     if not self._owns_turn(grant): continue
                     self.topic = answer.get('topic', self.topic)

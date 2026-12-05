@@ -670,8 +670,9 @@ body[data-camera-kind=real] .standby-specimen{display:none}
 .motion-approval[data-holding] :is(.approval-time,#approvalMeter){visibility:hidden}
 
 /* Shared language switch: stays in the view, not amongst the robot commands. */
-.camera-tools{position:absolute;z-index:4;inset:clamp(9px,1.35vw,23px) clamp(9px,1.35vw,23px) auto auto;display:flex;align-items:center;gap:8px;pointer-events:none}
-.camera-tools .connection-tag{position:static}
+.camera-hud{position:absolute;z-index:4;inset:clamp(9px,1.35vw,23px) clamp(9px,1.35vw,23px) auto;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:8px;pointer-events:none}
+.camera-hud .connection-tag{position:static;align-self:start;margin-block-start:3px}
+.camera-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;pointer-events:none}
 .locale-toggle{display:inline-grid;place-items:center;pointer-events:auto;min-width:48px;min-height:44px;margin:0;padding:0 .7em;line-height:1;border-radius:12px;border:1px solid #558698;background:linear-gradient(135deg,#183851f5,#0f2237f5);color:#cdf5ff;font-size:.85rem;font-weight:700;letter-spacing:.04em;box-shadow:inset 0 1px #b9f8ff24,0 2px 7px #0005;touch-action:manipulation}
 .locale-toggle:hover,.locale-toggle:focus-visible{border-color:#90e9ff;color:white}
 .locale-toggle:active{transform:translateY(1px)}
@@ -738,5 +739,35 @@ body { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 .operation-note i{width:.6rem;height:.6rem;margin-top:.35rem;border-radius:50%;background:#64e3d8;box-shadow:0 0 12px #42d9d9}
 .operation-note strong,.operation-note span:not(:empty){display:block;line-height:1.45}
 .operation-note span:not(:empty){margin-top:.2rem;overflow-wrap:anywhere;color:#c5deeb}
-#operationDialog article{max-width:29rem}#operationDialog footer{display:flex;gap:.6rem}#operationDialog button{margin:0;min-height:44px}
-@media(max-width:720px){.camera-tools{max-width:calc(100% - 16px);flex-wrap:wrap;justify-content:flex-end;gap:4px}.operation-note:not([hidden]){max-width:80vw}}
+.manual-mask:not([hidden]){position:absolute;inset:0;z-index:7;display:grid;place-items:center;padding:1rem;isolation:isolate;background:#071426ac;touch-action:none}
+.manual-mask strong{display:flex;gap:.65em;align-items:center;padding:.8em 1.1em;border:1px solid #4e879b;border-radius:14px;background:#102538;box-shadow:0 8px 28px #020a1480;color:#e4faff;text-align:center;font-size:clamp(.9rem,1.3vw,1.18rem)}
+.manual-mask strong::before{content:"";inline-size:.6em;block-size:.6em;border-radius:50%;background:#70ece2;box-shadow:0 0 9px #59d8e980}
+#operationDialog article{max-width:min(29rem,calc(100vw - 1.5rem));border:1px solid #3d657e;border-radius:18px;background:#112033;color:#e3eff9}
+#operationDialog header{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:0 0 1rem;padding:0;background:none;border:0}
+#operationDialog h2{margin:0;font-size:clamp(1.22rem,3vw,1.65rem);color:#edfaff}
+#operationDialog footer{display:flex;flex-wrap:wrap;gap:.6rem;background:transparent}
+#operationDialog button{margin:0;min-height:44px}
+#operationDialog [data-close]{display:grid;place-items:center;flex:none;width:44px;padding:0;border:1px solid #53748c;border-radius:50%;background:#1a3045;color:#e6f6ff;font:1.5rem/1 sans-serif}
+#operationDialog [data-cancel]{background:#1a3045;border:1px solid #51718a;color:#dfedf7}
+#operationDialog [data-enable]{background:linear-gradient(115deg,#2455a0,#126679);border:1px solid #61cbe0;color:white}
+@media(max-width:720px){.camera-tools{gap:4px}.operation-note:not([hidden]){max-width:80vw}}
+
+/* The curtain shows loading. Pico's inline spinner would occupy a panel's grid cell. */
+main.shell[aria-busy="true"]::before{content:none}
+
+/* Opaque from the first paint. The moving light is decorative, not a readiness timer. */
+.screen-loading:not([hidden]){position:fixed;inset:0;z-index:1100;isolation:isolate;overflow:hidden;display:grid;place-items:center;background:#0c192a;color:#cbeaf3;cursor:progress;touch-action:none;transition:opacity .22s ease-out}
+/* Without either script, the initial cover still gets out of the way. */
+.screen-loading:not([hidden]):not([data-managed]){animation:screen-fail-open 0s 9s forwards}
+@keyframes screen-fail-open{from,to{visibility:hidden}}
+@media(scripting:none){.screen-loading:not([hidden]){display:none}}
+.screen-loading::before{content:"";position:absolute;inset:-15% -30%;z-index:-1;background:linear-gradient(103deg,transparent 29%,#2676d21a 40%,#7be6ff42 49.6%,#d1ffff99 50%,#619de92c 50.45%,transparent 61%);animation:screen-travel 1.2s ease-in-out infinite}
+.screen-loading span{font-weight:600;letter-spacing:.1em}
+.screen-loading[data-ready]{opacity:0;pointer-events:none}
+@keyframes screen-travel{from{transform:translateX(-72%)}to{transform:translateX(72%)}}
+@media(prefers-reduced-motion:reduce){
+  .screen-loading::before{animation:none;opacity:.22}
+  .screen-loading:not([hidden]){transition:none}
+  /* Pico shortens motion delays; this delay is a timeout, not a visual effect. */
+  .screen-loading:not([hidden]):not([data-managed]){animation-delay:9s!important}
+}

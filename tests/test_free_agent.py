@@ -100,6 +100,22 @@ class Arbitration(unittest.TestCase):
             self.assertEqual(self.free.mode,"manual")
             self.assertEqual(self.stage.calls,[])
 
+    def test_a_visitor_turn_invalidates_the_old_plan_even_after_the_answer_finishes(self):
+        f=self.free; rev=enable(f)["revision"]
+        def interrupted(*args):
+            with f.admission(rev,visitor=True,priority=True) as read_only:
+                self.assertTrue(read_only)
+                with patch.object(f,"planner") as planner:
+                    f.turn(rev)
+                    planner.assert_not_called()
+            return "move","left"  # Same mode/revision, but an obsolete decision.
+        f.planner=interrupted
+        f.turn(rev)
+        self.assertEqual(self.stage.calls,[])
+        f.planner=lambda *args:("move","right")
+        f.turn(rev)
+        self.assertEqual(self.stage.calls,[(self.stage.data["stamp"],"move","right")])
+
     def test_lease_watchdog_reclaims_while_provider_is_blocked(self):
         for mock in self.loops: mock.stop()
         entered,release=Event(),Event()
@@ -309,7 +325,7 @@ class Arbitration(unittest.TestCase):
         f.planner=stale_writer;f.turn(f.rev)
         self.assertFalse(f.caption);self.assertFalse(self.stage.calls)
 
-    def test_http_audience_lock_all_visitor_paths_and_real_provider_speech(self):
+    def test_http_current_visitors_can_chat_but_only_the_performer_has_body_tools(self):
         for mock in self.loops: mock.stop()
         actual=Server(0,self.server.app,agent_env="/does-not-exist")
         actual.autonomy._stage=self.stage
@@ -334,6 +350,21 @@ class Arbitration(unittest.TestCase):
                 while time.monotonic()<until and not actual.autonomy.caption:time.sleep(.02)
                 self.assertEqual(actual.autonomy.caption,"我的复眼喜欢追着亮点看。")
                 self.assertNotIn("tools",requests[2])
+                rev=ticket["revision"]
+                def ask(text,lang="zh",**body):
+                    status,answer=post("agent/chat",dict(text=text,language=lang,**body),actual.chat_token,rev)
+                    self.assertEqual(status,200,answer)
+                    self.assertFalse({"suggest","face"} & answer.keys())
+                    return answer["text"]
+                self.assertIn("点点",ask("你是谁"))
+                for q in ("前进","请向右转","挥手","播放星星眼"):
+                    self.assertIn("自由模式",ask(q,read_only=False))
+                self.assertIn("Free Agent mode",ask("turn left","en"))
+                for p in ("press","cue","face","agent/accept"):
+                    self.assertEqual(post(p,{},actual.chat_token if p.startswith("agent/") else actual.token,rev)[0],409)
+                self.assertEqual(post("agent/operation-lease",dict(revision=rev,owner="invalid"),actual.chat_token,rev)[0],409)
+                self.assertEqual(post("agent/operation-lease",dict(revision=rev,owner=ticket["owner"]),actual.chat_token,rev)[0],200)
+                self.assertFalse(self.stage.calls)
                 status,back=post("operation-mode",{"mode":"manual","revision":ticket["revision"]})
                 self.assertEqual((status,back["mode"]),(200,"manual"))
                 self.assertEqual(post("agent/chat",{"text":"你是谁"},actual.chat_token,op["revision"])[0],409)

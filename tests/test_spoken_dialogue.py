@@ -169,6 +169,17 @@ class SpeechRoutes(unittest.TestCase):
         self.assertIsNone(self.d.capture_ticket())
         self.assertEqual(self.d.command({'op':'renew','id':self.key}),{'state':'idle'})
 
+    def test_free_mic_grant_stays_chat_only_even_if_manual_returns_before_asr(self):
+        self.d.linked()
+        self.assertIsNone(self.d.capture_ticket())
+        self.key=self.d.command({"op":"prepare"},read_only=True)["id"]
+        self.d.command({"op":"start","id":self.key,"language":"zh"})
+        self.server.agent.reply.return_value={"lang":"zh","text":"", "face":"blink"}
+        self.turn("眨眨眼")
+        self.server.app.spoken_permit.assert_not_called()
+        self.assertTrue(self.server.agent.reply.call_args.kwargs["read_only"])
+        self.assertIn("自由模式",self.v.say.call_args.args[1])
+
     def test_spoken_move_announces_confirmation_but_gestures_and_faces_keep_their_path(self):
         app=self.server.app
         app.claim_agent_turn=Mock();app.offer_suggestion=Mock();app.execute_spoken=Mock(return_value={'status':'confirmation_required'})

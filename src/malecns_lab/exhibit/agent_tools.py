@@ -44,16 +44,17 @@ def catalog(state):
     return {r["key"]: r["label"] for r in state.get("catalog", ())}
 
 
-def schemas(state):
+def schemas(state, *, read_only=False):
     actions = catalog(state)
     specs = [
         ("find_neurons", "查图谱：按实际 body ID 或细胞类型精确查找。只读。", "query", {"type":"string","maxLength":40}),
         ("open_neuron", "打开用户点名的神经元。ID 必须是提问中的编号或同一次查找的唯一结果。", "body_id", {"type":"string","pattern":r"^[1-9][0-9]{0,15}$"}),
         ("open_region", "在展示屏打开脑区窗口。", "region", {"type":"string","enum":list(REGION_NAMES)}),
         ("read_activity", "读取刚看到的真实活动；追问保持同一轮。", "region", {"type":"string","enum":["here","both",*REGION_NAMES]}),
-        ("play_expression", "只播放头屏表情，不会移动机身："+str(FACES), "face", {"type":"string","enum":list(FACES)}),
     ]
-    if actions:
+    if not read_only:
+        specs.append(("play_expression", "只播放头屏表情，不会移动机身："+str(FACES), "face", {"type":"string","enum":list(FACES)}))
+    if actions and not read_only:
         specs.append(("request_motion", "选择一次已开放的动作。前后走固定短程，左右各约转 90°；不接受自定义距离、角度或速度。确认由展台按来源处理。"+json.dumps(actions,ensure_ascii=False),
                       "cue", {"type":"string","enum":list(actions)}))
     specs.extend((name,desc,None,None) for name,desc in DESCRIPTIONS.items())

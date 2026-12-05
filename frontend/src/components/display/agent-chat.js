@@ -18,7 +18,7 @@ function bindComposer(form, {state, ask, voiceRequest, voiceTurns}) {
   function sync() {
     const {online, busy} = state();
     mic?.sync(online, busy);
-    const blocked = busy || !!mic?.locked();
+    const blocked = busy || !!mic?.locksText();
     if (!online || blocked) composing = false;
     input.disabled = !online || blocked;
     send.disabled = input.disabled || composing || !input.value.trim();
@@ -67,7 +67,8 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
   let forgottenRound = prior.omit ?? null, viewRevision = prior.nav ?? 0;
   let pending = prior.pending ?? null, origin = prior.origin ?? viewRevision, retryDraft = null;
   let voiceCandidate = prior.voiceCandidate ?? null;
-  let online = false, current = null, narrating = false;
+  let online = false, freeMode = false, current = null, narrating = false;
+  let initialHistory = Promise.resolve();
   let recovering = null, needsRead = sessionUsed || !!voiceCandidate, retryTimer = 0, failures = 0, leaving = false, flushing = false;
   const retired = new Set(prior.retired ?? []);
   const stage = $('chat').parentElement;
@@ -76,7 +77,7 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
     book?.save({id:session, used:sessionUsed, topic, view, focus, nav:viewRevision, omit:forgottenRound,
       pending, origin, voiceCandidate, retired:[...retired]});
   }
-  const busy = () => !!(current || narrating || recovering || (needsRead && (online || pending)));
+  const busy = () => !!(current || (narrating && !freeMode) || recovering || (needsRead && (online || pending)));
   const composer = bindComposer(form, {
     state: () => ({online, busy: busy()}), ask, voiceRequest,
     voiceTurns:{
@@ -179,7 +180,8 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
       else restoreDraft(turn);
     }
   }
-  function sync(on = online) {
+  function sync(on = online, free = freeMode) {
+    freeMode = free;
     if (leaving) return;
     const returning = on && !online, lost = !on && online;
     online = on;
@@ -187,7 +189,7 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
     if (!on) needsRead = !!history && (sessionUsed || !!voiceCandidate);
     if (returning) {
       void purgeRetired();
-      if (needsRead) void recover();
+      if (needsRead) initialHistory = recover(); // Only the first page, never the end of a live reply.
     }
     composer.sync();
   }
@@ -342,5 +344,5 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
     }
   }
   composer.sync();
-  return {sync};
+  return {sync, initialView: () => initialHistory};
 }

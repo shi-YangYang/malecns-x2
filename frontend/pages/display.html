@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="/static/message.css">
 <script type="module" src="/static/app.js"></script>
 </head><body data-view="display">
+<div class="screen-loading" id="screenLoading" role="status"><span>正在加载展台</span></div>
 <main class="shell watch-layout" aria-label="果蝇中枢展示屏">
   <section class="brain-card" aria-label="可旋转的果蝇中枢神经系统">
     <div class="brain-scene">
@@ -175,4 +176,5 @@
     <div class="approval-buttons"><button id="skipSuggestion" type="button" autofocus>取消</button><button id="acceptSuggestion" type="button">执行</button></div>
   </section>
 </dialog>
+<script type="module" async src="/static/shared/screen-transition.js"></script>
 </body></html>

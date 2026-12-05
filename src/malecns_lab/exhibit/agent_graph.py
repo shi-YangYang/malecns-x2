@@ -48,7 +48,7 @@ class GuideGraph:
     def run(self, ctx):
         # Public kiosk conversations are ephemeral: no hosted tracer, threads or checkpointer.
         with tracing_context(enabled=False):
-            return self.app.invoke({"ctx":ctx,"tools":schemas(ctx["state"]),"trail":[],"found":[],"hops":0},
+            return self.app.invoke({"ctx":ctx,"tools":schemas(ctx["state"], read_only=ctx.get("read_only",False)),"trail":[],"found":[],"hops":0},
                                    {"recursion_limit":8})["reply"]
 
     @staticmethod
@@ -62,6 +62,7 @@ class GuideGraph:
         if c["online"]:
             public = {"language": c["lang"], "question": c["raw"],
                       "region": c["topic"], "observation": c["facts"]}
+            if c.get("read_only"): public["free_chat"] = True
             if c["memory"] is None:
                 public["recent_questions"] = c["prior"]  # Legacy clients, filtered questions only.
             else:

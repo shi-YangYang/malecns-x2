@@ -19,6 +19,7 @@ mountKioskGestures();
 const wall=location.pathname==='/wall';
 document.documentElement.toggleAttribute('data-wall',wall);
 if(wall){
+  document.querySelector('main.shell').inert=true; // The wall stays passive even without animation.
   // Native dialogs escape inert ancestors. Block local input also in their top layer.
   for(const event of ['pointerdown','pointerup','click','dblclick','keydown','wheel','cancel','beforeinput']){
     window.addEventListener(event,e=>{
@@ -213,7 +214,7 @@ function render() {
     document.body.toggleAttribute('data-atlas-idle', connected && state.brain === 'ready' && !pending);
   cockpit?.sync(state, connected, locks.face||free);
   connector?.sync(ready);
-  agentChat?.sync(connected && !free);
+  agentChat?.sync(connected, free);
   approval?.sync(state, !unavailable && !locked);
 }
 function apply(ev) {
@@ -365,6 +366,8 @@ async function main() {
   show('cloudNote', !!s.cloud_chat);
   adoptSnapshot(s);
   render();
+  let firstUpdate;
+  const linkReady = new Promise(resolve => { firstUpdate = resolve; });
   source = watchExhibitEvents(() => client.events(state.seq, !!$('baseActions')), {
     snapshot(s) {
       if (s.instance !== state.instance) { location.reload(); return; } // New server, new HTTP token.
@@ -373,6 +376,7 @@ async function main() {
       message.dismiss('link');
       adoptSnapshot(s);
       render();
+      firstUpdate(true);
     },
     event: apply,
     disconnected() {
@@ -380,6 +384,7 @@ async function main() {
       reportLinkLoss();
       drivePad?.end();
       render();
+      firstUpdate(false);
     },
   });
   if ($('atlas')) {
@@ -395,6 +400,7 @@ async function main() {
       message.error('脑图未能加载，请刷新页面再试。', { key: 'atlas', duration: 0 });
     }
   }
+  if (await linkReady) await agentChat?.initialView();
 }
 let bootTimer,
   bootFailures = 0,
@@ -408,6 +414,14 @@ async function openScreen() {
       reportLinkLoss();
       text('cameraNote', '暂时没有画面');
       bootTimer = setTimeout(startScreen, [5000, 10000, 20000, 30000][Math.min(bootFailures++, 3)]);
+    }
+  } finally {
+    if (!leaving && !document.documentElement.hasAttribute('data-screen-ready')) {
+      document.documentElement.dataset.screenReady = '';
+      // If the optional transition hasn't taken ownership, reveal the page ourselves.
+      const curtain = $('screenLoading');
+      if (!curtain.hasAttribute('data-managed')) curtain.hidden = true;
+      window.dispatchEvent(new Event('exhibit:screen-ready'));
     }
   }
 }

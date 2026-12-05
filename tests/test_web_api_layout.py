@@ -1,11 +1,17 @@
 """The two screens and the entire browser module graph must work over the public URLs."""
 import http.client
+import json
+from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 import threading
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from urllib.parse import urljoin
 
 from malecns_backend.api.server import Server
+from malecns_backend.frontend_assets import FrontendAssets
 from malecns_lab.exhibit.http import Server as LegacyServer
 
 
@@ -53,6 +59,29 @@ class WebLayout(unittest.TestCase):
             pending.update(urljoin(path, ref) for ref in IMPORT.findall(body.decode()))
         declared = {"/static/" + key for key in self.server.assets.entries if key.endswith(".js")}
         self.assertEqual(seen, declared)
+
+    def test_dev_page_adopts_changed_manifest_without_restarting_server(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "pages").mkdir()
+            (root / "pages/control.html").write_text("control")
+            (root / "src/new.js").write_text("export {}")
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({"modules": [], "aliases": {}}))
+            with patch("malecns_backend.frontend_assets._frontend_root", return_value=root):
+                assets = FrontendAssets()
+            app = SimpleNamespace(environment="production")
+            with patch.object(self.server, "assets", assets), patch.object(self.server, "app", app):
+                manifest.write_text(json.dumps({"modules": ["new.js"], "aliases": {}}))
+                self.assertEqual(self.get("/control")[0], 200)
+                self.assertEqual(self.get("/static/new.js")[0], 404)  # Production stays on its shipped manifest.
+                app.environment = "development"
+                self.assertEqual(self.get("/control")[0], 200)
+                self.assertEqual(self.get("/static/new.js")[:2], (200, "text/javascript"))
+                manifest.write_text(json.dumps({"modules": [], "aliases": {}}))
+                self.get("/control")
+                self.assertEqual(self.get("/static/new.js")[0], 404)  # No arbitrary file fallback.
 
     def test_compatibility_urls_do_not_expose_private_files(self):
         self.assertIs(LegacyServer, Server)

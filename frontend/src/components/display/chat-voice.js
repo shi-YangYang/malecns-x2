@@ -9,9 +9,10 @@ export function bindChatVoice(button, request, changed, {context, admitted, ende
   const phases = {listening:'聆听中', thinking:'思考中', speaking:'回答中'};
   let leaving=false, online=false, busy=false, state='offline', owner=null, previous=null;
   let version=0, timer=0, check=0;
-  let playback=false;
+  let playback=false, background=false;
   const active=()=>owner!==null;
   const locked=()=>active() || state==='occupied' || playback;
+  const locksText=()=>active() || (!background && locked());
   const capturing=()=>active() && (state==='starting' || state==='listening');
   const send=(op,id,keep=false)=>request({op,...(id?{id}:{}),
     ...(op==='prepare' && previous ? {previous}:{}),...(op==='start'?{language:getLocale(),...(owner?.chat?{chat:owner.chat}:{})}:{})},keep);
@@ -82,10 +83,11 @@ export function bindChatVoice(button, request, changed, {context, admitted, ende
       if (epoch!==version || seq!==check) return;
       if (old) accept(r);
       else {
-        const was=locked();
+        const was=locksText();
         playback=r.speaking===true;
+        background=r.background===true;
         state=['idle','occupied'].includes(r.state)?r.state:'offline';
-        paint(); if (was!==locked()) changed(); later(locked()?450:4000);
+        paint(); if (was!==locksText()) changed(); later(locked()?450:4000);
       }
     } catch {
       if (epoch!==version || seq!==check) return;
@@ -120,10 +122,10 @@ export function bindChatVoice(button, request, changed, {context, admitted, ende
   window.addEventListener('pagehide',()=>{leaving=true;online=false;stop();});
   document.addEventListener('visibilitychange',()=>{if (document.hidden) stop(); else later(0);});
   window.addEventListener('exhibit:language',paint);
-  return {sync,locked,stop,
+  return {sync,locksText,stop,
     checkPlayback(queued) {
       if (active() || !online) return;
-      if (queued) playback=true;
+      if (queued) {playback=true; background=false;}
       paint(); changed(); later(0);
     },
   };

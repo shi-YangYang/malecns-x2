@@ -90,6 +90,7 @@ export function bindDrivePad(grid,{canPress,press,renew,release,renewMs,buttonFo
   grid.addEventListener('focusout',e=>{if(!grid.contains(e.relatedTarget)||(!arrowsEnabled&&e.target===held?.b))end(null,'focus_lost');});
   window.addEventListener('blur',()=>end(null,'focus_lost'));
   window.addEventListener('pagehide',()=>end(null,'page_hidden'));
+  window.addEventListener('exhibit:before-navigate',()=>end(null,'page_hidden'));
   document.addEventListener('visibilitychange',()=>{if(document.hidden)end(null,'page_hidden');});
   return {end,conflicts:cue=>[...contacts.values()].some(c=>c.b.dataset.cue===opposite[cue])};
 }

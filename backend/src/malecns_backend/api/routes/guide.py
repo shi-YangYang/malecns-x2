@@ -4,7 +4,7 @@ import re
 
 from ...chat_context import ContextBusy, ContextStale
 from ...chat_history import TurnFailure
-from malecns_lab.exhibit.agent import command_label, confirmation, requested_action
+from malecns_lab.exhibit.agent import command_label, confirmation, free_refusal, requested_action
 from malecns_lab.exhibit.agent_policy import choose, normal, remember_turn
 from malecns_lab.exhibit.agent_tools import local_call
 from malecns_lab.exhibit.agent_provider import ProviderError, VisitorGone
@@ -18,12 +18,21 @@ def reset_context(server, body):
     return 200, {"reset": True}
 
 
-def voice_input(server, body):
+def _show_narration(server):
+    guard = getattr(server, "autonomy", None)
+    if not guard: return False
+    with guard.lock:
+        return guard.mode == "free" and getattr(getattr(server, "voice", None), "owner", None) == "free:"+guard.rev
+
+
+def voice_input(server, body, *, read_only=False):
     dialogue = getattr(server, "voice_input", None)
-    result = dialogue.command(body) if dialogue is not None else {"state":"offline"}
+    result = dialogue.command(body, **({"read_only":True} if read_only else {})) if dialogue is not None else {"state":"offline"}
     # Output is independent of mic availability. No grant or subscription is created by a read.
     if body.get("op") == "status" and (voice := getattr(server, "voice", None)) and voice.busy():
         result = {**result, "speaking":True}
+        if _show_narration(server) and not (dialogue and dialogue.interacting()):
+            result["background"] = True   # The mic waits for quiet; text doesn't.
     return 200, result
 
 
@@ -37,13 +46,16 @@ def follow(server, body, *, emit=None):
     return 200, server.chat_contexts.follow(body.get("session"), body.get("turn"), emit, body.get("offset", 0))
 
 
-def chat(server, body, *, emit=None, transient=False, voice_ticket=None, spoken=None):
+def chat(server, body, *, emit=None, transient=False, voice_ticket=None, spoken=None, admitted_read_only=None, restrict_body=False):
     guard = getattr(server, "autonomy", None)
-    with guard.manual(internal=True) if guard else nullcontext():
-        return _manual_chat(server, body, emit=emit, transient=transient, voice_ticket=voice_ticket, spoken=spoken)
+    admission = (guard.admission(internal=True, visitor=True, priority=True, body_effect=not restrict_body)
+                 if guard and admitted_read_only is None else nullcontext(admitted_read_only))
+    with admission as read_only:
+        return _visitor_chat(server, body, emit=emit, transient=transient, voice_ticket=voice_ticket,
+                             spoken=spoken, read_only=bool(read_only or restrict_body))
 
 
-def _manual_chat(server, body, *, emit=None, transient=False, voice_ticket=None, spoken=None):
+def _visitor_chat(server, body, *, emit=None, transient=False, voice_ticket=None, spoken=None, read_only=False):
     # Legacy clients are stateless. Never use the shared exhibit/display token
     # or the robot session as the visitor's conversation identity.
     contexts = server.chat_contexts if "session" in body else None
@@ -53,12 +65,14 @@ def _manual_chat(server, body, *, emit=None, transient=False, voice_ticket=None,
     voice = getattr(server, "voice", None)
     if resumable and spoken is None and voice_ticket is None:
         mic = getattr(server, "voice_input", None)
-        if (voice and voice.busy()) or (mic and mic.command({"op":"status"})["state"] == "occupied"):
+        background = read_only and _show_narration(server)
+        if ((voice and voice.busy() and not background) or
+                (mic and (mic.interacting() if background else mic.command({"op":"status"})["state"] == "occupied"))):
             raise ContextBusy("正在回答上一条消息")
     ticket = contexts.begin(body["session"], turn=body.get("turn") if resumable else None,
                             question=body.get("text"), transient=transient) if contexts else None
     if voice and voice_ticket is None:
-        voice_ticket = voice.begin(body.get("session"), thinking=True)
+        voice_ticket = voice.begin(body.get("session"), thinking=not read_only)
     queued_speech = False
     spoken_face = None
     failure = "chat_error"
@@ -78,10 +92,13 @@ def _manual_chat(server, body, *, emit=None, transient=False, voice_ticket=None,
         app = server.app
         state = app.snapshot()
         kwargs = {"memory": ticket.memory} if ticket else {}
+        if read_only: kwargs["read_only"] = True
         if spoken is not None:
             kwargs["microphone"] = True  # Exact voice commands run the local tool graph without a model round trip.
         answer = server.agent.reply(body, state, on_text=delta if emit else None, **kwargs)
-        if "suggest" in answer or "face" in answer:
+        if read_only and ("suggest" in answer or "face" in answer):
+            answer = {"lang":answer["lang"], "question":None, "text":free_refusal(answer["lang"])}
+        elif "suggest" in answer or "face" in answer:
             # Reset and committing an effect for this conversation are ordered;
             # a delayed tool result must not act on behalf of the next visitor.
             with contexts.guard(ticket) if ticket else nullcontext():

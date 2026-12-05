@@ -1,5 +1,7 @@
-"""Real Chrome, two independent screens, the production SSE/HTTP/UI and a loopback tool provider."""
+"""Real Chrome and loopback exhibit, with a delayed atlas, scripted provider and no robot."""
+import base64
 from contextlib import ExitStack
+import os
 from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
@@ -8,48 +10,116 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 from malecns_backend.api.server import Server
-from pip_provider_fixture import provider, tool
+from pip_provider_fixture import provider, words
 
 h=runpy.run_path(str(Path(__file__).with_name("control-chords-browser.py")))
 browser,until=h["base"]["browser"],h["base"]["until"]
+screenshots=os.environ.get("X2_TEST_SCREENSHOTS")  # The provider clears the environment to isolate any real credentials.
+
+
+def capture(call, name):
+    if folder:=screenshots:
+        data=call("Page.captureScreenshot",format="png")["result"]["data"]
+        (Path(folder)/name).write_bytes(base64.b64decode(data))
 
 
 def check():
-    with TemporaryDirectory() as tmp,provider([tool("speak",text="我想看看灯光在复眼里怎么闪。")]) as (agent,seen):
+    with TemporaryDirectory() as tmp,provider([words("我的触角上有感受气味的细胞。")]) as (agent,seen):
         app=h["OfflineDeck"]("no-model","no-ros","no-executor",Path(tmp)/"output",auto_start=False)
         app.simroot=Path(tmp)/"sim";(app.simroot/"requests").mkdir(parents=True)
         app.proc=Mock();app.proc.poll.return_value=None;app.brain=Mock(graph_hash="fixture");app.gesture_ack=Event()
         sid=uuid4().hex
         app.state.update(brain="ready",sim="ready",session=sid)
         app.arena_frame=lambda stamp: {"session":sid,"pose":{"forward_m":0,"left_m":0,"yaw_deg":0,"ttl_ms":580}}
-        app._free_body_idle=lambda link: True  # UI fixture's simulated MC is stationary and idle.
+        app._free_body_idle=lambda link: True
         server=Server(0,app,agent_env="/not-a-config");server.agent=agent;server.voice=None
+        server.autonomy.planner=lambda *_:("wait",5)  # Only the visitor uses the scripted provider.
+        hold,requested,release,fail_atlas,fail_transition=Event(),Event(),Event(),Event(),Event()
+        transition_requested,allow_transition=Event(),Event()
+        serve=server.assets.serve
+        def assets(handler,path):
+            if fail_transition.is_set() and path=="/static/shared/screen-transition.js":
+                return handler.reply(404,{"error":"stale asset registry"})
+            if hold.is_set() and path=="/static/shared/screen-transition.js":
+                transition_requested.set();allow_transition.wait(6)
+            if fail_atlas.is_set() and path=="/static/atlas.json":
+                return handler.reply(503,{"error":"offline fixture"})
+            if hold.is_set() and path=="/static/atlas.json":
+                requested.set();release.wait(6)
+            return serve(handler,path)
+        server.assets.serve=assets
         Thread(target=server.serve_forever,daemon=True).start();url=f"http://127.0.0.1:{server.server_port}"
         try:
             with ExitStack() as stack:
-                control,c,_=stack.enter_context(browser())
-                display,d,_=stack.enter_context(browser())
-                control("Page.navigate",url=url+"/control");display("Page.navigate",url=url+"/display")
-                until(lambda:c("!!window.operationSwitch && !operationSwitch.disabled"),"manual switch not ready")
-                until(lambda:d("!!window.agentPrompt && !agentPrompt.disabled"),"manual chat not ready")
-                c("operationSwitch.click()");until(lambda:c("operationDialog.open"),"opt-in missing")
-                c("operationDialog.querySelector('[data-enable]').click()")
-                until(lambda:c("document.querySelector('.pilot-bank').inert && !operationSwitch.disabled && operationSwitch.innerText==='切回人工'"),"control not locked")
-                until(lambda:d("document.querySelector('main').inert && agentPrompt.disabled && !operationNote.hidden"),"display not locked")
-                until(lambda:d("operationNote.textContent.includes('我想看看灯光')"),"planner caption missing")
-                print("Chrome /control + /display: manual → opt-in → only reclaim active; chat and main inert; same verified subtitle on both.")
-                assert c("operationNote.textContent.includes('我想看看灯光')") and not app.active
-                display("Page.navigate",url=url+"/wall")
-                until(lambda:d("document.querySelector('main')?.inert && !document.querySelector('#operationSwitch') && !operationNote.hidden"),"wall did not adopt owner")
-                print("Chrome /wall reload: free mode and subtitle restored; no mode control or visitor input.")
-                c("operationSwitch.click()")
-                until(lambda:c("!document.querySelector('.pilot-bank').inert && operationSwitch.innerText==='自由 Agent'"),"reclaim failed")
-                display("Page.navigate",url=url+"/display")
-                until(lambda:d("!!window.agentPrompt && !agentPrompt.disabled && !document.querySelector('main').inert"),"chat did not recover")
-                print("Manual reclaim: both screens interactive again; no simulated or real body action sent.")
-                assert len(seen)==1
+                panel,p,_=stack.enter_context(browser()); wall,w,_=stack.enter_context(browser())
+                panel("Page.navigate",url=url+"/control");wall("Page.navigate",url=url+"/wall")
+                ready="document.documentElement.hasAttribute('data-screen-ready') && document.querySelector('#screenLoading')?.hidden===true"
+                until(lambda:p(ready+" && !!window.operationSwitch && !operationSwitch.disabled"),"control not ready")
+                until(lambda:w(ready+" && document.querySelector('main').inert"),"wall not read-only")
+                assert p("readiness.getBoundingClientRect().right < document.querySelector('.camera-tools button').getBoundingClientRect().left && readiness.offsetLeft<30")
+                p("operationSwitch.click()")
+                until(lambda:p("operationDialog.open && document.activeElement.matches('[data-close]')"),"close button not focused")
+                capture(panel,"modal.png")
+                p("operationDialog.querySelector('[data-close]').click()")
+                assert p("!operationDialog.open && document.activeElement===operationSwitch") and server.autonomy.mode=="manual"
+                p("operationSwitch.click()")
+                for kind in ("keyDown","keyUp"):
+                    panel("Input.dispatchKeyEvent",type=kind,key="Escape",code="Escape",windowsVirtualKeyCode=27)
+                until(lambda:p("!operationDialog.open"),"Escape did not dismiss")
+                p("operationSwitch.click();operationDialog.querySelector('[data-enable]').click()")
+                until(lambda:p("!manualMask.hidden && document.querySelector('.pad').inert && document.querySelector('.direction-well').inert && !operationSwitch.disabled"),"controls not locked")
+                assert p("""[...document.querySelectorAll('#baseActions button,#presetActions button')].every(b=>{
+                  const r=b.getBoundingClientRect();return !r.width||!!document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('#manualMask');
+                }) && manualMask.textContent.includes('自由模式中，无法人工控制') && !document.querySelector('.screen-nav').closest('[inert]')""")
+                capture(panel,"control-free.png")
+                p("document.querySelector('[data-locale-toggle]').click()")
+                until(lambda:p("document.documentElement.lang==='en' && manualMask.textContent.includes('Manual controls locked')"),"mask not translated")
+                assert p("readiness.getBoundingClientRect().right < document.querySelector('.camera-tools button').getBoundingClientRect().left")
+                p("document.querySelector('[data-locale-toggle]').click()")
+                print("Control: close × and Escape cancel without switching; badge left; mask intercepts gesture and direction keys; reclaim and navigation remain available.")
+                hold.set()
+                p("document.querySelector('.screen-nav').click()")
+                assert p("!screenLoading.hidden && document.querySelector('main').inert")
+                assert requested.wait(4) and transition_requested.wait(4),"did not navigate to atlas"
+                # The new HTML must already cover the panels, even before its transition module arrives.
+                assert p("location.pathname==='/display' && !!document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('#screenLoading')")
+                allow_transition.set()
+                until(lambda:p("document.querySelector('main').inert"),"curtain not adopted")
+                assert p("location.pathname==='/display' && !screenLoading.hidden && document.querySelector('main').inert && getComputedStyle(screenLoading).opacity==='1'")
+                release.set()
+                until(lambda:p(ready+" && !agentPrompt.disabled && !document.querySelector('main').inert"),"chat not interactive")
+                entered=server.autonomy.expires
+                def ask(q):
+                    p(f"agentPrompt.value='{q}';agentPrompt.dispatchEvent(new Event('input'));agentForm.requestSubmit()")
+                ask("你的触角能闻到什么？")
+                until(lambda:p("chat.innerText.includes('有感受气味的细胞') && !agentPrompt.disabled"),"missing streamed response")
+                ask("请向右转")
+                until(lambda:p("chat.innerText.includes('不能按你的指令移动') && !agentPrompt.disabled"),"no conversational refusal")
+                until(lambda:w("chat.innerText.includes('不能按你的指令移动') && document.querySelector('main').inert"),"wall did not mirror chat")
+                assert p("!document.querySelector('dialog[open]')") and not app.active and not app.state.get("suggestion")
+                assert len(seen)==1 and "当前是自由展演中的访客问答" in seen[0]["messages"][0]["content"]
+                assert not {"request_motion","play_expression"} & {t["function"]["name"] for t in seen[0].get("tools",[])}
+                until(lambda:server.autonomy.expires>entered,"supervised touch tab did not renew from display",7)
+                print("Free-mode display: slow atlas held behind curtain; questions stream, right turn refused without a confirmation; wall mirrors chat but cannot operate. Same touch tab renewed the lease.")
+                panel("Emulation.setEmulatedMedia",features=[{"name":"prefers-reduced-motion","value":"reduce"}])
+                p("document.querySelector('.screen-nav').click()")
+                assert p("getComputedStyle(screenLoading,'::before').animationName==='none'")
+                until(lambda:p("location.pathname==='/control' && "+ready+" && !manualMask.hidden && !operationSwitch.disabled"),"return failed")
+                p("operationSwitch.click()")
+                until(lambda:p("manualMask.hidden && !document.querySelector('.pad').inert && !document.querySelector('#baseActions button').disabled"),"manual controls did not return")
+                print("Return: reduced motion respected; control page reopened in free mode; Take control unlocked manual inputs.")
+                fail_atlas.set()
+                p("document.querySelector('.screen-nav').click()")
+                until(lambda:p("location.pathname==='/display' && "+ready+" && !!document.querySelector('.atlas-unavailable') && !agentPrompt.disabled && chat.innerText.includes('不能按你的指令移动')"),"failed atlas trapped the page or the saved chat was blank")
+                print("Unavailable atlas: loading closed on the error view; saved chat restored, chat and navigation still usable.")
+                fail_transition.set();fail_atlas.clear()
+                p("document.querySelector('.screen-nav').click()")
+                until(lambda:p("location.pathname==='/control' && "+ready+" && !operationSwitch.disabled && !document.querySelector('main').inert"),"animation 404 disabled control")
+                p("document.querySelector('.screen-nav').click()")
+                until(lambda:p("location.pathname==='/display' && "+ready+" && !agentPrompt.disabled && !!document.querySelector('#atlas[data-structural-arbors]')"),"animation 404 disabled display")
+                print("Missing transition module (HTTP 404): both pages booted; navigation, controls and chat stayed available without a curtain.")
         finally:
-            server.autonomy.close();app.proc=None;app.close();server.shutdown();server.server_close()
+            release.set();server.autonomy.close();app.proc=None;app.close();server.shutdown();server.server_close()
 
 
 if __name__=="__main__":check()

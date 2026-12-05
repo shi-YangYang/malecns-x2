@@ -19,10 +19,9 @@ def _frontend_root():
 
 class FrontendAssets:
     def __init__(self):
-        root = _frontend_root()
-        manifest = json.loads((root / "manifest.json").read_bytes())
+        root = self.root = _frontend_root()
         atlas = files("malecns_lab.exhibit") / "atlas_data"
-        self.entries = {
+        self.fixed = {
             "control.html": (root / "pages" / "control.html", "text/html"),
             "display.html": (root / "pages" / "display.html", "text/html"),
             "exhibit.css": (root / "src" / "styles" / "exhibit.css", "text/css"),
@@ -31,24 +30,47 @@ class FrontendAssets:
             "atlas.json": (atlas / "atlas.json", "application/json"),
             "morphologies.json": (atlas / "morphologies.json", "application/json"),
         }
-        for module in manifest["modules"]:
-            self.entries[module] = (root / "src" / module, "text/javascript")
         for key in FACES:
             for ext, mime in (("mp4", "video/mp4"), ("png", "image/png")):
                 name = f"faces/{key}.{ext}"
-                self.entries[name] = (root / "public" / name, mime)
+                self.fixed[name] = (root / "public" / name, mime)
+        self._registry = self._registry_from((root / "manifest.json").read_bytes())
+
+    def _registry_from(self, raw):
+        manifest = json.loads(raw)
+        entries = {**self.fixed, **{module: (self.root / "src" / module, "text/javascript")
+                                   for module in manifest["modules"]}}
         # A cached old page can still import the flat URL. ESM re-exports keep the
         # canonical module identity and resolve relative imports at its new URL.
-        self.aliases = {old: new for old, new in manifest["aliases"].items() if new in self.entries}
+        aliases = {old: new for old, new in manifest["aliases"].items() if new in entries}
+        return raw, entries, aliases
+
+    @property
+    def entries(self):
+        return self._registry[1]
+
+    @property
+    def aliases(self):
+        return self._registry[2]
 
     def serve(self, handler, path):
         name = {"/": "display.html", "/wall": "display.html", "/control": "control.html", "/display": "display.html"}.get(path)
+        if name and getattr(handler.server.app, "environment", None) == "development":
+            # Checkout HTML/JS are already live reads. Adopt the matching allowlist on
+            # page entry, not for every frame, without ever serving undeclared files.
+            try:
+                raw = (self.root / "manifest.json").read_bytes()
+                if raw != self._registry[0]:
+                    self._registry = self._registry_from(raw)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                pass  # An incomplete save must not replace the last valid registry.
+        _, entries, aliases = self._registry
         if name is None and path.startswith("/static/"):
             name = path.removeprefix("/static/")
-        if name in self.aliases:
-            target = json.dumps("/static/" + self.aliases[name])
+        if name in aliases:
+            target = json.dumps("/static/" + aliases[name])
             return handler.reply(200, f"export * from {target};\n".encode(), "text/javascript")
-        asset = self.entries.get(name)
+        asset = entries.get(name)
         if not asset or not asset[0].is_file():
             return handler.reply(404, {"error": "未找到"})
         file, mime = asset
