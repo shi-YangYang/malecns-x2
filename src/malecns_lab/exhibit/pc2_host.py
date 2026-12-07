@@ -4,6 +4,7 @@ import socket
 import time
 
 from .arena_view import from_wire
+from .arena_calibration import NOT_READY
 from .agent_drive import fresh_arm
 from .contract import read_robot_decision
 from .drive import DIRECTIONS, DrivePermit, switch_ticket
@@ -24,6 +25,7 @@ class HostRounds:
         self.last_round=time.monotonic()
         self.peer=self.case=self.permit=None
         self.seen=set();self.seq=0;self.gen=None;self.ended=False;self.feedback_at=None
+        self.center_pending=None
         self.prepare=self.arm_sent=False
 
     def alive(self):
@@ -47,10 +49,31 @@ class HostRounds:
         self.last_round=now
         atomic(self.root/"link.json",dict(mode="real",session=self.sid,pc2_session=peer,t=now,
                **({"arena": arena} if arena else {}),
-               free_body_idle=link.get("free_body_idle") is True,
+               manual_open_walk=link.get("manual_open_walk") is True,
+               center_frame=link.get("center_frame"),free_body_idle=link.get("free_body_idle") is True,
                ready=link["ready"],reason=link["reason"],handset_generation=gen,presets_ready=link.get("presets_ready") is True,
                next_only=link.get("next_only")))
+        # Never retry a calibration if a receipt was lost. No browser-supplied coordinates.
+        receipt=m.get("center_receipt")
+        if self.center_pending and isinstance(receipt,dict) and receipt.get("id")==self.center_pending:
+            atomic(self.root/"center-reply.json",receipt)
+            self.center_pending=None
         op=self.operation(m,gen)
+        path=self.root/"center-request.json"
+        inbox=self.root/"center-inbox.json"
+        try: path.replace(inbox)
+        except FileNotFoundError: pass
+        else:
+            req=load(inbox)
+            inbox.unlink()
+            rid=req["id"]
+            if (op=={"op":"poll"} and not self.case and req["peer"]==peer and req["session"]==self.sid
+                    and req["generation"]==gen and req["frame"] and req["frame"]==link.get("center_frame")
+                    and link.get("ready") and link.get("free_body_idle") and now < req["until"]):
+                self.center_pending=rid
+                op=dict(op="set_center",id=rid,generation=gen,frame=req["frame"])
+            else:
+                atomic(self.root/"center-reply.json",dict(id=rid,ok=False,error=NOT_READY))
         return dict(protocol=PROTOCOL,session=peer,nonce=nonce,**op)
 
     def operation(self,m,gen):
@@ -99,6 +122,12 @@ class HostRounds:
                 return {"op":"poll"}
             proof=dict(id=rid,origin=d["pc2_session"],graph=d["graph_sha256"],symbols=d["symbols"],
                        window_votes=d["window_votes"],generation=self.gen,age_ms=age)
+            if d.get("manual_open_walk") is True:
+                if not self.permit or d.get("autonomous") or m["link"].get("manual_open_walk") is not True:
+                    self.finish(dict(phase="not_started",request_id=rid,target="real",stopped=False,end="not_admitted",
+                                     message="接收器不支持自由行走"))
+                    return {"op":"poll"}
+                proof["manual_open_walk"]=True
             if d.get("autonomous") is True: proof["autonomous"]=True
             if self.prepare: proof["agent_prepare"]=True
             if not self.permit:

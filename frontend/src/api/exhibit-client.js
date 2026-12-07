@@ -20,7 +20,7 @@ async function faceFailure(response) {
 export { arenaFrame, cameraFrame } from './media.js';
 
 export function createExhibitClient() {
-  let token, revision;
+  let token, revision, walkTicket;
   const revisionHeader = () => revision ? {'X-Operation-Revision':revision} : {};
   async function snapshot(display) {
     const response = await fetch(display === 'wall' ? '/api/state?view=wall' : display ? '/api/state?view=display' : '/api/state', {signal: AbortSignal.timeout(6500)});
@@ -32,6 +32,7 @@ export function createExhibitClient() {
   }
   async function post(route, payload = {}, keepalive = false) {
     let response;
+    if (route === 'press' && walkTicket) payload={...payload,walk_ticket:walkTicket};
     try {
       response = await fetch('/api/' + route, {
         method: 'POST',
@@ -45,9 +46,9 @@ export function createExhibitClient() {
       if (route === 'face') throw new FaceRequestError();
       throw new Error('未收到展台回执，请先确认当前状态。');
     }
-    if (!response.ok && route === 'operation-mode') {
+    if (!response.ok && ['operation-mode','operator-settings','arena/calibrate','arena/walking-mode', 'press'].includes(route)) {
       const body = await response.json().catch(() => ({}));
-      throw new Error(body.error || '无法切换模式');
+      throw new Error(body.error || '未收到展台回执，请先确认当前状态。');
     }
     if (!response.ok && route === 'face') throw await faceFailure(response);
     if (!response.ok)
@@ -59,7 +60,9 @@ export function createExhibitClient() {
           : '操作未获确认，请先查看当前状态。',
       );
     try {
-      return await response.json();
+      const result=await response.json();
+      if (['operator-settings','arena/walking-mode','operation-mode'].includes(route)) walkTicket=result.walk_ticket;
+      return result;
     } catch {
       if (route === 'face') throw new FaceRequestError();
       throw new Error('未收到展台回执，请先确认当前状态。');

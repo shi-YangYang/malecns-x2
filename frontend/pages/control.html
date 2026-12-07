@@ -28,7 +28,7 @@
     <div class="direction-well">
       <div id="baseActions" class="base-grid" role="group" aria-label="移动方向" aria-description="可同时按住一个前后键和一个转向键，全部松开即停止。也支持键盘方向键。"></div>
     </div>
-    <div class="manual-mask" id="manualMask" role="status" hidden><strong>自由模式中，无法人工控制</strong></div>
+    <div class="manual-mask" id="manualMask" role="status" hidden><strong>点点自主中，无法人工控制</strong></div>
   </section>
   <section class="robot-card" aria-label="机器人画面">
     <div class="camera-stage">
@@ -36,7 +36,7 @@
         <span id="readiness" class="connection-tag" role="status" aria-atomic="true" data-state="connecting">连接中</span>
         <div class="camera-tools">
         <button type="button" class="locale-toggle" data-locale-toggle lang="en" aria-label="Switch to English">EN</button>
-        <button type="button" class="locale-toggle operation-switch" id="operationSwitch" aria-pressed="false" disabled>自由模式</button>
+        <button type="button" class="locale-toggle operation-switch" id="operationSwitch" aria-haspopup="dialog" aria-controls="operationDialog" disabled>临时设置</button>
         <a class="screen-nav" href="/display">探索脑图</a>
         </div>
       </div>
@@ -116,7 +116,7 @@
             <path d="M0-.33 .23.23 0 .13 -.23.23Z" fill="#9ff6ff" stroke="#073243" stroke-width=".052" stroke-linejoin="round"/></g>
           <path id="arenaEdge" hidden d="M-.14.12 0-.13 .14.12" fill="none" stroke="#ffd17d" stroke-width=".085" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
-        <div class="arena-legend"><span class="arena-origin">开机原点</span><span id="arenaStatus">等待定位</span></div>
+        <div class="arena-legend"><span class="arena-origin">活动区原点</span><span id="arenaStatus">等待定位</span></div>
       </aside>
       <figure id="facePreview" class="face-preview" hidden>
         <figcaption><span id="previewTitle">表情预览</span><button id="closePreview" aria-label="关闭预览" type="button">×</button></figcaption>
@@ -130,11 +130,19 @@
 <dialog id="operationDialog" aria-labelledby="operationTitle"><article>
   <header>
     <span class="mode-mark" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4"/></svg></span>
-    <h2 id="operationTitle">让点点自由活动？</h2>
+    <h2 id="operationTitle">临时设置</h2>
     <button type="button" data-close aria-label="关闭" autofocus><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
   </header>
-  <div data-free-brief>
-    <p>点点会自主移动、表演和说话。你仍可聊天，但不能指定动作。</p>
+  <p data-brief hidden></p>
+  <div data-settings hidden>
+    <fieldset class="control-profiles">
+      <legend>控制方式</legend>
+      <label><input type="radio" name="profile" value="manual_bounded"><span>人工 · 场内行走</span></label>
+      <label><input type="radio" name="profile" value="manual_open"><span>人工 · 不限区行走</span></label>
+      <label><input type="radio" name="profile" value="autonomous"><span>点点自主</span></label>
+    </fieldset>
+    <p data-profile-help></p>
+    <div class="arena-center-setting"><button data-center type="button">重新标定原点</button><span data-center-help></span></div>
   </div>
   <form id="operationForm" method="dialog" autocomplete="off">
     <label for="operationPin">模式密码</label>
@@ -143,7 +151,8 @@
       <input id="operationPin" type="password" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" required autocomplete="off" placeholder="4 位数字">
     </div>
   </form>
-  <footer><button type="button" data-cancel>取消</button><button type="submit" form="operationForm" data-enable>开启自由模式</button></footer>
+  <p role="status" hidden></p>
+  <footer><button type="button" data-cancel>关闭</button><button type="button" data-enable>进入设置</button></footer>
 </article></dialog>
 <dialog id="credits" aria-labelledby="creditsTitle"><article><header><strong id="creditsTitle">关于作品</strong><button id="closeCredits" type="button" aria-label="关闭">×</button></header><div id="creditText"></div></article></dialog>
 <script type="module" async src="/static/shared/screen-transition.js"></script>

@@ -121,7 +121,7 @@ class RobotSession:
             atomic(self.root/"link.json",dict(mode="real",session=self.sid,t=now,ready=not why,
                    reason=why,handset_generation=gen,
                    free_body_idle=standing_ready and not why and self.free_body_idle(now),
-                   prepared_hold=True,
+                   prepared_hold=True, center_calibration=True, manual_open_walk=True,
                    arena_identity=(getattr(getattr(self.link,"wire_profile",None),"arena_identity",None)
                                    if getattr(self.link,"profile_ok",False) else None),
                    next_only=next_only, direction_transfer=True,
@@ -519,6 +519,8 @@ class RobotSession:
         self.case=case
         self.link.autonomous = d.get("autonomous") is True
         key=d["decoded"]
+        self.link.walking_mode = "open" if (key in DIRECTIONS and not self.link.autonomous
+                                            and d.get("manual_open_walk") is True) else "bounded"
         if key not in DIRECTIONS: self.last_release=None
         self.permit=DrivePermit(case,rid) if key in DIRECTIONS else None
         self.gate="preset" if key in PRESETS and not self.venue else "standby"
@@ -546,6 +548,7 @@ class RobotSession:
             return result("cancelled","本次没有发出动作。",end=self.end())
         finally:
             self.link.autonomous = False
+            self.link.walking_mode = "bounded"
             self.case=self.permit=None;self.warm_start=False
             self.gate="standby"; self.epoch=self.press_generation=None
 

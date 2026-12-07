@@ -92,7 +92,11 @@ def pc2_sample(state_dir, expected, now):
     try:
         frame = private_json(run_directory(state_dir) / "live.json")
         if frame["identity"] == list(expected) and 0 <= now - frame["t"] <= MONITOR_TTL:
-            return to_wire(observation(frame["origin"], frame["pose"], frame["t"]), now)
+            origin=frame["origin"]
+            if "still" in frame:  # Older receiver snapshots do not support explicit calibration.
+                from .arena_calibration import board_path, effective_origin
+                origin=effective_origin(board_path(state_dir,expected), list(expected), origin)
+            return to_wire(observation(origin, frame["pose"], frame["t"]), now)
     except (OSError, KeyError, TypeError, ValueError, OverflowError):
         pass
     return None

@@ -1,0 +1,95 @@
+// The PIN and the uncommitted choice belong to this dialog, never to the shared screen state.
+import {getLocale, t} from '../../shared/locale.js';
+
+const hints = {
+  manual_bounded:'手动方向键在 6 × 4 米标定区内有效。',
+  manual_open:'仅本屏手动方向键可越界。请清空路线，由工作人员持手柄看护。',
+  autonomous:'点点在标定区内自主活动。访客可以提问，不能指挥动作。',
+};
+
+export function bindOperatorSettings(client, claim) {
+  const button=document.querySelector('#operationSwitch'), dialog=document.querySelector('#operationDialog');
+  if (!button || !dialog) return () => {};
+  const find=selector=>dialog.querySelector(selector);
+  const form=find('#operationForm'), pin=find('#operationPin'), submit=find('[data-enable]');
+  const center=find('[data-center]'), cancel=find('[data-cancel]'), menu=find('[data-settings]');
+  const radios=[...menu.querySelectorAll('input[name="profile"]')];
+  let state, entry, choice, timer, stage='pin', secret='', notice='', pending=false;
+  const current=()=>state.op.mode==='free'?'autonomous':state.walking==='open'?'manual_open':'manual_bounded';
+  const show=(node,text)=>{if(node.textContent!==t(text))node.textContent=t(text);};
+  const arm=()=>{clearTimeout(timer);timer=setTimeout(close,120000);};
+  const focus=()=> (stage==='pin'?pin:stage==='center'?cancel:radios.find(r=>r.checked)).focus({preventScroll:true});
+  function paint() {
+    button.disabled=!state?.online || !state.op || pending;
+    if (!entry) return;
+    form.hidden=stage!=='pin';menu.hidden=stage!=='settings';
+    const recenter=stage==='center', brief=find('[data-brief]'), status=find('[role=status]');
+    brief.hidden=!recenter;
+    show(brief,'请将机器人放在场地中心并站稳。当前位置将成为 (0, 0)，朝向和活动范围不变。');
+    show(find('h2'),recenter?'重新标定行走原点？':'临时设置');
+    show(cancel,recenter?'返回':'关闭');
+    show(submit,stage==='pin'?'进入设置':recenter?'确认标定':'应用选择');
+    show(find('[data-profile-help]'),hints[choice]);
+    show(find('[data-center-help]'),current()==='autonomous'?'切回人工模式后可标定原点。':!state.ready?'定位就绪后可标定原点。':'将当前位置设为行走区域的中心。');
+    status.hidden=!notice;show(status,notice);
+    for(const item of dialog.querySelectorAll('button,input')) item.disabled=pending;
+    for(const radio of radios) {
+      radio.checked=radio.value===choice;
+      radio.disabled=pending || (radio.value!==current() && radio.value!=='manual_bounded' && !state.ready);
+    }
+    center.disabled=pending || current()==='autonomous' || !state.ready || choice!==current();
+    submit.disabled=pending || (stage==='settings' && (choice===current() || radios.find(r=>r.checked).disabled));
+  }
+  function reset() {
+    clearTimeout(timer);entry=null;secret='';pin.value='';notice='';stage='pin';
+  }
+  function close() {
+    reset();
+    if(dialog.open){dialog.close();button.focus({preventScroll:true});}
+  }
+  function start() {
+    if(!state?.online || !state.op || pending || dialog.open)return;
+    reset();choice=current();entry={revision:state.op.revision,session:state.session,version:state.version};
+    paint();dialog.showModal();arm();
+  }
+  async function execute() {
+    if(!entry || pending || submit.disabled)return;
+    const snapshot=entry, step=stage, password=step==='pin'?pin.value:secret;
+    pin.value='';notice='';pending=true;paint();
+    try {
+      if(step==='pin') {
+        await client.post('operator-settings',{pin:password});
+        if(snapshot===entry){secret=password;stage='settings';}
+      } else if(step==='settings') {
+        const {owner,revision}=await client.post('operation-mode',{profile:choice,pin:password,session:snapshot.session,
+          revision:snapshot.revision,walking_revision:snapshot.version,confirmed:true,language:getLocale()});
+        if(owner)claim(snapshot.revision,revision,owner);
+        if(snapshot===entry)close();
+      } else {
+        await client.post('arena/calibrate',{pin:password,revision:snapshot.revision,session:snapshot.session,confirmed:true});
+        if(snapshot===entry){stage='settings';notice='原点已标定';}
+      }
+    } catch(error) {
+      if(snapshot===entry)notice=error.message;
+    } finally {
+      pending=false;paint();
+      if(snapshot===entry){arm();focus();}
+    }
+  }
+  button.addEventListener('click',start);
+  form.addEventListener('submit',e=>{e.preventDefault();execute();});
+  submit.addEventListener('click',()=>{if(stage==='pin')form.requestSubmit();else execute();});
+  for(const radio of radios)radio.addEventListener('change',()=>{choice=radio.value;notice='';paint();arm();});
+  center.addEventListener('click',()=>{stage='center';notice='';paint();arm();focus();});
+  cancel.addEventListener('click',()=>{if(stage==='center'){stage='settings';notice='';paint();arm();focus();}else close();});
+  find('[data-close]').addEventListener('click',close);
+  dialog.addEventListener('close',()=>{if(!dialog.open){reset();button.focus({preventScroll:true});}});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)close();});
+  window.addEventListener('pagehide',close);
+  window.addEventListener('exhibit:language',paint);
+  return (op,online,session,ready,walking,version)=>{
+    state={op,online,session,ready,walking,version};
+    if(entry && (!online || op?.revision!==entry.revision || session!==entry.session || version!==entry.version))close();
+    paint();
+  };
+}

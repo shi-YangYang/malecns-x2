@@ -87,7 +87,7 @@ class PlanarVelocity:
         return tuple((a-b)/dt for a,b in zip(xy,trail[0][1])) if dt >= .075 else None
 
 
-def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forward=0., turn=0., preset=None, extended=False, autonomous=False):
+def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forward=0., turn=0., preset=None, extended=False, autonomous=False, walking_mode="bounded"):
     """Return the effective stick. Reserve a lost SDK lease and braking before the bounded outer edge."""
     pos, heading = relative(origin, pose)
     if (not all(type(v) in (float,int) and math.isfinite(v) for v in (speed,yaw_rate,age,forward,turn))
@@ -116,6 +116,11 @@ def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forwar
         if any(abs(c)+reserve >= h for c,h in zip(pos,limits(PRESET_RADIUS))):
             raise ArenaBoundary("靠近活动区边界，未留足动作空间")
         return 0.,0.
+
+    # An open walk is an operator-held drive, not a general exception for every actuator.
+    # Pose, odometry freshness, leased input and physical speed protections still apply.
+    if walking_mode == "open" and not autonomous and not extended:
+        return forward, turn
 
     faces=[]
     near_directions=[]

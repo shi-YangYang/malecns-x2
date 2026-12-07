@@ -71,12 +71,13 @@ def main():
             raise ValueError("Not a native interactive simulator session")
         import sys
         sys.path.insert(0, "/")
+        from exhibit.arena_calibration import effective_origin
         from exhibit.arena import ArenaBlocked, ArenaBoundary, PlanarVelocity, check_motion, sim_origin, sim_pose
         from exhibit.agent_drive import fresh_arm, quarter_turn_rate
         from exhibit.contract import BASE, read_decision
         from exhibit.drive import CHORDS, DIRECTIONS, HEADING_GUARD, SWITCH_WINDOW, RenewedVelocity, SimPermit, stall_reason, straight_steering, switch_ticket
         from exhibit.joystick import BodyTravel, DriveStick, speed_bounds
-        launch_origin=sim_origin(startup)
+        launch_origin=effective_origin(session/"arena-center.json", registration["session_id"], sim_origin(startup))
         marker=session/"arena-preset.json"
         preset_until=json.loads(marker.read_text())["until"] if marker.exists() else 0.
         decision, root = read_decision(session, args.request)
@@ -132,6 +133,7 @@ def main():
                 if not o or value[1]!=0: raise ArenaBlocked("没有可用的活动区定位")
                 v,w=check_motion(launch_origin,sim_pose(o.position,o.quaternion),math.hypot(*o.linear[:2]),
                                  o.angular[2],time.monotonic()-o.received,velocity_xy,forward=value[0],turn=value[2],autonomous=decision.get("autonomous") is True,
+                                 walking_mode="open" if permit and decision.get("manual_open_walk") is True else "bounded",
                                  extended=(time.monotonic()<preset_until or not speed_frame or
                                            speed_frame[1].motion_status.player_state.value!=0))
                 value=(v,0.,w)

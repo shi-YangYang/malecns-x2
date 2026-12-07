@@ -105,21 +105,23 @@ def check():
             js("agentPrompt.value='给我介绍左视叶';agentPrompt.dispatchEvent(new Event('input'));agentForm.requestSubmit()")
             assert agent.entered.wait(3)
             reload()
-            until(lambda:js("chat.innerText.includes('思考中') && agentReset.disabled && agentSend.disabled && !agentPrompt.disabled"),
+            until(lambda:js("chat.innerText.includes('思考中') && agentReset.disabled && agentSend.disabled && agentPrompt.disabled"),
                   "reload lost the accepted thinking turn")
             print("PASS reload during thinking: same question and both controls locked")
             agent.prefix.set()
             until(lambda:js("chat.innerText.includes('第一段。')"),"follower did not receive the first delta")
             reload()
             until(lambda:js("chat.innerText.includes('第一段。') && agentReset.disabled"),"partial output was not restored")
-            js("agentPrompt.value='下一个问题';agentPrompt.dispatchEvent(new Event('input'));agentForm.requestSubmit();agentReset.click()")
+            assert js("agentPrompt.disabled && agentSend.disabled && agentReset.disabled")
+            js("agentForm.requestSubmit();agentReset.click()")
             agent.suffix.set()
             until(lambda:js("chat.querySelector('.chat-ink')?.textContent==='第一段。第二段。' && agentReset.disabled"),
                   "a recovered stream duplicated or skipped a chunk before completion")
             agent.finish.set()
-            until(lambda:js("chat.innerText.includes('第一段。第二段。') && !agentReset.disabled && !agentSend.disabled"),
-                  "terminal state did not unlock the draft")
-            assert js("!brainLens.open && chat.childElementCount===1 && agentPrompt.value==='下一个问题'")
+            until(lambda:js("chat.innerText.includes('第一段。第二段。') && !agentReset.disabled && !agentPrompt.disabled && agentSend.disabled"),
+                  "terminal state did not unlock the composer")
+            js("agentPrompt.value='下一个问题';agentPrompt.dispatchEvent(new Event('input'))")
+            assert js("!brainLens.open && chat.childElementCount===1 && !agentSend.disabled")
             assert len(agent.calls)==1
             print("PASS reload during streaming: one answer, no duplicated prefix, one producer, no tool replay")
             clock[0] += 3600  # Leave the same display idle, then reload its history.

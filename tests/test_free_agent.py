@@ -80,6 +80,38 @@ class Arbitration(unittest.TestCase):
             with self.assertRaises(Unavailable),self.free.manual(stale):pass
         with self.free.manual(self.free.rev): pass
 
+    def test_profile_handoff_keeps_open_walk_if_pose_changes_while_claiming(self):
+        app = self.server.app
+        app.state.update(session="sim", walking_mode="open", walking_revision=3)
+        app.walk_ticket = "existing"
+        request = dict(profile="autonomous", language="zh", revision=self.free.rev, session="sim",
+                       walking_revision=3, confirmed=True)
+        gates = []
+        def gate(stamp, rev, block):
+            gates.append(block)
+            self.stage.data["pose"] = {**POSE, "forward_m":3.}
+            return True
+        self.stage.touch_gate = gate
+        with self.assertRaisesRegex(Unavailable, "请先将机器人移回标定区"):
+            self.free.select_profile(request)
+        self.assertEqual(gates, [True, False])
+        self.assertEqual((self.free.rev, self.free.mode, app.state["walking_mode"], app.walk_ticket),
+                         (request["revision"], "manual", "open", "existing"))
+        self.assertFalse(self.stage.calls)
+
+    def test_stale_profile_and_stale_pose_are_not_an_outside_arena_error(self):
+        app = self.server.app
+        app.state.update(session="sim", walking_mode="open", walking_revision=3)
+        request = dict(profile="autonomous", language="en", revision=self.free.rev, session="sim",
+                       walking_revision=2, confirmed=True)
+        self.stage.touch_gate = Mock()
+        with self.assertRaisesRegex(Unavailable, "重新进入设置"):
+            self.free.select_profile(request)
+        self.stage.data["pose"] = {**POSE, "ttl_ms":0}
+        with self.assertRaisesRegex(Unavailable, "定位"):
+            self.free.select_profile({**request,"walking_revision":3})
+        self.stage.touch_gate.assert_not_called()
+
     def test_completion_after_reclaim_is_never_applied(self):
         ticket=enable(self.free)
         def delayed(*args):

@@ -14,6 +14,7 @@ from session import atomic, read, require
 
 def send(root, rid):
     sys.path.insert(0, "/")
+    from exhibit.arena_calibration import effective_origin
     from exhibit.arena import ArenaBlocked, check_motion, sim_origin, sim_pose
     from exhibit.contract import PRESETS, read_decision
     require(root.parent == Path("/agibot/data/var") and socket.if_nameindex() == [(1, "lo")]
@@ -32,7 +33,7 @@ def send(root, rid):
     rclpy.init()
     node = rclpy.create_node("malecns_documented_preset_set")
     try:
-        origin=sim_origin(start)
+        origin=effective_origin(root/"arena-center.json", d["session"], sim_origin(start))
         latest=None
         autonomous=d.get("autonomous") is True
         def player_idle():

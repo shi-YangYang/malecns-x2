@@ -123,7 +123,8 @@ class RobotLink(PhysicalFeedback):
             sample=self.arena.sample(self)
             extended=(time.monotonic()<self.preset_until or not self.mc or
                       self.mc[1].motion_status.player_state.value!=0)
-            forward,turn=check_motion(*sample, forward=forward, turn=turn, extended=extended, autonomous=getattr(self,"autonomous",False))
+            forward,turn=check_motion(*sample, forward=forward, turn=turn, extended=extended,
+                                      autonomous=getattr(self,"autonomous",False), walking_mode=getattr(self,"walking_mode","bounded"))
         m = self.Velocity()
         m.header.stamp = self.node.get_clock().now().to_msg()
         m.source = self.source

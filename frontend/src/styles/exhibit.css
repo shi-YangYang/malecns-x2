@@ -756,7 +756,19 @@ body { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 #operationDialog [data-close]{display:grid;place-items:center;width:44px;padding:0;border:0;border-radius:12px;background:transparent;color:#abbdcb}
 #operationDialog [data-close]:hover{background:#21364a;color:white}
 #operationDialog [data-close]:focus-visible{outline:2px solid #7bbed1;outline-offset:-4px}
-#operationDialog [data-free-brief]{margin-top:12px;color:#c3d3e0;font-size:.94rem;line-height:1.6}
+#operationDialog [hidden]{display:none!important}
+#operationDialog [data-settings]{display:grid;gap:12px;margin-top:18px}
+.control-profiles{border:0;margin:0;padding:0;min-width:0}
+.control-profiles legend{margin:0 0 8px;font-size:.9rem;color:#b4cbd8}
+.control-profiles label{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 12px;margin:4px 0 0;border:1px solid #3b566a;border-radius:10px;cursor:pointer}
+.control-profiles label:has(input:checked){border-color:#83e0d8;background:#163946;color:#e3fffc}
+.control-profiles input{flex:none;margin:0}
+#operationDialog [data-profile-help]{color:#bed0df;font-size:.88rem;line-height:1.5}
+.arena-center-setting{display:flex;gap:12px;align-items:center;border-top:1px solid #314a5e;padding-top:12px}
+#operationDialog [data-settings] button{font:inherit;background:#1b374b;color:#dcf7fc;border:1px solid #436275;border-radius:9px;padding:8px 12px}
+#operationDialog [data-center-help]{color:#a6bfcd;font-size:.88rem}
+#operationDialog [role=status]{margin-top:12px;color:#9de1dd}
+#operationDialog [data-brief]{margin-top:12px;color:#c3d3e0;font-size:.94rem;line-height:1.6}
 #operationDialog p{margin:0}
 #operationForm{margin:19px 0 0}
 #operationForm label{display:block;margin:0 0 7px;color:#dbe7f0;font-size:.88rem;font-weight:600}

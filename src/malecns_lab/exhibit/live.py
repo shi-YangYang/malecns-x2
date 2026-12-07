@@ -24,6 +24,7 @@ from .media import MediaClient
 from .pc2_wire import LINK_WINDOW
 from .round_narration import result_line
 from .session_history import exit_receipt
+from . import arena_calibration as center
 from .arena_view import layout, to_wire, sim_idle
 from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
 
@@ -88,6 +89,10 @@ class LiveExhibit:
         self.stream = None
         self.last_use = time.monotonic()
         self.dev_screens=0
+        self.calibrating = False
+        self.walk_ticket = self.walk_stamp = None
+        self.open_grips = deque(maxlen=8)
+        self.state.update(walking_mode="bounded",walking_revision=0)
         self.agent_drive = None
         self.spoken_round = None
         self.agent_turns = deque(maxlen=512)  # Only opaque IDs; never retain visitor text.
@@ -275,6 +280,7 @@ class LiveExhibit:
                 else: self._sim_status("error",str(e))
 
     def _sim_status(self, status, reason=None, *, presets_ready=False, wireless_connected=False):
+        if status in ("off","starting","sleeping","error"): self._restore_boundary()
         self._forget_suggestion()
         if status=="ready":
             self.connect_attempts=0
@@ -417,6 +423,9 @@ class LiveExhibit:
         report=self._robot_report()
         wifi=bool(self.pc2_client and report)
         link=self._motion_frame(report)
+        if self.state.get("walking_mode")=="open" and (not report.get("manual_open_walk") or
+                self.walk_stamp!=self._walking_stamp(report)):
+            self._restore_boundary()
         if self.change and not self._same_link(self.change.session,self.change.generation,self.change.peer,link):
             self._drop_change()
         status,reason,presets=self._robot_status(link)
@@ -570,14 +579,25 @@ class LiveExhibit:
         return bool(self.grip and self.grip.ended=="release" and
                     self.state["current"].get("input_cause") in NORMAL_RELEASES and not self.change)
 
-    def submit_from_panel(self,session,cue,rid,*,previous=None,**kwargs):
+    def submit_from_panel(self,session,cue,rid,*,previous=None,walk_ticket=None,**kwargs):
         with self.cv:
+            if getattr(self, "calibrating", False): raise Unavailable(center.NOT_IDLE)
             if not session or session!=self.state["session"]: raise Unavailable("连接已更新，请重新点选动作")
+            version=self.state.get("walking_revision",0)
+            def permit_press():
+                if cue not in DIRECTIONS or self.state.get("walking_mode")!="open": return
+                if not self.walk_ticket or walk_ticket!=self.walk_ticket:
+                    raise Unavailable("请先在本控制页解锁临时设置")
+                if self.mode=="real" and self.walk_stamp!=self._walking_stamp(self._robot_frame()):
+                    raise Unavailable(center.EXPIRED)
+                # Reserved direction changes may dispatch on the next grip renewal.
+                self.open_grips.append(rid)
             if cue not in DIRECTIONS and self.state.get("face_busy"): raise Unavailable("表情播放中，请稍后再试。")
             if previous is not None:
                 if rid in self.seen:
                     if self.seen[rid]!=cue: raise ValueError("请求编号已用于其他动作")
                     return False
+                permit_press()
                 return self._reserve_direction(previous,cue,rid,kwargs.get("grip"))
             # The transport has one command slot. Serialize only its dispatch/UP
             # receipt, never the physical playback or a standstill observation.
@@ -592,6 +612,8 @@ class LiveExhibit:
                 if (self.active or self.state["current"].get("id")!=prior or self.state["session"]!=session or self.change or
                         (peer,gen)!=(link.get("pc2_session"),link.get("handset_generation"))):
                     raise Unavailable("执行端暂不可用")
+            if self.state.get("walking_revision",0)!=version: raise Unavailable(center.EXPIRED)
+            permit_press()
             return self.submit(cue,rid,**kwargs)
 
     def submit(self,cue,rid,*,grip=None,origin=None):
@@ -600,6 +622,7 @@ class LiveExhibit:
                 or grip is not None and (not isinstance(grip,str) or not re.fullmatch("[a-f0-9]{32}",grip))):
             raise ValueError("方向键需要按住；手势只需点按")
         with self.cv:
+            if getattr(self, "calibrating", False): raise Unavailable(center.NOT_IDLE)
             if rid in self.seen:
                 if self.seen[rid] != cue: raise Unavailable("该互动编号已用于另一种刺激")
                 return False
@@ -629,6 +652,7 @@ class LiveExhibit:
 
     def stop(self):
         with self.cv:
+            self._restore_boundary()
             self._drop_change(); self.last_direction=None
             self._forget_suggestion()
             self.state["halted"]=True
@@ -694,7 +718,12 @@ class LiveExhibit:
                     if cancelled(): raise InterruptedError()
                     self.agent_drive.sent_at = time.monotonic()
                     if self.agent_drive.prepare_required: decision["agent_prepare"] = True
-                if self.grip: decision["control"]="hold"
+                if self.grip:
+                    decision["control"]="hold"
+                    if (self.state.get("walking_mode")=="open" and rid in self.open_grips and
+                            not self.agent_drive and not decision.get("autonomous") and
+                            self.walk_stamp==self._walking_stamp(link)):
+                        decision["manual_open_walk"]=True
                 if self.mode=="real": decision["handset_generation"]=self.press_generation
                 if self.pc2_client: decision["pc2_session"]=self.press_pc2
                 atomic(case/"decision.json",decision)
@@ -1042,6 +1071,7 @@ class LiveExhibit:
         return self._play_reserved_face(face, sid)
 
     def _reserve_face(self, face, sid):
+        if getattr(self, "calibrating", False): raise Unavailable(center.NOT_IDLE)
         if not isinstance(face,str) or face not in FACES: raise ValueError("无效表情")
         if self.state["halted"]:
             raise Unavailable("需现场确认，表情没有发送。")
@@ -1076,6 +1106,97 @@ class LiveExhibit:
             return sim_idle(load(self.simroot/"arena-view.json"), self.state["session"], time.time())
         except (OSError, TypeError, ValueError):
             return False
+
+    def _walking_stamp(self, link):
+        return self.state["session"], link.get("pc2_session"), link.get("handset_generation")
+
+    def _restore_boundary(self, *, notify=True):
+        if self.state.get("walking_mode")!="open": return
+        self.walk_ticket=self.walk_stamp=None
+        self.open_grips.clear()
+        self.state.update(walking_mode="bounded",walking_revision=self.state["walking_revision"]+1)
+        if notify:
+            self._event("system",walking_mode="bounded",walking_revision=self.state["walking_revision"])
+
+    def set_walking_mode(self, session, version, mode, *, notify=True):
+        with self.cv:
+            if (not session or session!=self.state["session"] or type(version) is not int or
+                    version!=self.state.get("walking_revision",0)):
+                raise Unavailable(center.EXPIRED)
+            if mode not in ("open","bounded"): raise ValueError("无效行走模式")
+            if self.calibrating or self.active or self.change or self.state.get("face_busy"):
+                raise Unavailable("请等待当前互动结束")
+            if mode=="bounded":
+                self._restore_boundary()
+                return {"walking_mode":"bounded"}
+            link=self._robot_frame() if self.mode=="real" else {}
+            if (self.state.get("walking_mode")=="open" or not self._available(link) or self.state["halted"]
+                    or not self._free_body_idle(link) or not self.arena_frame(session).get("pose")):
+                raise Unavailable("需先连接、确认场地定位与机身空闲")
+            if self.mode=="real" and link.get("manual_open_walk") is not True:
+                raise Unavailable("接收器不支持自由行走")
+            self._forget_suggestion()
+            self.last_direction=self.issued_change=self.unstarted_key=None
+            self.walk_stamp=self._walking_stamp(link)
+            self.walk_ticket=uuid.uuid4().hex
+            self.open_grips.clear()
+            self.state.update(walking_mode="open",walking_revision=version+1)
+            if notify:
+                self._event("system",walking_mode="open",walking_revision=version+1)
+            return {"walking_mode":"open","walk_ticket":self.walk_ticket}
+
+    def calibrate_origin(self, session):
+        with self.cv:
+            if not session or session != self.state["session"] or not self.simroot:
+                raise Unavailable(center.EXPIRED)
+            link = self._robot_frame() if self.mode == "real" else {}
+            if not self._available(link) or self.state["halted"]:
+                raise Unavailable(center.NOT_READY)
+            if self.calibrating or self.active or self.change or self.state.get("face_busy"):
+                raise Unavailable(center.NOT_IDLE)
+            self.calibrating = True
+            try:
+                if self.mode == "dev":
+                    frame = load(self.simroot / "arena-view.json")
+                    now = time.time()
+                    if frame.get("session") != session or not to_wire(frame.get("arena"), now):
+                        raise Unavailable(center.NOT_READY)
+                    if not sim_idle(frame, session, now):
+                        raise Unavailable(center.NOT_IDLE)
+                    center.save_center(self.simroot / "arena-center.json", session, frame["boot_origin"], frame["raw_pose"])
+                else:
+                    if not self.pc2_client or not link.get("center_frame") or link.get("next_only"):
+                        raise Unavailable(center.NOT_READY)
+                    if not self._free_body_idle(link):
+                        raise Unavailable(center.NOT_IDLE)
+                    self._request_board_center(session, link)
+                self.last_direction = self.issued_change = self.unstarted_key = None
+            except Unavailable:
+                raise
+            except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+                raise Unavailable(center.NOT_READY) from exc
+            finally:
+                self.calibrating = False
+                self.cv.notify_all()
+
+    def _request_board_center(self, session, link):
+        root, rid = self.simroot, uuid.uuid4().hex
+        now = time.monotonic()
+        atomic(root / "center-request.json", dict(id=rid, session=session, peer=link["pc2_session"],
+               generation=link["handset_generation"], frame=link["center_frame"], until=now+.75))
+        while time.monotonic() < now+2:
+            if session != self.state["session"] or self.closing.is_set():
+                break
+            try:
+                receipt = load(root / "center-reply.json")
+            except FileNotFoundError:
+                receipt = {}
+            if receipt.get("id") == rid:
+                if receipt.get("ok") is True:
+                    return
+                raise Unavailable(center.NOT_IDLE if receipt.get("error") == center.NOT_IDLE else center.NOT_READY)
+            self.cv.wait(.04)
+        raise Unavailable(center.UNKNOWN)
 
     def arena_frame(self, sid):
         # A read cannot start a session, extend its idle life, or renew an input.

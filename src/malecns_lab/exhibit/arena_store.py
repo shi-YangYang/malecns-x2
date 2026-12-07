@@ -10,6 +10,7 @@ from uuid import UUID
 
 from .arena import ArenaBlocked, PlanarVelocity, POSE_AGE, checked_pose, chest_forward_xy
 from .boot_identity import private_json
+from .arena_calibration import board_path, effective_origin
 
 WAIT = "等待确认开机活动区原点，请将机器人保持在开机标记处"
 LOST = "活动区定位未确认，本次未发运动指令"
@@ -140,6 +141,11 @@ class ArenaMonitor:
         # travel independently from the same verified continuous leg odometry.
         velocity=self.planar.sample(now,pose[:2])
         observed=math.hypot(*velocity) if velocity is not None else None
+        if not stationary or observed is None or observed > .04:
+            self.still=None
+        elif self.still is None:
+            self.still=now
+        stable=self.still is not None and now-self.still >= STABLE_TIME
         if self.anchor is None:
             if not early or (self.first and (math.dist(pose[:2],self.first[:2])>.08 or
                        sum(a*b for a,b in zip(pose[2:],self.first[2:]))<math.cos(math.radians(6)))):
@@ -147,13 +153,11 @@ class ArenaMonitor:
             if self.first is None:
                 _write(self.seed,{"writer":ident[1],"pose":pose},once=True)
                 self.first=pose
-            if not stationary or observed is None or observed>.04: self.still=None;return
-            if self.still is None: self.still=now
-            if now-self.still < STABLE_TIME: return
+            if not stable: return
             _write(self.file,{"writer":ident[1],"origin":self.first},once=True)
             self.anchor=self.first
         if observed is not None and now-self.last_sent>=.075:
-            _write(self.runtime/"live.json",dict(identity=ident,origin=self.anchor,pose=pose,speed=observed,velocity_xy=velocity,t=now))
+            _write(self.runtime/"live.json",dict(identity=ident,origin=self.anchor,pose=pose,still=stable,speed=observed,velocity_xy=velocity,t=now))
             self.last_sent=now
 
 
@@ -190,5 +194,6 @@ class ArenaReader:
             if vector is not None and (len(vector)!=2 or not all(type(v) in (int,float) and math.isfinite(v) for v in vector)
                                        or not math.isclose(math.hypot(*vector),measured,abs_tol=1e-5)):
                 raise ArenaBlocked(LOST)
-            return checked_pose(data["origin"]),pose,max(speed,measured),max(abs(angular),abs(heading_rate)),now-tic,vector
+            origin = effective_origin(board_path(self.directory.parent, ident), list(ident), data["origin"])
+            return origin,pose,max(speed,measured),max(abs(angular),abs(heading_rate)),now-tic,vector
         except (TypeError,ValueError,KeyError,OverflowError): raise ArenaBlocked(LOST) from None

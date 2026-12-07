@@ -22,6 +22,7 @@ def _submit(server, body, *, held):
         raise ValueError("请在当前控制屏确认建议")
     fresh = server.app.submit_from_panel(
         body.get("session"), cue, rid, grip=grip, previous=body.get("previous"),
+        **({"walk_ticket":body["walk_ticket"]} if held and "walk_ticket" in body else {}),
     )
     return (202 if fresh else 200), {"request_id": rid, "new": fresh}
 
@@ -70,14 +71,56 @@ def display_connect(server, body):
     return 202, {"status": link["status"], "retry_after_ms": link["retry_after_ms"]}
 
 
-def operation_mode(server, body):
-    # Authorize explicit panel requests only; handset takeover and automatic release never use this route.
+def _pin_error(server, body):
     if not re.fullmatch(r"[0-9]{4}", server.mode_pin):
         return 503, {"error": "模式密码未配置，请联系工作人员"}
     pin = body.get("pin")
     if not isinstance(pin, str) or not re.fullmatch(r"[0-9]{4}", pin) or not hmac.compare_digest(pin, server.mode_pin):
         return 403, {"error": "模式密码不正确"}
-    return 200, server.autonomy.switch({k: v for k, v in body.items() if k != "pin"})
+    return None
+
+
+def settings_unlock(server, body):
+    if set(body) != {"pin"}:
+        raise ValueError("无效的设置请求")
+    if failure := _pin_error(server, body):
+        return failure
+    ticket = getattr(server.app, "walk_ticket", None)
+    return 200, {"unlocked": True, **({"walk_ticket":ticket} if isinstance(ticket,str) else {})}
+
+
+def walking_mode(server, body):
+    if failure := _pin_error(server, body):
+        return failure
+    if set(body)!={"pin","session","revision","walking_revision","mode","confirmed"} or body["confirmed"] is not True:
+        raise ValueError("需要明确确认行走模式")
+    guard=server.autonomy
+    with guard.lock:
+        if guard.mode!="manual" or guard.rev!=body["revision"]:
+            return 409, {"error":"连接或模式已更新，请重新进入设置"}
+        return 200, server.app.set_walking_mode(body["session"],body["walking_revision"],body["mode"])
+
+
+def calibrate_origin(server, body):
+    if failure := _pin_error(server, body):
+        return failure
+    if set(body) != {"pin", "session", "revision", "confirmed"} or body["confirmed"] is not True:
+        raise ValueError("需要明确确认标定")
+    # HTTP admission owns this manual revision until the receiver answers.
+    guard = server.autonomy
+    with guard.lock:
+        if guard.mode != "manual" or body["revision"] != guard.rev:
+            return 409, {"error": "连接或模式已更新，请重新进入设置"}
+    server.app.calibrate_origin(body["session"])
+    return 200, {"calibrated": True}
+
+
+def operation_mode(server, body):
+    if failure := _pin_error(server, body):
+        return failure
+    request = {k: v for k, v in body.items() if k != "pin"}
+    select = server.autonomy.select_profile if "profile" in request else server.autonomy.switch
+    return 200, select(request)
 
 
 def operation_lease(server, body):

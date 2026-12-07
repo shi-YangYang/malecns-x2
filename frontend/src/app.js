@@ -185,7 +185,7 @@ function adoptSnapshot(s) {
 }
 function render() {
   if (!state) return;
-  syncOperation(state.operation,connected);
+  syncOperation(state.operation, connected, state.session, !!state.session && state.target_status==='ready' && !state.halted, state.walking_mode, state.walking_revision);
   const free=state.operation?.mode==='free';
   menu.sync(state);
   const cur = state.current,

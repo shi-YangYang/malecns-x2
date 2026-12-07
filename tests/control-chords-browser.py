@@ -55,7 +55,7 @@ def check():
                 cdp("Emulation.setDeviceMetricsOverride",width=1512,height=860,deviceScaleFactor=1,mobile=False)
                 cdp("Emulation.setTouchEmulationEnabled",enabled=True,maxTouchPoints=5)
                 cdp("Page.navigate",url=f"http://127.0.0.1:{server.server_port}/control")
-                until(lambda:js("document.querySelector('#forward')?.disabled===false"),"pad not ready")
+                until(lambda:js("document.querySelector('#screenLoading')?.hidden && !document.querySelector('main').inert && document.querySelector('#forward')?.disabled===false"),"pad not ready")
                 js("window.inputs=[];for(const kind of ['pointerdown','pointerup','pointercancel','lostpointercapture'])document.addEventListener(kind,e=>inputs.push([kind,e.pointerId,e.target.id]),true)")
                 xy={}
                 for i,k in enumerate(("forward","left","backward","right"),1):

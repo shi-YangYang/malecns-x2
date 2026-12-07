@@ -7,12 +7,17 @@ from .face_catalog import FACES
 from .live import Unavailable
 
 
+def fresh_pose(pose):
+    if not isinstance(pose, dict):
+        return False
+    values = [pose.get(k) for k in ("forward_m", "left_m", "yaw_deg", "ttl_ms")]
+    return all(type(n) in (int, float) and math.isfinite(n) for n in values) and 0 < values[-1] <= 950
+
+
 def in_room(pose, cue):
-    if not isinstance(pose, dict) or not 0 < pose.get("ttl_ms", 0) <= 950:
+    if not fresh_pose(pose):
         return False
-    x, y, yaw = (pose.get(k) for k in ("forward_m","left_m","yaw_deg"))
-    if not all(type(n) in (int, float) and math.isfinite(n) for n in (x,y,yaw)):
-        return False
+    x, y, yaw = (pose[k] for k in ("forward_m", "left_m", "yaw_deg"))
     radius = PRESET_RADIUS if cue in PRESETS else BODY_RADIUS
     # Check current footprint and look ahead before offering a translation.
     # The receiver independently reserves speed-dependent braking distance each SDK tick.

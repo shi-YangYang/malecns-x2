@@ -20,16 +20,17 @@ export function setupArenaMap(root) {
   function stop() {
     ++generation; channel=''; clearTimeout(timer); request?.abort(); clear();
   }
-  function configure(area) {
+  function configure(area,openWalk) {
     const {width_m:w,depth_m:d,buffer_width_m:bw=w,buffer_depth_m:bd=d,site_width_m:sw=w,site_depth_m:sd=d}=area;
     if (![w,d,bw,bd,sw,sd].every(v=>Number.isFinite(v)&&v>0) || bw<w || bd<d || sw<bw || sd<bd) return false;
-    const key=[w,d,bw,bd,sw,sd].join('/');
+    const key=[w,d,bw,bd,sw,sd,openWalk].join('/');
     if (geometry?.key===key) return true;
-    geometry={key,w,d,bw,bd,sw,sd};
+    geometry={key,w,d,bw,bd,sw,sd,openWalk};
+    for(const r of [bounds,buffer,site])r.style.display=openWalk?'none':'';
     field.setAttribute('viewBox',[-sw/2-.15,-sd/2-.15,sw+.30,sd+.30].join(' '));
     for (const [r,width,height] of [[bounds,w,d],[buffer,bw,bd],[site,sw,sd]])
       for (const [k,v] of Object.entries({x:-width/2,y:-height/2,width,height})) r.setAttribute(k,v);
-    size.textContent=w+' × '+d+' m';
+    size.textContent=openWalk?'自由行走':w+' × '+d+' m';
     return true;
   }
   function render(p,elapsed) {
@@ -41,6 +42,13 @@ export function setupArenaMap(root) {
     const offSite=Math.abs(x)>sw/2 || Math.abs(y)>sd/2;
     const outside=Math.abs(x)>bw/2 || Math.abs(y)>bd/2;
     const inBuffer=Math.abs(x)>w/2 || Math.abs(y)>d/2;
+    if(geometry.openWalk) {
+      // Follow measured odometry rather than clamping the robot to the old floor marks.
+      field.setAttribute('viewBox',[x-sw/2-.15,y-sd/2-.15,sw+.3,sd+.3].join(' '));
+      marker.removeAttribute('hidden');edge.setAttribute('hidden','');
+      marker.setAttribute('transform',`translate(${x} ${y}) rotate(${-p.yaw_deg})`);
+      state('live');expiry=setTimeout(clear,p.ttl_ms-elapsed);return;
+    }
     marker.toggleAttribute('hidden',offSite);
     edge.toggleAttribute('hidden',!offSite);
     if (offSite) {
@@ -69,9 +77,9 @@ export function setupArenaMap(root) {
   }
   return {
     sync(s, connected) {
-      const valid=s.play_area && configure(s.play_area);
+      const valid=s.play_area && configure(s.play_area,s.walking_mode==='open');
       const eligible=valid&&connected&&s.session&&!document.hidden&&['ready','waiting','starting'].includes(s.target_status);
-      const next=eligible?[s.instance,s.mode,s.session].join(':'):'';
+      const next=eligible?[s.instance,s.mode,s.session,geometry.key].join(':'):'';
       if (next===channel) return;
       stop(); channel=next;
       if (next) poll(s.session,generation);

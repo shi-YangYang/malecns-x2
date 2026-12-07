@@ -10,6 +10,8 @@ from session import atomic, read, require
 
 def observe(root):
     sys.path.insert(0, "/")
+    from exhibit.arena import ArenaBlocked, sim_pose
+    from exhibit.arena_calibration import effective_origin
     from exhibit.arena_view import BODY_TTL, SimulationSamples
     import rclpy
     from aimdk_msgs.msg import McCommonState
@@ -23,6 +25,7 @@ def observe(root):
             and os.readlink("/proc/self/ns/pid") == (root/"pidns").read_text()
             and start["session_id"] == sid and start["status"] == "ready", "Not the owned simulator")
     samples = SimulationSamples(start)
+    boot = samples.origin
     path = root/"arena-view.json"
     rclpy.init()
     node = rclpy.create_node("malecns_exhibit_arena_view")
@@ -45,7 +48,14 @@ def observe(root):
         last_write = now
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
-        pose = samples.measure(stamp, (p.x, p.y), (q.x, q.y, q.z, q.w), now, wall)
+        quat = (q.x, q.y, q.z, q.w)
+        raw = None
+        try:
+            samples.origin = effective_origin(root/"arena-center.json", sid, boot)
+            pose = samples.measure(stamp, (p.x, p.y), quat, now, wall)
+            if pose: raw = sim_pose((p.x, p.y), quat)
+        except ArenaBlocked:
+            pose = None
         twist = msg.twist.twist
         quiet = math.hypot(twist.linear.x, twist.linear.y) < .035 and abs(twist.angular.z) < .055
         if pose and quiet and player and player[1] and 0 <= now-player[0] < .2:
@@ -53,7 +63,7 @@ def observe(root):
         else:
             quiet_since=None
         until = wall+BODY_TTL-(now-player[0]) if quiet_since is not None and now-quiet_since>=.5 else None
-        atomic(path, {"session": sid, "arena": pose, "body_idle_until": until})
+        atomic(path, {"session": sid, "arena": pose, "body_idle_until": until, "boot_origin": boot, "raw_pose": raw})
 
     try:
         node.create_subscription(Odometry, "/aima/hal/odom/state", sample, qos)

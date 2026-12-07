@@ -125,12 +125,16 @@ class ModeRouting(unittest.TestCase):
     def test_physical_preset_serializes_source_including_on_cancel(self):
         link=RobotLink.__new__(RobotLink)
         link.source="test";link.pre=Mock();link.node=Mock()
+        link.preset_until=0.;link.arena=Mock()
+        origin=(0.,0.,1.,0.)
+        link.arena.sample.return_value=(origin,origin,0.,0.,0.,(0.,0.))
         link.Preset=NS(Request=lambda:NS(header=NS(),input_source=NS(),motion=NS(),area=NS()))
         for cancel in (False,True):
             link.preset(PRESETS["wave"],cancel)
             req=link.pre.call_async.call_args.args[0]
             self.assertEqual((req.input_source.name,req.input_source.priority,req.input_source.timeout),("test",40,1000))
             self.assertEqual((req.motion.value,req.area.value,req.interrupt),(0 if cancel else 1002,2,cancel))
+        link.arena.sample.assert_called_once_with(link)  # Never block a cancellation on pose.
 
 
 class FakeLink:

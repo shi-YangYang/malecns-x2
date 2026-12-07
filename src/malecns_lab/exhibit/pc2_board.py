@@ -9,6 +9,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from .arena_view import pc2_sample
+from .arena_calibration import board_center, NOT_IDLE, NOT_READY
 from .agent_drive import fresh_arm
 from .contract import PRESETS, intent_for, qualified
 from .drive import DIRECTIONS, LEASE_SECONDS
@@ -72,6 +73,7 @@ class BoardRounds:
         self.root,self.graph=root,graph
         self.worker=worker
         self.sid=root.name.removeprefix("robot-")
+        self.center_receipt=None
         self.case=None;self.seq=0;self.until=0.;self.ended=False;self.hold=True;self.closed=False
         self.seen=set();self.release_ok=False;self.nominated=None;self.revoked=set()
 
@@ -85,6 +87,10 @@ class BoardRounds:
                             prepared_hold=m.get("prepared_hold") is True,
                             presets_ready=m["ready"] and m.get("presets_ready") is True,
                             direction_transfer=m.get("direction_transfer") is True,next_only=m.get("next_only"))
+                if m.get("manual_open_walk") is True: report["manual_open_walk"]=True
+                identity=m.get("arena_identity")
+                if m.get("center_calibration") is True and isinstance(identity,list) and len(identity)==2:
+                    report["center_frame"]=identity
                 if view:
                     pose = pc2_sample(self.root.parent.parent, m.get("arena_identity"), time.monotonic())
                     if pose is not None:
@@ -129,6 +135,7 @@ class BoardRounds:
     def snapshot(self):
         with tx_lock(self.root): self.expire()
         msg=dict(link=self.link(view=True))
+        if self.center_receipt: msg["center_receipt"]=self.center_receipt
         if self.case:
             for key in ("feedback","done"):
                 p=self.case/(key+".json")
@@ -150,10 +157,12 @@ class BoardRounds:
             (self.root/"heartbeat").touch()
             self.expire()
             op=msg.get("op")
-            fields={"poll":set(),"ack":{"id"},"release":{"id"},"stop":{"id"},"expired":{"id"},
+            fields={"set_center":{"id","generation","frame"},"poll":set(),"ack":{"id"},"release":{"id"},"stop":{"id"},"expired":{"id"},
                     "renew":{"id","seq","left_ms"},"neutral":{"id","next","left_ms"},
                     "preset":{"id","origin","preset","graph","generation","symbols","window_votes","age_ms"},
                     "start":{"id","seq","left_ms","origin","direction","graph","generation","symbols","window_votes","age_ms"}}
+            if op=="start" and msg.get("manual_open_walk") is True and "autonomous" not in msg:
+                fields[op].add("manual_open_walk")
             if op in ("start","preset") and msg.get("autonomous") is True:
                 fields[op].add("autonomous")
             if op=="start" and msg.get("autonomous") is True and msg.get("agent_prepare") is True:
@@ -161,6 +170,24 @@ class BoardRounds:
             if op=="renew" and msg.get("arm") is True and getattr(self,"prepare",False):
                 fields[op].add("arm")
             if op not in fields or set(msg)!=(fields[op]|{"op"}): raise ValueError("未知的无线动作字段")
+            if op=="set_center":
+                rid=msg["id"]
+                if not ident(rid): raise ValueError("无效的请求编号")
+                if rid in self.seen: return
+                self.seen.add(rid)
+                report=self.link()
+                error=None
+                if (late or not report.get("center_frame") or msg["frame"]!=report["center_frame"]
+                        or type(msg["generation"]) is not int or msg["generation"]!=report.get("handset_generation")):
+                    error=NOT_READY
+                elif self.case or not report.get("ready") or not report.get("free_body_idle") or report.get("next_only"):
+                    error=NOT_IDLE
+                else:
+                    try: board_center(self.root.parent.parent,report["center_frame"],time.monotonic())
+                    except (OSError,TypeError,KeyError,ValueError) as exc:
+                        error=NOT_IDLE if str(exc)==NOT_IDLE else NOT_READY
+                self.center_receipt={"id":rid,"ok":error is None,"error":error}
+                return
             if op=="poll": return
             rid=msg["id"]
             if not ident(rid): raise ValueError("无效的请求编号")
@@ -224,6 +251,8 @@ class BoardRounds:
         if link["handset_generation"]>gen:
             out=dict(phase="yielded",message="手柄已接管，本轮未发送。",end=HANDSET_TAKEOVER,
                      handset_generation=link["handset_generation"])
+        elif m.get("manual_open_walk") is True and not (hold and link.get("manual_open_walk") is True and "autonomous" not in m):
+            out=dict(phase="not_started",message="接收器不支持自由行走",end="not_admitted")
         elif hold and m.get("autonomous") is True and not (self.prepare and link.get("prepared_hold")):
             out=dict(phase="not_started",message="接收端尚不支持本轮起步确认。",end="no_gait")
         elif (rid in self.revoked or m.get("autonomous") is True and not link.get("free_body_idle") or not link["ready"] or link.get("next_only") not in (None,rid) or (not hold and not link.get("presets_ready")) or
@@ -233,6 +262,7 @@ class BoardRounds:
             atomic(self.case/"decision.json",dict(schema="malecns.live-decision.v2",session=self.sid,request_id=rid,
                    graph_sha256=self.graph,handset_generation=gen,decoded=key,intent=intent_for(key),control="hold" if hold else None,
                    **({"autonomous":True} if m.get("autonomous") is True else {}),
+                   **({"manual_open_walk":True} if m.get("manual_open_walk") is True else {}),
                    **({"agent_prepare":True} if self.prepare else {}),
                    symbols=m["symbols"],window_votes=m["window_votes"],created_mono=created))
             atomic(self.root/"next.json",dict(session=self.sid,request_id=rid))

@@ -37,7 +37,7 @@ def check():
             until(lambda:js("panel.document?.querySelectorAll('.base-choice').length===4"),"control not ready")
             js(toggle+".click()")
             until(lambda:js("panel.document.documentElement.lang==='en' && panel.document.querySelector('#forward').innerText==='Forward'"),"screens did not sync")
-            assert js("voiceTitle.textContent==='Pip’s thoughts' && agentPrompt.placeholder==='Ask a question…'")
+            assert js("voiceTitle.textContent==='Pip’s thoughts' && agentPrompt.placeholder==='Tap to type your question…'")
             # A literal matching a UI label must never be translated as visitor input.
             def ask(question,lang,fragment):
                 js(f"agentPrompt.value='{question}';agentPrompt.dispatchEvent(new Event('input'));agentForm.requestSubmit()")
@@ -55,7 +55,7 @@ def check():
             def visit(page):
                 cdp("Page.navigate",url=origin+"/"+page)
                 selector=".atlas-pin" if page=="display" else ".base-choice"
-                until(lambda:js(f"document.documentElement.lang==='en' && document.querySelectorAll('{selector}').length===4"),page+" not ready")
+                until(lambda:js(f"document.documentElement.lang==='en' && document.querySelectorAll('{selector}').length===4 && screenLoading.hidden && !document.querySelector('main').inert"),page+" not ready")
             def fits(selector):
                 return js(f"""[...document.querySelectorAll({selector!r})].every(el=>{{
                 const b=el.getBoundingClientRect();return b.width===0 || (b.left>=-1 && b.right<=innerWidth+1 && el.scrollWidth<=el.clientWidth+2);

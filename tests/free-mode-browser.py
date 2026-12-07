@@ -30,7 +30,8 @@ def check():
         app.proc=Mock();app.proc.poll.return_value=None;app.brain=Mock(graph_hash="fixture");app.gesture_ack=Event()
         sid=uuid4().hex
         app.state.update(brain="ready",sim="ready",session=sid)
-        app.arena_frame=lambda stamp: {"session":sid,"pose":{"forward_m":0,"left_m":0,"yaw_deg":0,"ttl_ms":580}}
+        location={"forward_m":0,"left_m":0,"yaw_deg":0,"ttl_ms":580}
+        app.arena_frame=lambda stamp: {"session":sid,"pose":location.copy()}
         app._free_body_idle=lambda link: True
         config=Path(tmp)/".env";config.write_text("X2_MODE_PIN=3857\n")
         server=Server(0,app,agent_env=config);server.agent=agent;server.voice=None
@@ -67,15 +68,46 @@ def check():
                 for kind in ("keyDown","keyUp"):
                     panel("Input.dispatchKeyEvent",type=kind,key="Escape",code="Escape",windowsVirtualKeyCode=27)
                 until(lambda:p("!operationDialog.open"),"Escape did not dismiss")
-                assert p("operationSwitch.textContent==='自由模式'")
+                assert p("operationSwitch.textContent==='临时设置'")
                 p("operationSwitch.click();operationPin.value='0000';operationForm.requestSubmit()")
                 until(lambda:p("document.body.innerText.includes('模式密码不正确') && !operationPin.disabled"),"wrong PIN not rejected")
                 assert p("operationDialog.open && operationPin.value==='' && manualMask.hidden")
                 p("operationPin.value='3857';operationForm.requestSubmit()")
+                until(lambda:p("!operationDialog.querySelector('[data-settings]').hidden && operationDialog.querySelectorAll('input[name=profile]').length===3"),"settings not unlocked")
+                import time
+                from malecns_lab.exhibit.live import atomic
+                from malecns_lab.exhibit.arena_view import observation
+                p("operationDialog.querySelector('[data-center]').click()")
+                assert p("operationTitle.textContent==='重新标定行走原点？'") and not (app.simroot/"arena-center.json").exists()
+                boot, pose, now=(0,0,1,0),(1,1.5,0,1),time.time()
+                atomic(app.simroot/"arena-view.json",dict(session=sid,arena=observation(boot,pose,now),
+                      raw_pose=pose,boot_origin=boot,body_idle_until=now+.44))
+                p("operationDialog.querySelector('[data-enable]').click()")
+                until(lambda:p("operationDialog.querySelector('[role=status]').textContent==='原点已标定'"),"calibration receipt not shown")
+                center_bytes=(app.simroot/"arena-center.json").read_bytes()
+                def unlock():
+                    p("operationSwitch.click();operationPin.value='3857';operationForm.requestSubmit()")
+                    until(lambda:p("operationDialog.open && !operationDialog.querySelector('[data-settings]').hidden"),"settings locked")
+                def choose(profile):
+                    p(f"operationDialog.querySelector('input[value={profile}]').click();operationDialog.querySelector('[data-enable]').click()")
+                assert p("operationDialog.querySelector('input[value=manual_bounded]').checked")
+                choose("manual_open")
+                until(lambda:app.state["walking_mode"]=="open" and p("!operationDialog.open && arenaBounds.style.display==='none'"),"manual-open not applied")
+                previous=app.walk_ticket
+                assert previous and (app.simroot/"arena-center.json").read_bytes()==center_bytes
+                unlock();location["forward_m"]=3
+                choose("autonomous")
+                until(lambda:p("operationDialog.open && operationDialog.querySelector('[role=status]').textContent==='请先将机器人移回标定区'"),"missing outside-arena response")
+                assert server.autonomy.mode=="manual" and app.walk_ticket==previous and not app.active
+                assert (app.simroot/"arena-center.json").read_bytes()==center_bytes
+                location["forward_m"]=0
+                p("operationDialog.querySelector('[data-enable]').click()")
                 until(lambda:p("!manualMask.hidden && document.querySelector('.pad').inert && document.querySelector('.direction-well').inert && !operationSwitch.disabled"),"controls not locked")
                 assert p("""[...document.querySelectorAll('#baseActions button,#presetActions button')].every(b=>{
                   const r=b.getBoundingClientRect();return !r.width||!!document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('#manualMask');
-                }) && manualMask.textContent.includes('自由模式中，无法人工控制') && !document.querySelector('.screen-nav').closest('[inert]')""")
+                }) && manualMask.textContent.includes('点点自主中，无法人工控制') && !document.querySelector('.screen-nav').closest('[inert]')""")
+                assert app.state["walking_mode"]=="bounded" and app.walk_ticket is None
+                assert (app.simroot/"arena-center.json").read_bytes()==center_bytes
                 capture(panel,"control-free.png")
                 p("document.querySelector('[data-locale-toggle]').click()")
                 until(lambda:p("document.documentElement.lang==='en' && manualMask.textContent.includes('Manual controls locked')"),"mask not translated")
@@ -113,6 +145,14 @@ def check():
                 p("operationSwitch.click()")
                 assert p("operationDialog.open && operationPin.value==='' && !manualMask.hidden")
                 p("operationPin.value='3857';operationForm.requestSubmit()")
+                until(lambda:p("!operationDialog.querySelector('[data-settings]').hidden && operationDialog.querySelectorAll('input[name=profile]').length===3"),"settings not unlocked")
+                assert p("operationDialog.querySelector('[data-center]').disabled")
+                choose("manual_open")
+                until(lambda:app.state["walking_mode"]=="open" and p("!operationDialog.open && manualMask.hidden"),"direct manual-open handoff failed")
+                assert app.walk_ticket and app.walk_ticket!=previous
+                unlock();choose("manual_bounded")
+                until(lambda:app.state["walking_mode"]=="bounded" and p("!operationDialog.open"),"bounded manual profile not restored")
+                assert (app.simroot/"arena-center.json").read_bytes()==center_bytes and not app.active
                 until(lambda:p("manualMask.hidden && !document.querySelector('.pad').inert && !document.querySelector('#baseActions button').disabled"),"manual controls did not return")
                 print("Return: reduced motion respected; control page reopened in free mode; Take control unlocked manual inputs.")
                 fail_atlas.set()

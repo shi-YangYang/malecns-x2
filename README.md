@@ -1,62 +1,44 @@
-# MaleCNS × AgiBot X2
+# MaleCNS × AgiBot X2 _(malecns-x2)_
+
+<img src="assets/head-screen/expression-poses.png" alt="Four of Pip’s compound-eye expressions: curious, winking, starry and heart-shaped" width="600">
+
+[![Python 3.10+](assets/readme/python.svg)](pyproject.toml)
+
+A fruit fly model for the AgiBot X2 robot.
 
 English · [简体中文](README.zh-CN.md)
 
-Hold **Turn left** on the touchscreen and watch neurons light up in the [fruit fly brain model](https://male-cns.janelia.org/) on the wall display. The system decodes a movement from that activity. The X2 turns only if the decoded direction matches your choice.
+Hold **Turn left** on the touchscreen to see which neurons light up on the wall display. X2 turns only if the direction decoded from the fly brain matches the button. You can also rotate the atlas or ask Pip, “Why did the left side light up?”
 
-- **Explore the brain:** Rotate the atlas, open a region and follow connections between neurons. The wall display mirrors your view as you explore on the touchscreen.
-- **Control the robot:** Hold a direction to move and release to stop. Wave, make a heart or choose from 28 expressions for the robot’s face. Switching to the controls leaves the brain visible on the wall.
-- **Talk to Pip:** Pip is the exhibit’s fruit fly. After a movement, ask “Why did the left side light up?” and follow up with “What about the right?”
+## Install
 
-## Quick start
-
-### Initialize the connectome
-
-On macOS or Linux, you’ll need Python 3.10+ with venv and pip, curl, and about **38 GB** of free space. No robot or cloud API key is required. If you already have the repository, skip the first two lines:
+On macOS or Linux, you need Python 3.10+ with venv and pip, curl, and about 38 GB of free space. Clone the repository and run this once from its root:
 
 ```sh
-git clone https://github.com/shi-YangYang/malecns-x2.git
-cd malecns-x2
 ./init.sh
 ```
 
-This one-time setup downloads the data and builds the reference graph. Rerun it to resume an interrupted download. It does not download a voice model.
+## Usage
 
-### Start the two screens
-
-From the project root, run the following command. No `npm install` is needed.
+Start locally without a robot or a cloud API key:
 
 ```sh
 npm run dev
 ```
 
-On the computer running the service, extend the desktop across both screens. Open the [interactive home page](http://127.0.0.1:8766/display) on the touchscreen and the [read-only mirror](http://127.0.0.1:8766/wall) on the wall display. A Mac can run both pages. To see X2 move in the official MuJoCo simulator, use an x86-64 Ubuntu host with the motion controller, simulation runtime and ROS 2 Humble.
+Open the pages printed in the terminal: the interactive home on the touchscreen and the read-only atlas on the wall display. Without npm, use `./run dev`.
 
-**At a venue with a physical X2**, follow the [venue guide](docs/展厅部署.md) to pair the robot and set up the space, then choose a connection:
+- **Connect X2:** Follow the [venue setup guide](docs/展厅部署.md) to pair the robot, then run `npm run prod`. The legacy wired mode, `npm run prod:wired`, does not send movement commands.
+- **Control the robot:** Hold a direction to move and release to stop. Choose a gesture such as a wave or a heart, or one of 28 facial expressions. Staff can switch control profiles or recenter the arena in **Operator settings**. Only the unlocked panel’s direction keys allow travel beyond the arena; autonomous movement remains bounded.
+- **Chat with Pip:** Type “Open DNd01” to explore offline. For open-ended questions, run `cp -n .env.example .env` and fill in the model and credentials from the [configuration template](.env.example) before starting. Requests to walk or turn need control-panel confirmation and expire after 60 seconds. In autonomous mode, Pip answers questions but declines movement requests.
+- **Use voice:** After [voice setup](docs/语音对话.md), tap **Talk to Pip** and wait for the greeting before speaking. X2 uses its factory voice. For spoken replies on a development machine, run `npm run voice:setup` to download the voice pack from the GitHub release, then `X2_VOICE_PREVIEW=1 npm run dev`.
+- **Play a dance:** [Check which routines are installed on X2](docs/X2-SDK能力清单.md). Send missing routines to the robot via AgiBot LinkCraft. Neither the control panel nor Pip supports dance playback yet.
 
-| Connection | Start command | Touchscreen | Wall display |
-|---|---|---|---|
-| Wi-Fi via PC2 (supports physical movement) | `npm run prod` | [Interactive home](http://127.0.0.1:8765/display) | [Read-only mirror](http://127.0.0.1:8765/wall) |
-| Dedicated Ethernet (legacy path; no movement commands) | `npm run prod:wired` | [Interactive home](http://127.0.0.1:8765/display) | [Read-only mirror](http://127.0.0.1:8765/wall) |
+## Contributing
 
-Without npm, use `./run dev`, `./run prod` or `./run prod:wired`, respectively.
+Use [Issues](https://github.com/shi-YangYang/malecns-x2/issues) for questions or suggestions. Pull requests are welcome. Describe the change and how you checked it, distinguishing simulation from hardware results. See the [project layout](constitution/tech-stack.md) for directory conventions.
 
-## Talk to Pip
+## License
 
-Type “Open DNd01” on the touchscreen’s brain page to try a command without a cloud model. For open-ended questions, run `cp -n .env.example .env`, enter the endpoint, model and key as shown in the [configuration template](.env.example), then start the service.
-
-Once [venue speech](docs/语音对话.md) is configured, tap **Talk to Pip**, wait for the greeting, then ask one question. No wake word is needed. The microphone stays off while Pip thinks and answers. Text appears as Pip writes; the complete reply is read aloud once. Refreshing, reconnecting or opening chat history won’t replay it. X2 uses its factory voice and needs no separate voice pack.
-
-**Development audio:** For prerecorded lines only, use `X2_VOICE_PREVIEW=cues npm run dev`. To hear new text replies, run `npm run voice:setup` to download and verify the voice pack from the [GitHub Release](https://github.com/shi-YangYang/malecns-x2/releases/tag/voice-pip-toon-b-v1), then start with `X2_VOICE_PREVIEW=1 npm run dev`. Neither preview opens the microphone.
-
-## Manual and free modes
-
-Manual mode is the default. When you ask Pip to walk or turn, by text or voice, select **Run** on the control screen. Cancel or let 60 seconds pass and X2 stays put. Voice requests for gestures and expressions run directly; typed requests still need confirmation.
-
-With the model configured and positioning ready, enter the four-digit mode PIN (`X2_MODE_PIN`) on the control screen to switch to free mode. Pip chooses when to move, perform, change expression or speak. Visitors can still ask questions but cannot direct its actions. The play area extends 3 m left and right and 2 m forward and back from the startup point. This is not obstacle avoidance: [clear the venue space](docs/展厅部署.md#开机活动区) before starting and have a staff member supervise with the original handset.
-
-## Documentation
-
-- [Venue setup](docs/展厅部署.md) (Chinese): dual-screen wiring, Docker deployment and startup
-- [Voice setup](docs/语音对话.md) (Chinese): local audio preview, Whisper configuration and X2 speech
-- [Project layout and tech stack](constitution/tech-stack.md) · [X2 SDK capabilities](docs/X2-SDK能力清单.md) (Chinese)
+- Original project code: [MIT](LICENSE) © 2026 malecns-x2 contributors.
+- Connectome data: [CC BY 4.0](assets/malecns-v1/upstream-manifest.json).

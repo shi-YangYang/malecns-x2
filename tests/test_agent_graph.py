@@ -134,7 +134,8 @@ class Modes(unittest.TestCase):
         start=time.monotonic();app.agent_drive.sent_at=start
         for i in range(10):
             now=start+i*.25
-            app.state["current"]["feedback"]={"request_id":rid,"t":now,"forward_m":.1,"yaw_deg":0}
+            app.state["current"]["feedback"]={"request_id":rid,"t":now,"gate":"drive" if i else "prepared",
+                                              "forward_m":.1 if i else 0.,"yaw_deg":0}
             with patch("time.monotonic",return_value=now), app.cv:
                 app._expire_drive();app._tick_agent_drive()
         self.assertEqual(app.grip.ended,"release");self.assertGreater(app.grip.seq,1)

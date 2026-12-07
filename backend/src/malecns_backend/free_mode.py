@@ -7,7 +7,7 @@ from threading import Event, RLock, Thread
 import time
 
 from malecns_lab.exhibit import free_planner
-from malecns_lab.exhibit.free_stage import FreeStage, in_room
+from malecns_lab.exhibit.free_stage import FreeStage, fresh_pose, in_room
 from malecns_lab.exhibit.live import Unavailable
 from malecns_lab.exhibit.world_tools import WEATHER, NEWS
 
@@ -102,7 +102,8 @@ class FreeMode:
         a = self.server.app
         with a.cv:
             a.state["operation"] = self.state()
-            a._event("system", operation=a.state["operation"])
+            area = {k: a.state[k] for k in ("walking_mode", "walking_revision") if k in a.state}
+            a._event("system", operation=a.state["operation"], **area)
 
     def voice_busy(self):
         voice = getattr(self.server, "voice", None)
@@ -136,6 +137,41 @@ class FreeMode:
         mic = getattr(self.server, "voice_input", None)
         return self.visitors or epoch != self.visitor_epoch or (mic and mic.interacting())
 
+    def _check_snapshot(self, request):
+        state = self.server.app.state
+        if (request["revision"] != self.rev or request["session"] != state["session"] or
+                request["walking_revision"] != state["walking_revision"]):
+            raise Unavailable("连接或模式已更新，请重新进入设置")
+
+    def select_profile(self, request):
+        """One settings choice. Only the manual-open profile may grant a walk ticket."""
+        if (set(request) != {"profile", "language", "session", "revision", "walking_revision", "confirmed"} or
+                request["confirmed"] is not True or request["language"] not in ("zh", "en") or
+                type(request["walking_revision"]) is not int or
+                request["profile"] not in ("manual_bounded", "manual_open", "autonomous")):
+            raise ValueError("无效模式")
+        app, target = self.server.app, request["profile"]
+        with self.lock:
+            with app.cv:
+                self._check_snapshot(request)
+            if target == "autonomous":
+                return self._enter_free(request["language"], request)
+            walking = "open" if target == "manual_open" else "bounded"
+            def set_area(*, notify=True):
+                return app.set_walking_mode(request["session"], request["walking_revision"], walking, notify=notify)
+            if self.mode == "free":
+                if walking == "bounded":
+                    self._leave("manual")
+                    return self.state()
+                if self.visitors or self.voice_busy() or not self.stage.view()["idle"]:
+                    raise Unavailable("请等待当前互动结束")
+                grant = self._leave("manual", on_released=lambda: set_area(notify=False))
+            else:
+                if self.manual_users or self.visitors or self.voice_busy():
+                    raise Unavailable("请等待当前互动结束")
+                grant = set_area()
+            return {**self.state(), **grant}
+
     def switch(self, body):
         mode = body.get("mode")
         with self.lock:
@@ -147,38 +183,63 @@ class FreeMode:
             if (mode != "free" or set(body)!={"revision","mode","language","supervised"} or
                     body["language"] not in ("en","zh") or body["supervised"] is not True):
                 raise ValueError("无效模式")
-            if self.mode != "manual" or self.manual_users or self.visitors:
-                raise Unavailable("请等待当前互动结束")
-            if not (self.server.agent.cloud or self.server.agent.local_model):
-                raise Unavailable("尚未配置点点的语言模型")
-            mic = getattr(self.server,"voice_input",None)
-            if self.voice_busy() or mic and mic.command({"op":"status"})["state"] not in ("offline","idle"):
-                raise Unavailable("请先结束语音互动")
-            v = self.stage.view()
-            if not v["idle"] or not in_room(v["pose"],None):
+            return self._enter_free(body["language"])
+
+    def _enter_free(self, language, request=None):
+        # Caller holds the ownership lock. Only a full profile request can hand off open walking.
+        if self.mode != "manual" or self.manual_users or self.visitors:
+            raise Unavailable("请等待当前互动结束")
+        if request is None and self.server.app.state.get("walking_mode")=="open":
+            raise Unavailable("开启自主控制前，请先切回标定模式")
+        if not (self.server.agent.cloud or self.server.agent.local_model):
+            raise Unavailable("尚未配置点点的语言模型")
+        mic = getattr(self.server,"voice_input",None)
+        if self.voice_busy() or mic and mic.command({"op":"status"})["state"] not in ("offline","idle"):
+            raise Unavailable("请先结束语音互动")
+        def ready_view():
+            view = self.stage.view()
+            if not view["live"] or not fresh_pose(view["pose"]):
                 raise Unavailable("需先连接、确认场地定位与机身空闲")
-            revision = secrets.token_hex(16)
-            if not self.stage.touch_gate(v["stamp"], revision, True):
-                raise Unavailable("头部互动尚未释放，或接收器需要更新")
-            self.touch_due = self.clock()+3.
-            self.stage.revoke()  # invalidate any unaccepted visitor suggestion
-            self.changed = True
-            self.drain = False
-            self.stamp = v["stamp"]
-            self.language = body["language"]
-            self.rev, self.owner = revision, secrets.token_urlsafe(24)
-            self.cancel, self.mode = Event(), "free"
-            self.recent.clear()
-            self.pace = ExhibitPace(self.clock())
-            self.theme, self.outstanding, self.last_body_id = "", False, None
-            self.last_lines.clear()
-            self.published.clear()
-            self.speech_after = self.clock()
-            self.expires = self.clock() + self.LEASE
-            self.publish("observing","")
-            for callback in (self.watch, self.run):
-                Thread(target=callback, args=(self.rev,self.cancel), daemon=True, name="pip-"+callback.__name__).start()
-            return {**self.state(),"owner":self.owner}
+            if not in_room(view["pose"], None):
+                raise Unavailable("请先将机器人移回标定区")
+            if not view["idle"]:
+                raise Unavailable("需先连接、确认场地定位与机身空闲")
+            return view
+        v = ready_view()
+        revision = secrets.token_hex(16)
+        if not self.stage.touch_gate(v["stamp"], revision, True):
+            raise Unavailable("头部互动尚未释放，或接收器需要更新")
+        app = self.server.app
+        try:
+            with app.cv:
+                if request is not None:
+                    self._check_snapshot(request)
+                    if ready_view()["stamp"] != v["stamp"]:
+                        raise Unavailable("连接或模式已更新，请重新进入设置")
+                self.stage.revoke()  # discard unaccepted visitor suggestions
+                if request is not None and app.state.get("walking_mode") == "open":
+                    app._restore_boundary(notify=False)
+                self.touch_due = self.clock()+3.
+                self.changed = True
+                self.drain = False
+                self.stamp = v["stamp"]
+                self.language = language
+                self.rev, self.owner = revision, secrets.token_urlsafe(24)
+                self.cancel, self.mode = Event(), "free"
+                self.recent.clear()
+                self.pace = ExhibitPace(self.clock())
+                self.theme, self.outstanding, self.last_body_id = "", False, None
+                self.last_lines.clear()
+                self.published.clear()
+                self.speech_after = self.clock()
+                self.expires = self.clock() + self.LEASE
+                self.publish("observing","")
+        except Exception:
+            self.stage.touch_gate(v["stamp"], revision, False)
+            raise
+        for callback in (self.watch, self.run):
+            Thread(target=callback, args=(self.rev,self.cancel), daemon=True, name="pip-"+callback.__name__).start()
+        return {**self.state(),"owner":self.owner}
 
     def lease(self, body):
         with self.lock:
@@ -189,7 +250,7 @@ class FreeMode:
             self.expires = self.clock()+self.LEASE
             return {"ok":True}
 
-    def _leave(self, reason):
+    def _leave(self, reason, *, on_released=None):
         if self.mode != "free": return
         self.cancel.set()
         rev, stamp = self.rev, self.stamp
@@ -198,12 +259,19 @@ class FreeMode:
         self.drain = self.outstanding or self.voice_busy()
         self.outstanding = False
         try:
-            self.stage.revoke(reason)
-            voice = getattr(self.server, "voice", None)
-            if voice: voice.reset("free:"+rev)
+            try:
+                self.stage.revoke(reason)
+                voice = getattr(self.server, "voice", None)
+                if voice:
+                    voice.reset("free:"+rev)
+            finally:
+                released = self.stage.touch_gate(stamp, rev, False)  # PC2 also expires a disconnected gate.
+            if on_released:
+                if not released:
+                    raise Unavailable("头部互动尚未释放，或接收器需要更新")
+                return on_released()
         finally:
-            self.publish(reason,"")
-            self.stage.touch_gate(stamp, rev, False)  # If disconnected, PC2's own gate expires.
+            self.publish(reason, "")
 
     def close(self):
         with self.lock: self._leave("manual")
