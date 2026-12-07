@@ -256,6 +256,37 @@ class PhysicalRounds(unittest.TestCase):
         self.assertEqual((out["phase"],out["end"],out["stopped"]),("not_started","preset_rejected",False))
         self.link.preset.assert_called_once_with(PRESETS["wave"])
 
+    def _free_right_with_final_yaw(self, final):
+        import math
+        self.session.venue=True
+        self.link.preset_until=0
+        self.link.odom=(*self.link.odom[:3],(0.,0.,0.,1.),*self.link.odom[4:])
+        case=decision(self.root,self.rid,"right");data=load(case/"decision.json")
+        atomic(case/"decision.json",{**data,"autonomous":True,"agent_prepare":True})
+        atomic(case/"agent-arm.json",dict(request_id=self.rid,t=self.link.now))
+        yaw=0.
+        def next_frame():
+            nonlocal yaw
+            commands=[p[2] for p in self.link.calls if p[0]=="velocity"]
+            if commands:
+                yaw=(yaw-7.) if commands[-1]<0 else final
+                h=math.radians(yaw)/2
+                self.link.odom=(*self.link.odom[:3],(0.,0.,math.sin(h),math.cos(h)),*self.link.odom[4:])
+            atomic(case/"drive-lease.json",dict(id=self.rid,seq=self.link.n+1,until=self.link.now+.65))
+        self.link.on_spin=next_frame
+        result=self.session.handle(self.rid)
+        commands=[p[2] for p in self.link.calls if p[0]=="velocity"]
+        self.assertIn(0.,commands)
+        self.assertTrue(all(w==0 for w in commands[commands.index(0.):]))
+        self.assertTrue(result["stopped"]);self.assertAlmostEqual(result["yaw_deg"],final)
+        return result["phase"],result["end"]
+
+    def test_free_right_checks_settled_angle_not_peak_or_neutral_ack(self):
+        self.assertEqual(self._free_right_with_final_yaw(-81.),("stopped","turn_target_missed"))
+
+    def test_free_right_confirms_measured_quarter_turn(self):
+        self.assertEqual(self._free_right_with_final_yaw(-91.),("completed","turn_target_reached"))
+
     def test_panel_ordinary_release_does_not_wait_for_native_stand(self):
         self.session.venue=True
         case=decision(self.root,self.rid,"backward")

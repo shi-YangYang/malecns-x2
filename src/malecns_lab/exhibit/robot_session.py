@@ -6,7 +6,7 @@ import re
 import time
 
 from .arena import ArenaBlocked, chest_forward_xy
-from .agent_drive import PREPARE_SECONDS, fresh_arm, quarter_turn_rate
+from .agent_drive import PREPARE_SECONDS, RightTurnServo, auto_right, fresh_arm, quarter_turn_rate, right_turn_result
 from .contract import PRESETS, read_robot_decision
 from .drive import DIRECTIONS, DrivePermit, SWITCH_WINDOW, heading_tripped, stall_reason, switch_ticket
 from .live import atomic, load
@@ -232,6 +232,7 @@ class RobotSession:
             axis=chest_forward_xy(attitude0) if stick.straight or stick.arc else None
             forward,_,turn=stick.target(self.clock(),self.link.mc,self.link.odom[0],False,0.,0.)
         except ValueError as exc: self.reject(str(exc))
+        servo=RightTurnServo() if auto_right(key,d.get("autonomous")) else None
         stalled=stall_reason(key)
         previous_yaw=yaw=0.
         path=BodyTravel(xy0)
@@ -287,6 +288,10 @@ class RobotSession:
                         return result("not_started","运控未确认起步。",end="no_gait")
                     self.tick();continue
                 if self.gate=="panel_input" and not end: self.gate="drive_start"
+                if servo and servo.coast is not None and not self.link.moving_confirmed():
+                    # Native gait has already ended during the observation. Never
+                    # restart it to correct an error; confirm or reject the final yaw.
+                    end="release"; self.gate="drive_settle"; break
                 self.guard()
                 progress=travel()
                 displaced=stick.measured(progress,yaw)
@@ -325,7 +330,8 @@ class RobotSession:
                 if self.gate=="drive" and displaced and (not forward or self.link.odom[1]>.035):
                     measured=True
                 if end: break
-                try: target=stick.target(self.clock(),self.link.mc,self.link.odom[0],self.gate=="drive",progress,yaw)
+                try: target=stick.target(self.clock(),self.link.mc,self.link.odom[0],self.gate=="drive",progress,yaw,
+                                        neutral=bool(servo and servo.coast is not None))
                 except ValueError as exc: self.reject(str(exc))
                 if target is None:
                     end=stalled
@@ -333,7 +339,9 @@ class RobotSession:
                     break
                 linear,_,angular=target
                 if d.get("autonomous") is True and key in ("left","right"):
-                    angular=quarter_turn_rate(key,angular,yaw)
+                    angular=(servo.command(self.clock(),yaw,angular) if servo else quarter_turn_rate(key,angular,yaw))
+                    if angular is None:
+                        end="release"; self.gate="drive_settle"; break
                 # Never publish a ramp step after a release, expiry or stop.
                 end=self.end()
                 if end:
@@ -358,7 +366,7 @@ class RobotSession:
                         self.last_release=(*self.panel_epoch,self.clock())
         # Do not keep publishing zero over somebody else's control. Confirm the
         # stop using independent fresh samples; no branch here can re-arm the grip.
-        if self.venue and end=="release":
+        if self.venue and end=="release" and not servo:
             self.check_handset()
             if zero_sent:
                 self.panel_epoch=(self.epoch,self.press_generation)
@@ -374,7 +382,7 @@ class RobotSession:
             self.tick(); self.guard()
             displaced=stick.measured(travel(),yaw)
             sample=min(self.link.mc[0],self.link.odom[0])
-            if end=="release" and zero_sent and sample>stopped_at:
+            if not servo and end=="release" and zero_sent and sample>stopped_at:
                 with self.tx_fence():
                     ticket=switch_ticket(self.case,self.clock())
                     if ticket and self.end()=="release" and self._healthy_gait():
@@ -384,7 +392,11 @@ class RobotSession:
             if self.link.mc[0]>stopped_at and standing: stop.returned(now)
             if stop.confirmed(now,(self.link.mc[0],self.link.odom[0]),standing and self.link.stationary()):
                 if self.end()=="stop":end="stop"
-                completed=end=="release" and measured and displaced
+                if servo and end=="release" and measured and zero_sent:
+                    angle=math.degrees(yaw)
+                    phase,reason,message=right_turn_result(angle)
+                    return result(phase,message,end=reason,yaw_deg=angle,measured=True)
+                completed=end=="release" and measured and displaced and not servo
                 message=("真机已反馈停稳。" if completed or end!="release" else
                          "已停稳，未确认持续位移。" if forward else "已停稳，未确认向所选方向转动。")
                 if end==stalled: message="未确认持续向所选方向移动，已停稳。请松开方向键。"

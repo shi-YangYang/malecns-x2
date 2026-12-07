@@ -18,9 +18,9 @@ class GroundedTurns(TestCase):
         self.agent = VisitorAgent()
         self.state = dict(instance="kiosk", catalog=[], graph={"sha256": _atlas()[0]},
                           current=dict(id="A", cue="right", phase="sent", frames=[frame(11, 3), frame(91, 19, at=10)]))
-        offline = patch.object(self.agent, "conversation", side_effect=AssertionError("must stay local"))
-        offline.start()
-        self.addCleanup(offline.stop)
+        self.agent.cloud = True
+        # Assert the measured evidence actually supplied to the writer, not its wording.
+        self.agent._completion = lambda context, **_: context["observation"]
 
     def ask(self, text, *, after=None, **bits):
         cur = self.state["current"] or {}

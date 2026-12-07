@@ -33,24 +33,32 @@ class VisitorTools(unittest.TestCase):
     def test_tour_followup_and_observed_activity(self):
         first=self.ask("带我看看左视叶")
         self.assertEqual(first["open"],"left")
-        self.assertEqual(self.ask("那另一边呢",topic=first["topic"])["topic"],"right")
+        with provider([words("右眼。")]) as (self.agent,seen):
+            self.assertEqual(self.ask("那另一边呢",topic=first["topic"])["topic"],"right")
+        self.agent.cloud=False
         self.assertNotIn("suggest",self.ask("为什么前进"))
         self.assertNotIn("suggest",self.ask("不要前进"))
         self.assertNotIn("suggest",self.ask("刚才为什么亮了"))
         self.state["current"]=dict(id="visible",phase="sent",cue="forward",decoded="forward",
                                    frames=[dict(spikes=8,group_spikes={"R16_L":1,"R16_R":2,"L1L2_L":3,"L1L2_R":2})])
+        self.agent.cloud=True
+        self.agent._completion=lambda ctx, **_: ctx["observation"]
         reply=self.ask("刚才发生了什么",round="visible")["text"]
         for evidence in ("8 次放电","左侧视觉中继","还没有确认身体"):self.assertIn(evidence,reply)
         self.assertNotIn("8 次放电",self.ask("刚才呢",round="old")["text"])
+        self.agent.cloud=False
         self.assertNotIn("suggest",self.ask("先前进再左转"))
         self.assertEqual(self.ask("让机器人前进")["suggest"],"forward")
 
     def test_screen_language_overrides_question_and_preserves_tools(self):
         for lang in ("en", "zh"):
-            for question in ("你是谁", "Who are you?"):
-                reply=self.ask(question,language=lang)
-                self.assertEqual(reply["lang"],lang)
-                self.assertIn("Pip" if lang=="en" else "点点",reply["text"])
+            with provider([words("reply-1"),words("reply-2")]) as (agent,seen):
+                for i,voice in enumerate((False,True),1):
+                    reply=agent.reply(dict(text="你是谁",language=lang),self.state,microphone=voice)
+                    self.assertEqual((reply["lang"],reply["question"],reply["text"]),(lang,"你是谁",f"reply-{i}"))
+                    self.assertEqual(json.loads(seen[-1]["messages"][1]["content"])["question"],"你是谁")
+                self.assertEqual(len(seen),2)
+            self.assertEqual(self.ask("你是谁",language=lang)["error"],"provider_unavailable")
             reply=self.ask("请用英文回答，带我看看左视叶", language=lang)
             self.assertEqual((reply["lang"],reply["open"]),(lang,"left"))
         with self.assertRaises(ValueError):

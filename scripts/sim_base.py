@@ -38,13 +38,13 @@ class EndGrip(Exception):
     """Normal release or dead-man expiry, not a failed motion."""
 
 
-def held_sim_target(core, stick, sensor, now, distance, angle, trim=0.):
+def held_sim_target(core, stick, sensor, now, distance, angle, trim=0., *, neutral=False):
     """Only the interactive simulator uses this adapter; finite diagnostic skills are unchanged."""
     if not sensor or not core.odom or not core.mc or core._active_reason(now):
         raise RuntimeError("Interactive simulation feedback or ownership lost")
     walking = (core.state == "FORWARD" and core.mc.mode == "LOCOMOTION_DEFAULT"
                and core.mc.action_status == 100 and core.ready_reason(now) is None)
-    return stick.target(now, sensor, core.odom.received, walking, distance, angle, trim)
+    return stick.target(now, sensor, core.odom.received, walking, distance, angle, trim, neutral=neutral)
 
 
 def main():
@@ -73,7 +73,7 @@ def main():
         sys.path.insert(0, "/")
         from exhibit.arena_calibration import effective_origin
         from exhibit.arena import ArenaBlocked, ArenaBoundary, PlanarVelocity, check_motion, sim_origin, sim_pose
-        from exhibit.agent_drive import fresh_arm, quarter_turn_rate
+        from exhibit.agent_drive import RightTurnServo, auto_right, fresh_arm, quarter_turn_rate
         from exhibit.contract import BASE, read_decision
         from exhibit.drive import CHORDS, DIRECTIONS, HEADING_GUARD, SWITCH_WINDOW, RenewedVelocity, SimPermit, stall_reason, straight_steering, switch_ticket
         from exhibit.joystick import BodyTravel, DriveStick, speed_bounds
@@ -112,6 +112,7 @@ def main():
     interrupt_state = None
     origin = None
     last_snapshot = 0.
+    servo = RightTurnServo() if permit and auto_right(decision["decoded"],decision.get("autonomous")) else None
     last_yaw = None
     total_turn = 0.
     drive_end = trip_yaw = entry_mode = None
@@ -211,11 +212,14 @@ def main():
                         lo, hi = speed_bounds(speed_frame[1], "angular_bounds")
                         trim = max(lo, min(hi, trim))
                 target = held_sim_target(core, stick, speed_frame, time.monotonic(),
-                                         path.distance if stick.arc else f, angle, trim)
+                                         path.distance if stick.arc else f, angle, trim, neutral=bool(servo and servo.coast is not None))
                 if target is None:
                     raise EndGrip(stall_reason(decision["decoded"]))
                 if decision.get("agent_prepare") is True and decision["decoded"] in ("left","right"):
-                    target=(target[0],target[1],quarter_turn_rate(decision["decoded"],target[2],angle))
+                    rate = (servo.command(time.monotonic(),angle,target[2]) if servo else
+                            quarter_turn_rate(decision["decoded"],target[2],angle))
+                    if rate is None: raise EndGrip("release")
+                    target=(target[0],target[1],rate)
                 core.target = target
         result = core.tick()
         o = core.odom
@@ -414,13 +418,14 @@ def main():
     finally:
         core.request_stop("session_end")
         next_id=None
+        settled_turn = servo is not None
         try:
             if sent_motion:
                 publish(ZERO);neutral_at=time.monotonic()
                 def observed_end():
                     nonlocal next_id
                     if stopped(): return True
-                    if (failure or drive_end!="release" or not permit or cancelled or (root/"sim-stop").exists()
+                    if (settled_turn or failure or drive_end!="release" or not permit or cancelled or (root/"sim-stop").exists()
                             or (session/"shutdown").exists() or not own_gait()
                             or min(core.odom.received,core.mc.received)<=neutral_at): return False
                     ticket=switch_ticket(root,time.monotonic())
@@ -431,7 +436,7 @@ def main():
                                                       until=time.monotonic()+SWITCH_WINDOW)))
                     marker.replace(session/"gait-pass.json")
                     return True
-                if registration.get("panel_commands") is not True or drive_end!="release" or failure:
+                if settled_turn or registration.get("panel_commands") is not True or drive_end!="release" or failure:
                     wait(observed_end, 14, "Final stop unconfirmed", stopping=True)
                 if next_id: drive_end="direction_change"
             else:
@@ -446,7 +451,7 @@ def main():
             records.append(dict(skill=active, start=start, end=time.monotonic(), forward_m=f,
                                 lateral_m=side, yaw_rad=angle, body_forward_m=path.distance if path else f, stopped=stopped()))
         (root/"base-feedback.json").write_text(json.dumps(dict(actions=records, failure=failure, interrupted=interrupt_state,
-            input_released=bool(permit and drive_end=="release" and registration.get("panel_commands") is True),
+            input_released=bool(permit and not settled_turn and drive_end=="release" and registration.get("panel_commands") is True),
             sent_motion=sent_motion, drive_end=drive_end, trip_yaw_rad=trip_yaw, request_id=args.request,
             next_id=next_id, entry_mode=entry_mode, stopped=False if next_id else stopped(),
             closed_at=time.monotonic(),

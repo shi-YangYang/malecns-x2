@@ -323,9 +323,17 @@ class Arbitration(unittest.TestCase):
     def test_grounded_correction_and_revocation_do_not_expand_authority(self):
         with provider([tool(NEWS),tool("wait",seconds=12),tool("share")]) as (agent,requests):
             self.server.agent=agent;agent.world=Mock(wraps=WorldTools({}))
-            agent.world.lookup.return_value=dict(kind=NEWS,time="2026-12-05",title="观察记录",available=True,source="中国科学院")
+            agent.world.lookup.return_value=dict(kind=NEWS,time="2026-12-05",title="外部标题",available=True,source="中国科学院")
+            agent.read_position=Mock(side_effect=[dict(forward_m=x,left_m=0,yaw_deg=30) for x in (.1,.2,.3)])
             self.free.turn(enable(self.free)["revision"])
             self.assertEqual({t["function"]["name"] for t in requests[2]["tools"]},{"share","wait"})
+            for req,x in zip(requests,(.1,.2,.3),strict=True):
+                system=req["messages"][0]["content"]
+                scene=json.loads(next(s for s in system.splitlines() if s.startswith('{"pose":')))
+                self.assertEqual(scene["pose"]["forward_m"],x)
+                self.assertEqual(scene["tools"],[t["function"]["name"] for t in req["tools"]])
+                self.assertNotIn("外部标题",system)
+                self.assertNotIn("pose",json.loads(req["messages"][1]["content"]))
             self.assertFalse(self.stage.calls)
         self.free.close()
         def late(*args):

@@ -13,6 +13,66 @@ def fresh_arm(grant, rid, now):
             and type(grant.get("t")) in (float,int) and 0 <= now-grant["t"] < .65)
 
 
+# A loaded gait unwinds a few degrees when the stick returns to neutral.
+# Cut the nonzero command at the executor, not after the next HTTP feedback sample.
+RIGHT_BRAKE_DEG = TURN_DEGREES + 15  # hard excursion cap, never the nominal aim
+RIGHT_MAX_DEG = TURN_DEGREES + 5
+
+
+def auto_right(cue, autonomous):
+    return autonomous is True and cue == "right"
+
+
+def right_turn_result(yaw):
+    """Classify only the signed start-to-settled odometry for this round."""
+    if type(yaw) not in (float, int) or not math.isfinite(yaw):
+        return "failed", "turn_unverified", "没有收到停稳后的右转角度，未确认完成。"
+    if TURN_DEGREES <= -yaw <= RIGHT_MAX_DEG:
+        return "completed", "turn_target_reached", f"已停稳，实测右转 {-yaw:.1f}°。"
+    return "stopped", "turn_target_missed", f"已停稳，本次实测转角 {yaw:+.1f}°（右转为负），不在右转目标范围内。"
+
+
+class RightTurnServo:
+    """One continuously supervised grip. Sample recoil in neutral before finishing;
+    trims are rightward only, only within the same live gait, and bounded in number."""
+    def __init__(self):
+        self.aim = TURN_DEGREES + 2.5
+        self.coast = None
+        self.last_observation = None
+        self.drift = 0.
+        self.trims = 0
+
+    def command(self, now, yaw, rate):
+        progress = -math.degrees(yaw)
+        if not math.isfinite(progress) or progress >= RIGHT_BRAKE_DEG or progress < -8:
+            return None
+        if self.coast is None and progress >= self.aim:
+            self.coast = now
+            self.last_observation = (now, progress)
+            self.drift = 0.
+        if self.coast is not None:
+            age = now - self.coast
+            stamp, previous = self.last_observation
+            if now - stamp >= .22:
+                speed = (progress - previous) / (now - stamp)
+                self.drift = .45*self.drift + .55*speed
+                self.last_observation = (now, progress)
+            # Estimate remaining recoil from the current neutral slope, not the
+            # cumulative angle lost since release. A settled pose has no tail.
+            if age < 1.65:
+                return 0.
+            projected = progress + max(-6., min(0., self.drift * max(.6, 3.3-age)))
+            if projected >= TURN_DEGREES + 1.25 or self.trims >= 3:
+                return None  # Hand native gait back to standing before it starts that transition itself.
+            # Correct the observed shortfall, not the original quarter-turn.
+            # Never chase a large predicted offset with one open-loop pulse.
+            self.aim = min(TURN_DEGREES+7, max(TURN_DEGREES+2.5, progress+min(7., TURN_DEGREES+2.5-projected)))
+            self.coast = None
+            self.trims += 1
+        remaining = math.radians(self.aim - progress)
+        return -min(abs(rate), max(.55 if self.trims else .44, 1.6*remaining))
+
+
 def quarter_turn_rate(cue, rate, yaw):
     """Limit (never increase or reverse) the existing stick as a quarter turn approaches."""
     sign = 1 if cue=="left" else -1
@@ -40,6 +100,7 @@ class AgentDrive:
     last_sample: float | None = None
     prepare_required: bool = False
     armed_at: float | None = None
+    autonomous: bool = False
 
     def end_input(self, now, feedback):
         if now >= self.deadline or (self.disconnected and self.disconnected.is_set()):
@@ -74,7 +135,8 @@ class AgentDrive:
             if self.cue in ("left", "right"):
                 progress = yaw if self.cue == "left" else -yaw
                 # Stop on the first fresh sample near a quarter turn; never chase an overshoot.
-                if progress >= TURN_DEGREES - 3 or progress < -8:
+                cutoff = RIGHT_BRAKE_DEG if auto_right(self.cue,self.autonomous) else TURN_DEGREES - 3
+                if progress >= cutoff or progress < -8:
                     return True
             else:
                 distance = feedback.get("forward_m", 0.)
@@ -90,4 +152,5 @@ class AgentDrive:
         if self.last_sample is not None and now - self.last_sample >= .65:
             return True
         # Independent limit if travel/gait does not materialize or yaw stops changing.
-        return now - start >= (WALK_SECONDS + 1.5 if self.cue in ("forward","backward") else 6.)
+        return now - start >= (WALK_SECONDS + 1.5 if self.cue in ("forward","backward") else
+                               10. if auto_right(self.cue,self.autonomous) else 6.)

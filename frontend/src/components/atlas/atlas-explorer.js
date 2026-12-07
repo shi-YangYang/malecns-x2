@@ -1,3 +1,4 @@
+import {bindTouchKeyboard} from '../display/touch-keyboard.js';
 /* Read-only atlas navigation. Every member and every step to a partner refers
  * to a row/index pair in the same atlas that is on the large display. */
 import {mountLensMap} from "./lens-map.js";
@@ -77,6 +78,7 @@ function createRegionFinder(trigger,getSource){
   if(!trigger||!dialog)return {close(){},destroy(){}};
   const title=dialog.querySelector("#finderTitle");
   const input=dialog.querySelector("#finderQuery"),list=dialog.querySelector("#finderRows"),empty=dialog.querySelector("#finderEmpty");
+  const keyboard=bindTouchKeyboard(input);
   const prev=dialog.querySelector("#finderPrev"),next=dialog.querySelector("#finderNext"),count=dialog.querySelector("#finderCount");
   const rail=dialog.querySelector(".finder-kinds"),kinds=[...rail.querySelectorAll("button")],pageSize=12;
   const normal=s=>s.normalize("NFKC").trim().toLowerCase();
@@ -137,7 +139,7 @@ function createRegionFinder(trigger,getSource){
   return {close,view(){return dialog.open&&source?{...source.state,query:source.state.query.slice(0,256)}:null;},
     show(v){if(!v){close();return;}open();if(source&&(source.state.page!==v.page||source.state.query!==v.query||source.state.kind!==v.kind)){
       Object.assign(source.state,v);input.value=v.query;render();
-    }},destroy(){close();events.abort();}};
+    }},destroy(){close();keyboard.destroy();events.abort();}};
 }
 
 export function createExplorer(canvas,atlas,positions,project,forms,centers){

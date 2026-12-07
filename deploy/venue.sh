@@ -55,7 +55,7 @@ if [[ $mode == pc2 ]]; then
       trap 'rm -rf -- "$tmp"' EXIT
       kit="$tmp/malecns-venue"
       mkdir -p "$kit/deploy"
-      cp -p "$repo/deploy/"{venue.sh,compose.venue.yaml,compose.voice.yaml} "$kit/deploy/"
+      cp -p "$repo/deploy/"{venue.sh,compose.venue.yaml,compose.voice.yaml,install-venue-kiosk.sh,venue-kiosk.py} "$kit/deploy/"
       cp -p "$repo/run" "$repo/package.json" "$kit/"
       cp -p "$repo/.env.example" "$kit/"  # Only the empty template travels with the kit.
       docker image inspect --format '{{.Id}}' malecns-x2-venue:local > "$kit/venue-image.id"

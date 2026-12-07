@@ -351,8 +351,8 @@ class FreeMode:
 
     def write_line(self, rev, epoch, started, style):
         # This is generation, not a second review of a candidate line. The planner
-        # selects the style; only the writer authors words. It never sees pose,
-        # previous motor requests, old chapters, remote pages or any device tools.
+        # selects the style; only the writer authors words. Its public input contains
+        # only this chapter's facts. The private decision snapshot grants it no tools.
         with self.lock:
             v = self.valid(rev)
             if (not v or self.audience_busy(epoch) or not v["idle"] or self.voice_busy() or self.clock()-started>self.MAX_PLAN_AGE
@@ -391,7 +391,7 @@ class FreeMode:
             started = self.clock()
             opts = self.choices(v, beat_at=started)
             receipt = v.get("body_result")
-            observation = dict(language=self.language, pose=v["pose"], previous_body_phase=v["phase"],
+            observation = dict(language=self.language, previous_body_phase=v["phase"],
                                last_body_result=({k:x for k,x in receipt.items() if k!="id"}
                                                  if receipt and receipt["id"]==self.last_body_id else None),
                                current_theme=self.theme,

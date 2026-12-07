@@ -140,6 +140,21 @@ await scenario('overlapping narration and reply release independently', async f 
   check(!f.send.disabled && !f.reset.disabled && f.input.value === '下一题', 'finished narration kept the draft locked');
 });
 
+await scenario('only the matching physical receipt carries a status', async f => {
+  f.ask('香蕉是什么味道？'); await f.finish(0);
+  const row = id => f.chat.querySelector('[data-request-id="' + id + '"] .chat-ink').textContent;
+  f.feed.beginTurn('walk', '前进');
+  const done = {time:1,text:'收到反馈。',robot_event:{kind:'movement',end_position:{forward_m:.8,left_m:0,yaw_deg:2}}};
+  f.feed.appendNarration('walk', done, true);
+  f.feed.appendNarration('walk', done, true);  // Live + reconnect snapshot, not a second movement.
+  check(row('walk').includes('移动 ·') && (row('walk').match(/0.80/g)||[]).length === 1, 'wrong or duplicated walk status');
+  f.feed.beginTurn('wave', '挥手'); f.feed.appendNarration('wave', {time:2,text:'已接单。',robot_event:{kind:'gesture'}}, true);
+  check(row('wave') === '动作 · 已接单。', 'gesture included position or implied completion');
+  f.feed.beginTurn('noop', '前进'); f.feed.appendNarration('noop',{time:3,text:'没有起步。'},true);
+  check(row('noop') === '没有起步。', 'unsent movement got a status');
+  check(f.chat.querySelector('[data-request-id^="chat-"] .chat-ink').textContent === '答复', 'ordinary reply gained robot state');
+});
+
 await scenario('failures preserve the newest edit', async f => {
   f.ask('可重试的问题'); await f.error(0, 'chat_busy');
   check(f.input.value === '可重试的问题' && !f.send.disabled && !f.reset.disabled && f.calls.length === 1, 'busy reply swallowed or replayed the question');
@@ -222,21 +237,29 @@ await scenario('reading past three minutes preserves the conversation and draft'
   } finally { Date.now = clock; window.setTimeout = schedule; }
 });
 
-await scenario('tap the field for native input; preedit and long drafts never resize the exhibit', async f=>{
+await scenario('built-in pinyin preserves the draft, layout and original question', async f=>{
   check(!document.getElementById('agentKeyboard') && !document.getElementById('chatKeyboard'),'redundant typing UI');
   const sizes=()=>['#atlas','.voice-stage','#agentForm','#agentPrompt'].map(selector=>{
     const {x,y,width,height}=document.querySelector(selector).getBoundingClientRect();return [x,y,width,height];
   });
   const before=JSON.stringify(sizes());
-  f.input.focus();check(document.activeElement===f.input && f.input.inputMode==='text','native input not focused');
+  f.input.dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',bubbles:true}));
+  const keyboard=document.getElementById('agentPromptKeyboard');
+  check(f.input.readOnly && f.input.inputMode==='none' && !keyboard.hidden,'built-in keyboard missing');
+  const tap=letter=>[...keyboard.querySelectorAll('button')].find(b=>b.textContent===letter).click();
+  for(const key of 'nihao')tap(key);
+  tap('你好');tap('收起');
+  check(f.input.value==='你好' && keyboard.hidden && JSON.stringify(sizes())===before,'candidate or layout changed');
+  f.form.requestSubmit();await f.finish(0,{question:'不相关的标题'});
+  check(f.chat.querySelector('[data-role=user] .chat-message').textContent==='你好','reply overwrote visitor text');
   f.input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
   f.edit('guoying');f.key({isComposing:true});
-  check(!f.calls.length && f.send.disabled && JSON.stringify(sizes())===before,'preedit submitted or changed layout');
+  check(f.calls.length===1 && f.send.disabled && JSON.stringify(sizes())===before,'preedit submitted or changed layout');
   f.input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'果蝇'}));
   f.edit('果蝇怎么飞？'.repeat(32));
   check(JSON.stringify(sizes())===before && f.input.scrollHeight>f.input.clientHeight,'long draft displaced the layout');
   f.form.requestSubmit();check(f.input.disabled,'native editor opened during reply');
-  await f.finish(0);check(!f.input.disabled,'terminal reply did not unlock typing');
+  await f.finish(1);check(!f.input.disabled,'terminal reply did not unlock typing');
 });
 
 let speaking=false;

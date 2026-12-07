@@ -5,6 +5,8 @@ from .drive import DIRECTIONS, HEADING_GUARD, LINEAR_STALLED, TURN_STALLED
 
 def result_line(mode, phase, key, message, metrics, *, halted):
     end = metrics.get("end")
+    if end in ("turn_target_reached","turn_target_missed","turn_unverified"):
+        return message
     if end == "link_lost":
         return "无线连接断了，没有收到机器人最后的回执。"
     if metrics.get("receipt_recovered") and metrics.get("stopped"):

@@ -56,7 +56,7 @@ class SpokenRuntime:
             def play(path):return subprocess.Popen([exe,str(path)])
         if 'model' in cfg:
             self.model=LocalCompletion(root,cfg)
-            server.agent=VisitorAgent(local_model=self.model)
+            server.agent=VisitorAgent(local_model=self.model, read_position=previous_agent.read_position)
         elif not server.agent.cloud:
             raise ValueError('请先为点点配置问答服务' if real else '语音自由问答需要本地模型或已配置的点点问答提供方')
         self.narrator=server.voice=(NativeNarrator() if real else

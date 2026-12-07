@@ -1,4 +1,5 @@
 // The PIN and the uncommitted choice belong to this dialog, never to the shared screen state.
+import {bindTouchKeyboard} from '../display/touch-keyboard.js';
 import {getLocale, t} from '../../shared/locale.js';
 
 const hints = {
@@ -12,6 +13,7 @@ export function bindOperatorSettings(client, claim) {
   if (!button || !dialog) return () => {};
   const find=selector=>dialog.querySelector(selector);
   const form=find('#operationForm'), pin=find('#operationPin'), submit=find('[data-enable]');
+  const keyboard=bindTouchKeyboard(pin);
   const center=find('[data-center]'), cancel=find('[data-cancel]'), menu=find('[data-settings]');
   const radios=[...menu.querySelectorAll('input[name="profile"]')];
   let state, entry, choice, timer, stage='pin', secret='', notice='', pending=false;
@@ -22,6 +24,7 @@ export function bindOperatorSettings(client, claim) {
   function paint() {
     button.disabled=!state?.online || !state.op || pending;
     if (!entry) return;
+    keyboard.sync(stage!=='pin' || pending);
     form.hidden=stage!=='pin';menu.hidden=stage!=='settings';
     const recenter=stage==='center', brief=find('[data-brief]'), status=find('[role=status]');
     brief.hidden=!recenter;

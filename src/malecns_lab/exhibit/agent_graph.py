@@ -61,7 +61,8 @@ class GuideGraph:
         intent = _intent(s)
         if c["online"]:
             public = {"language": c["lang"], "question": c["raw"],
-                      "region": c["topic"], "observation": c["facts"]}
+                      "region": c["topic"]}
+            if c.get("neural_observation"): public["observation"] = c["neural_observation"]
             if c.get("read_only"): public["free_chat"] = True
             if c["memory"] is None:
                 public["recent_questions"] = c["prior"]  # Legacy clients, filtered questions only.
@@ -71,7 +72,7 @@ class GuideGraph:
             offered = [t for t in s["tools"] if intent and t["function"]["name"] == intent[0]]
             if not intent and c.get("may_read_world"):
                 offered = [t for t in s["tools"] if t["function"]["name"] in WORLD_READS]
-            result = self.guide._completion(public, tools=offered, trail=s["trail"], on_text=c.get("on_text"))
+            result = self.guide._completion(public, robot_event=c.get("robot_event"), tools=offered, trail=s["trail"], on_text=c.get("on_text"))
             if isinstance(result, str):
                 if offered and not intent and c.get("may_read_world"):
                     result = choose(c["lang"],"这次没有查到经核实的进展。","I didn’t verify a recent update this time.")

@@ -1,5 +1,20 @@
 import { getLocale } from '../../shared/locale.js';
 import { english } from '../../shared/locale-copy.js';
+// Add context only to the receipt that generated it. Wall projection mirrors this same text.
+export function narrationText(part, language) {
+  const en = language === 'en';
+  const text = en ? english(part.text) : part.text;
+  const event = part.robot_event;
+  if (event?.kind === 'gesture') return (en ? 'Gesture · ' : '动作 · ') + text;
+  if (event?.kind !== 'movement') return text;
+  const line = (en ? 'Movement · ' : '移动 · ') + text;
+  const pose = event.end_position;
+  if (!pose || ![pose.forward_m, pose.left_m, pose.yaw_deg].every(Number.isFinite)) return line;
+  const [f,l,h] = [pose.forward_m.toFixed(2), pose.left_m.toFixed(2), pose.yaw_deg.toFixed(0)];
+  return line + (en ? `\nEnd position: forward ${f} m, left ${l} m, heading ${h}°.`
+                    : `\n结束位置：前向 ${f} 米，左向 ${l} 米，朝向 ${h}°。`);
+}
+
 // A turn owns one response slot: the wait indicator, streamed text and final
 // text occupy the same place. Action links are never mixed into the sentence.
 function createTurnView(template, id, question, live, visitor) {
@@ -8,7 +23,7 @@ function createTurnView(template, id, question, live, visitor) {
   group.toggleAttribute('data-arriving', live);
   const user = group.querySelector('[data-role="user"]');
   const bubble = user.querySelector('.chat-message');
-  if (visitor) bubble.dataset.verbatim = '';
+  if (visitor) {bubble.dataset.verbatim = ''; bubble.translate = false;}
   bubble.textContent = question;
   const avatar = group.querySelector('.pip-avatar');
   const author = group.querySelector('.guide-by');
@@ -25,6 +40,7 @@ function createTurnView(template, id, question, live, visitor) {
 
   return {
     group, visible, spoken,
+    restoreQuestion(text) { if (visitor && typeof text === 'string' && bubble.textContent !== text) bubble.textContent = text; },
     setLanguage(english) {
       ink.lang = spoken.lang = english ? 'en' : 'zh-CN';
     },
@@ -100,7 +116,7 @@ export function createActivityFeed(chat, labelFor) {
     if (turn.seen.has(key)) return;
     // A separate narration event is a new paragraph in the same turn;
     // provider deltas in writeReply are fragments, never paragraph boundaries.
-    const phrase = (turn.seen.size ? '\n\n' : '') + (turn.language === 'en' ? english(part.text) : part.text);
+    const phrase = (turn.seen.size ? '\n\n' : '') + narrationText(part, turn.language);
     turn.seen.add(key);
     turn.view.spoken.append(document.createTextNode(phrase));
     turn.pending.push(...phrase);
@@ -131,7 +147,7 @@ export function createActivityFeed(chat, labelFor) {
   function historical(record, before) {
     const id = 'chat-' + record.turn;
     const existing = turns.get(id);
-    if (existing) return existing.view;
+    if (existing) {existing.view.restoreQuestion(record.question);return existing.view;}
     const view = beginTurn(id, null, false, record.question, before);
     view.group.setAttribute('aria-live', 'off');
     view.setLanguage(record.reply.lang === 'en');
@@ -171,6 +187,7 @@ export function createActivityFeed(chat, labelFor) {
         view=createTurnView(template,id,question,false,id.startsWith('chat-'));cards.set(id,view);
       }
       if(view.group.parentElement!==chat||view.group.nextElementSibling!==before)chat.insertBefore(view.group,before);
+      view.restoreQuestion(question);
       before=view.group;view.setLanguage(lang==='en');
       if(!waiting){
         if(view.visible.data!==answer)view.visible.data=answer;

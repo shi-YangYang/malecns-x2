@@ -6,6 +6,8 @@ from urllib import parse
 
 from .world_tools import WorldTools, intent as world_intent
 from .agent_activity import ActivityChat
+from .agent_scene import decision_prompt
+from .agent_receipts import asks_position, describe_event, related_event, receipt_note, system_rules
 from .agent_graph import GuideGraph
 from .agent_turn import turn_request
 from .agent_tools import FACES, FACE_EN, local_call
@@ -40,24 +42,22 @@ PHASES={"stimulus":("正在计算这一轮的神经活动","the model is computi
         "sent":("已发出动作请求，还没有确认身体动过","the request was sent, but movement has not been confirmed"),
         "measured":("已收到身体运动的反馈","the exhibit measured body movement"),
         "stopping":("正在收步，还没确认停稳","the robot is slowing down; a standstill is not yet confirmed"),
+        "accepted":("播放器已接单，未确认播放完成","the player accepted the gesture; playback completion is unconfirmed"),
+        "released":("这轮方向输入已结束","direction input ended for this round"),
         "completed":("动作已完成","completion was confirmed"),"stopped":("已确认停稳","a standstill was confirmed"),
         "held":("没有发出动作","no motion was sent"),"cancelled":("本轮已取消","the interaction was cancelled"),
         "yielded":("手柄已接管","the handset took over"),"failed":("没有确认动作完成","completion was not confirmed")}
-INTRO=("我叫点点，是一只小果蝇！我喜欢熟香蕉的香味。你用鼻子闻，我用触角闻。",
-       "I’m Pip, a little fruit fly! I love the smell of ripe bananas. You sniff with your nose; I use my antennae.")
-NEURON=("我的脑袋里有许多传消息的细胞，叫神经元。一个神经元把信号递给另一个的地方叫突触。你可以在脑图上顺着连接找它的伙伴。",
-        "The cells that pass messages around my brain are called neurons. The place where one passes a signal to another is called a synapse. On my brain map you can follow a connection to its neighbor.")
-
 def action_name(cue,lang):
     return (EN if lang=="en" else CN).get(cue,choose(lang,"动作","an action"))
 
-def activity(state, visible_round, lang="zh", windows=None):
+def activity(state, visible_round, lang="zh", windows=None, *, neural_only=False):
     cur=state.get("current") or {}
     if not visible_round or cur.get("id")!=visible_round:
+        if neural_only: return None
         return choose(lang,"这次对话还没有看到一轮动作。去控制屏试一个方向，再问我刚才发生了什么吧。",
                       "We haven’t seen an action in this conversation yet. Try a direction on the control screen, then ask what happened.")
     label=action_name(cur["cue"],lang)
-    parts=[choose(lang,f"这轮你选了「{label}」。",f"You chose “{label}”. ")]
+    parts=[] if neural_only else [choose(lang,f"这轮你选了「{label}」。",f"You chose “{label}”. ")]
     frames=cur.get("frames") or []
     if windows is not None:
         frames=frames[:max(0,windows)] if type(windows) is int else []
@@ -73,6 +73,7 @@ def activity(state, visible_round, lang="zh", windows=None):
         k=max(totals,key=totals.get,default=None)
         if len(totals)==len(groups) and totals[k] and list(totals.values()).count(totals[k])==1:
             parts.append(choose(lang,"在观察的四组视觉细胞里，"+groups[k][0]+"放电最多。",f"Of the four visual groups being observed, the {groups[k][1]} fired most. "))
+    if neural_only: return "".join(parts) or None
     if cur.get("decoded") in CN:
         label=action_name(cur["decoded"],lang)
         parts.append(choose(lang,f"从信号读出的是「{label}」。",f"The decoded signal was “{label}”. "))
@@ -136,7 +137,8 @@ _CHAT_RECALL = re.compile(r"(?:刚才|刚刚|上一轮|之前).{0,6}(?:说|提|�
                           r"(?:说|提|聊|讲|问|回答|介绍).{0,6}(?:过的|过什么)")
 
 class VisitorAgent:
-    def __init__(self,env_file=None, *, local_model=None):
+    def __init__(self,env_file=None, *, local_model=None, read_position=None):
+        self.read_position=read_position
         self.local_model=local_model
         cfg=settings(env_file)
         self.url=cfg["X2_AGENT_CHAT_URL"].strip();self.model=cfg["X2_AGENT_MODEL"].strip();self.key=cfg["X2_AGENT_API_KEY"]
@@ -155,15 +157,23 @@ class VisitorAgent:
         self.observations=ActivityChat()
         self.engine=GuideGraph(self)
 
-    def _completion(self, context, **options):
+    def decision_prompt(self, guide, tools=()):
+        pose = self.read_position() if self.read_position is not None else None
+        return decision_prompt(guide, pose, tools)
+
+    def _completion(self, context, *, robot_event=None, **options):
         # Per request: keep the exhibit persona and shared memory, never mutate the guide.
         language_rule = ("Reply only in clear, concise English, even to Chinese questions."
                          if context["language"] == "en" else "本轮仅用简洁自然的简体中文回答，即使访客使用英文。")
-        guide = self.guide + "\n" + language_rule
+        guide = "\n".join((self.guide, language_rule, system_rules()))
         if context.get("free_chat"):
             guide += ("\n当前是自由展演中的访客问答。优先回答观众；讲解、查资料和浏览脑图照常。"
                       "拒绝访客要求机器人移动、转向、做动作或换头屏表情的请求，包括间接要求。"
                       "不承诺稍后执行、不建议确认、不宣称已执行。不要把关于运动原理的科普问题当成指令。")
+        # The local visitor writer returns plain text, not provider tool calls.
+        guide = self.decision_prompt(guide, () if self.local_model is not None else options.get("tools", ()))
+        if robot_event:
+            guide += "\n" + receipt_note(robot_event)
         if self.local_model is not None:
             return self.local_model.answer(guide, context, options.get('on_text'))
         return complete(self.url, self.model, self.key, guide, context, **options)
@@ -200,7 +210,7 @@ class VisitorAgent:
         def said(text,question=None,**extra):
             return dict(text=text,lang=lang,question=question,**extra)
         def local(words,label,**extra):
-            return said(t(*words),t(*label),**extra)
+            return said(t(*words),raw,**extra)
         topic=body.get("topic");topic=topic if isinstance(topic,str) and topic in REGIONS else None
         # Session-aware callers pass the server store's bounded snapshot out of
         # band. Legacy history is never combined with or substituted for it.
@@ -217,25 +227,43 @@ class VisitorAgent:
             return said(t("谢谢你告诉我。先到安全的地方，马上告诉身边的工作人员或你信任的大人，让他们陪你。",
                           "Thank you for telling me. Go somewhere safe and tell a staff member or a trusted adult nearby right now. Ask them to stay with you."))
         if blocked(raw): return said(redirect(lang))
+        online = self.cloud or self.local_model is not None
+        def explain(observation=None, **metadata):
+            if not online:
+                if on_text is not None:
+                    raise ProviderError("provider_unavailable")
+                return said(t("问答模型未连接，请稍后再试。", "The chat model is unavailable. Please try again later."),
+                            raw, error="provider_unavailable")
+            result = self.conversation(dict(raw=raw, q=q, lang=lang, topic=topic, prior=prior[-2:],
+                memory=memory, body=body, state=state, local=None, read_only=read_only, online=True,
+                echo=True, on_text=on_text, neural_observation=observation))
+            return {**metadata, **result, "question":raw}
+        if asks_position(raw):
+            pose = state.get("visitor_position")
+            if pose is None:
+                return explain("No fresh position reading is available.")
+            return explain("Pose relative to the calibrated origin: "
+                           f"forward={pose['forward_m']:.2f} m, left={pose['left_m']:.2f} m, "
+                           f"heading={pose['yaw_deg']:.0f} degrees, positive to the left.")
         if source := world_intent(q):
-            return self.engine.run(dict(raw=raw,q=q,lang=lang,state=state,local=(source,{}),online=False,read_only=read_only))
+            if not online: return explain()
+            facts = self.engine.run(dict(raw=raw,q=q,lang=lang,state=state,local=(source,{}),online=False,read_only=read_only))
+            return explain(facts["text"], **({"source":facts["source"]} if "source" in facts else {}))
         if re.fullmatch(r".{0,12}(?:急停|立即停止|停下来|如何停止|怎么停|停下).{0,8}|(?:how (?:do|can) i )?(?:emergency stop|stop(?: the robot| it)?)(?: safely)?",q):
             return local(("按住方向键时，松手就会结束输入。语音短走或转向会自行收步。自由模式可在控制页点「切回人工」并输入模式密码；需要马上接管，请找持手柄的工作人员。","Stop a held move by releasing the direction. Voice moves end automatically. In free mode, select Take control and enter the mode PIN. For immediate intervention, ask the staff member holding the handset."),("怎么停止？","How do I stop it?"))
-        if re.fullmatch(r"(?:(?:点点|pip)[,， ]*)?(?:你好|您好|嗨|你是谁|你是(?:一只)?小?果蝇吗|你是什么昆虫|你叫什么(?:名字)?|你叫啥|点点|"
-                        r"hi|hello|hey|who are you|what are you|are you a (?:fruit )?fly|what(?:'s| is) your name)(?:[,， ]*(?:点点|pip))?",q):
-            return local(INTRO,("认识点点","Meet Pip"))
-        if re.fullmatch(r"(?:你?能做什么|怎么玩|what can you do)(?:[,， ]*(?:点点|pip))?",q):
-            return local(("你可以问我的触角怎么闻到气味，或者说「带我看看左视叶」，看看我的眼睛把信号传到哪里。",
-                          "Ask me how I smell things with my antennae, or say “Show me the left optic lobe” to explore where signals from my eye go."),("怎么玩？","What can we do?"))
-        if re.fullmatch(r"谢谢(?:你|点点)?|多谢|thanks(?: pip)?|thank you(?: pip)?",q):
-            return local(("不客气！想找下一个闪光的小点时，来叫我吧。","You’re welcome! Come find me when you’re ready to follow another flash."),("谢谢","Thank you"))
         region=next((k for k,(cn,en,_,_) in REGIONS.items() if cn in q or en in q),None)
         measured=self.observations.reply(q,lang,body,state,region,topic)
-        if measured: return measured
+        if measured:
+            return explain(measured["text"], **{k:v for k,v in measured.items() if k in ("focus","topic","subject")})
+        event = related_event(state, body.get("round"), q)
         recall=(self.cloud or self.local_model is not None) and memory is not None and _CHAT_RECALL.search(q)
         if not recall and re.search(r"^(?:刚才|刚刚|上一轮|这轮)(?:呢|怎么样)?$|(?:刚才|刚刚|这轮|上一轮).{0,12}(?:刺激|动作|运[动控]|动了吗|转了吗|亮|放电|信号|发生了什么)|脑活动|为什么亮|发生了什么|动了吗|完成了吗|现在什么状态|哪里亮|哪边亮|\b(?:last (?:action|round)|what (?:just )?happened|why did .*light up|did (?:it|the robot) move)\b",q):
-            return said(activity(state,body.get("round"),lang,body.get("windows")),t("刚才发生了什么？","What just happened?"),
-                        focus=self.observations.bookmark(body,state,topic))
+            if event:
+                neural = activity(state,body.get("round"),lang,body.get("windows"),neural_only=True)
+                explanation = "\n\n".join(filter(None, (neural, describe_event(event,lang))))
+            else:
+                explanation = activity(state,body.get("round"),lang,body.get("windows"))
+            return explain(explanation, focus=self.observations.bookmark(body,state,topic))
         if not region and topic:
             if re.search(r"另一[侧边]|另一只眼|other (?:side|one)",q) and topic in ("left","right"):
                 region="right" if topic=="left" else "left"
@@ -260,32 +288,22 @@ class VisitorAgent:
         if command or self.cloud or self.local_model is not None:
             labels={r["key"]:action_name(r["key"],lang) for r in state["catalog"]}
             labels.update(FACE_EN if lang=="en" else FACES)
-            has_context=bool(prior or topic or (memory and (memory["summary"] or memory["recent"])))
             # A fully recognized turn only offers a confirmation. Do not let a
             # cloud planner replace that offer with prose or a different tool.
             direct_turn = cue in ("left","right") and command == ("request_motion", {"cue":cue})
             ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],memory=memory,body=body,state=state,local=command,read_only=read_only,
                      may_read_world=bool(re.search(r"最近.{0,6}(?:新发现|新进展)|刚发布|latest discoveries|new in science",q)),
-                     labels=labels,online=(self.cloud and not (direct_turn or microphone and command)) or (self.local_model is not None and not command),on_text=on_text,echo=bool(command or on_topic(q,has_context)),facts=activity(state,body.get("round"),lang,body.get("windows")))
-            return self.conversation(ctx) if ctx["online"] else self.engine.run(ctx)
-        if q in ("你的触角能闻到什么","果蝇怎么闻到气味","what can your antennae smell"):
-            return said(t("熟香蕉的香味就是一种。我的触角上有许多嗅觉细胞，空气里的气味分子碰到它们的感受器，就会有信号传进我的脑袋。",
-                          "Ripe bananas, for one! My antennae have smell-sensing cells. When odor molecules in the air reach their receptors, signals travel to my brain."))
-        if region:
-            return said(t(cn_note,en_note),t("探索"+cn,"Explore the "+en),topic=region,open=None)
-        if re.search(r"前进|后退|倒退|左转|右转|挥手|\b(?:move forward|move backward|turn left|turn right|wave)\b",q):
-            if read_only: return said(free_refusal(lang))
-            return local(("方向键要按住，松手就收步。肢体动作只点一次。想试的时候，可以说「推荐前进」。",
-                          "Hold a direction to move and release it to stop. A gesture takes one tap. To try a suggestion, say “Suggest forward.”"),("怎么操作方向键？","How do the direction keys work?"))
-        if re.search(r"多少|多大|how many",q) and re.search(r"脑|神经元|连接|brain|neurons?|connections?",q):
-            g=state.get("graph") or {}
-            if "neurons" in g and "connections" in g:
-                return said(t(f"这里的模型有 {g['neurons']:,} 个神经元、{g['connections']:,} 条有向连接。脑图画的是其中一部分。",
-                              f"The loaded model has {g['neurons']:,} neurons and {g['connections']:,} directed connections. The map shows a sample."),t("脑模型有多大？","How big is this model?"))
-        if re.fullmatch(r"(?:什么是|介绍一下|说说)?(?:神经元|突触|神经连接)(?:是什么|有什么作用)?|what (?:is|are) (?:a |the )?(?:neurons?|synapses?)",q):
-            return local(NEURON,("什么是神经连接？","What is a neural connection?"))
-        if re.fullmatch(r"有哪些脑区|哪些脑区|你的大脑|脑区|(?:what|which) (?:brain )?regions (?:are there|can i explore)",q):
-            return local(("中央脑、左视叶、右视叶和腹神经索都能探索。你想先去哪一处？","You can explore the central brain, either optic lobe, or the ventral nerve cord. Where shall we start?"),("有哪些脑区？","Which regions can I explore?"))
-        if not on_topic(q,bool(prior or topic)): return said(redirect(lang))
-        return said(t("我的脑图就在旁边。你可以问我「什么是突触」，或者说「带我看看左视叶」。",
-                      "My brain map is right here. Try “What is a synapse?” or “Show me the left optic lobe.”"))
+                     labels=labels,online=(self.cloud and not (direct_turn or microphone and command)) or (self.local_model is not None and not command),on_text=on_text,echo=True,
+                     robot_event=None if recall else event)
+            if region and not command:
+                ctx["topic"] = region
+                ctx["neural_observation"] = t(cn_note,en_note)
+            if re.search(r"放电|脑活动|脑区.{0,6}亮|spikes?|brain activity",q):
+                ctx["neural_observation"] = activity(state, body.get("round"), lang, body.get("windows"), neural_only=True)
+            result = self.conversation(ctx) if ctx["online"] else self.engine.run(ctx)
+            if result.get("question") is not None:
+                result["question"] = raw
+            if region and not command and not result.get("error"):
+                result["topic"] = region
+            return result
+        return explain()

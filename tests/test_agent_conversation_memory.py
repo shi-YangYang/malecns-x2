@@ -38,14 +38,15 @@ class ConversationMemory(unittest.TestCase):
         self.assertNotIn("假的", visitor["content"])
 
     def test_a_number_keeps_the_conversation_language_but_memory_is_not_observation(self):
-        with provider([words("这个编号是指哪类细胞？")]) as (agent, seen):
+        with provider([words("这个编号是指哪类细胞？"),words("没有看到一轮动作。")]) as (agent, seen):
             result = agent.reply({"text": "11"}, STATE, memory=MEMORY)
             self.assertEqual(result["lang"], "zh")
             fake = {**MEMORY, "summary": "上轮记录到 987654 次放电。"}
             reply = agent.reply({"text": "这轮机器人动了吗？"}, STATE, memory=fake)
         self.assertNotIn("987654", reply["text"])
         self.assertIn("没有看到一轮动作", reply["text"])
-        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(seen), 2)
+        self.assertNotIn("987654",json.loads(seen[-1]["messages"][1]["content"])["observation"])
 
     def test_privacy_and_help_requests_do_not_become_later_context(self):
         self.assertTrue(remember_turn("果蝇的左视叶有什么作用？", "识别一侧的视觉信息。"))

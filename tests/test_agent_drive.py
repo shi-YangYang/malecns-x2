@@ -48,6 +48,35 @@ class AgentMoves(unittest.TestCase):
                 self.assertEqual(self.sample(j,100+i*.22,sign*y),i==4)
             self.assertTrue(self.sample(self.job(cue),100.2,-20*sign))
 
+    def test_autonomous_right_never_completes_on_peak_or_wrong_direction(self):
+        from malecns_lab.exhibit.agent_drive import RIGHT_BRAKE_DEG, right_turn_result
+        for angle in (-81., -89.999, 90., -96., None, float("nan")):
+            self.assertNotEqual(right_turn_result(angle)[0],"completed")
+        for angle in (-90.,-92.5,-95.):
+            self.assertEqual(right_turn_result(angle)[:2],("completed","turn_target_reached"))
+        job=self.job("right");job.autonomous=True
+        for i,progress in enumerate((0.,81.,88.,90.,RIGHT_BRAKE_DEG)):
+            self.assertEqual(self.sample(job,100+i*.2,-progress),i==4)
+
+    def test_quarter_turn_coasts_and_corrects_only_measured_recoil(self):
+        from math import radians
+        from malecns_lab.exhibit.agent_drive import RightTurnServo
+        for finish,expected in ((93.,None),(88.,0.)):
+            servo=RightTurnServo()
+            def tick(t,angle): return servo.command(t,-radians(angle),-.7)
+            self.assertLess(tick(0.,81.),0.)
+            self.assertEqual(tick(.5,93.),0.)
+            self.assertEqual(tick(1.,92.9),0.)
+            rate=tick(2.2,finish)
+            if expected is None:
+                self.assertIsNone(rate)
+                self.assertEqual(servo.trims,0)
+            else:
+                self.assertLess(rate,0.)
+                self.assertEqual(servo.trims,1)
+        self.assertIsNone(tick(2.3,106.))
+        self.assertIsNone(tick(2.3,-10.))
+
     def test_walk_timer_starts_on_gait_not_on_request(self):
         for cue in ("forward","backward"):
             j=self.job(cue)

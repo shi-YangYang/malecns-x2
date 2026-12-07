@@ -9,6 +9,7 @@ from malecns_lab.exhibit.agent_policy import choose, normal, remember_turn
 from malecns_lab.exhibit.agent_tools import local_call
 from malecns_lab.exhibit.agent_provider import ProviderError, VisitorGone
 from malecns_lab.exhibit.live import Unavailable
+from malecns_lab.exhibit.agent_receipts import asks_position, position
 
 
 def reset_context(server, body):
@@ -91,6 +92,8 @@ def _visitor_chat(server, body, *, emit=None, transient=False, voice_ticket=None
             publish("status", state="thinking")  # Admission is visible to reloads before the first frame.
         app = server.app
         state = app.snapshot()
+        if asks_position(body.get("text")):
+            state["visitor_position"] = position(app, state.get("session"))
         kwargs = {"memory": ticket.memory} if ticket else {}
         if read_only: kwargs["read_only"] = True
         if spoken is not None:

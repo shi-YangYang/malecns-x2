@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 
-from .agent_drive import AgentDrive, SpokenPermit, DIRECTIONS as AGENT_DIRECTIONS
+from .agent_drive import AgentDrive, SpokenPermit, auto_right, right_turn_result, DIRECTIONS as AGENT_DIRECTIONS
 from .codec import observe_action
 from .drive import (CHORDS, DIRECTIONS, Grip, DirectionChange, HEADING_GUARD, TURN_STALLED, LINEAR_STALLED,
                     LEASE_SECONDS, SWITCH_WINDOW, heading_tripped, stall_reason)
@@ -25,7 +25,8 @@ from .pc2_wire import LINK_WINDOW
 from .round_narration import result_line
 from .session_history import exit_receipt
 from . import arena_calibration as center
-from .arena_view import layout, to_wire, sim_idle
+from .agent_receipts import body_event, position
+from .arena_view import DISPLAY_TTL, layout, to_wire, sim_idle
 from .contract import ACTIONS, BASE, MENU, PRESETS, intent_for, qualified
 
 def load(path):
@@ -92,7 +93,7 @@ class LiveExhibit:
         self.calibrating = False
         self.walk_ticket = self.walk_stamp = None
         self.open_grips = deque(maxlen=8)
-        self.state.update(walking_mode="bounded",walking_revision=0)
+        self.state.update(walking_mode="open" if mode=="dev" or self.pc2_client else "bounded",walking_revision=0)
         self.agent_drive = None
         self.spoken_round = None
         self.agent_turns = deque(maxlen=512)  # Only opaque IDs; never retain visitor text.
@@ -112,8 +113,10 @@ class LiveExhibit:
         self.journal.write(json.dumps(ev, ensure_ascii=False, allow_nan=False)+"\n")
         self.cv.notify_all()
 
-    def _message(self,rid,text):
+    def _message(self,rid,text, *, robot_event=None):
         msg=dict(request_id=rid,text=text,source="local",time=time.time())
+        if robot_event is not None:
+            msg["robot_event"] = robot_event
         self.state["messages"]=(self.state["messages"]+[msg])[-8:]
         self._event("message",rid,**msg_without_id(msg))
 
@@ -200,8 +203,9 @@ class LiveExhibit:
         self.submit(cue, rid, grip=key, origin=origin)
         self.spoken_round = (rid, permit) if permit else None
         if key:
-            self.agent_drive = AgentDrive(rid, key, cue, time.monotonic()+9., permit.disconnected if permit else None,
-                                         prepare_required=self.mode=="dev" or autonomous)
+            budget = 14. if auto_right(cue,autonomous) else 9.
+            self.agent_drive = AgentDrive(rid, key, cue, time.monotonic()+budget, permit.disconnected if permit else None,
+                                         prepare_required=self.mode=="dev" or autonomous, autonomous=autonomous)
             self._tick_agent_drive()
         return {"status":"requested", "request_id":rid}
 
@@ -280,7 +284,10 @@ class LiveExhibit:
                 else: self._sim_status("error",str(e))
 
     def _sim_status(self, status, reason=None, *, presets_ready=False, wireless_connected=False):
-        if status in ("off","starting","sleeping","error"): self._restore_boundary()
+        if status in ("off","starting","sleeping","error") and not self._awaiting_walk_link():
+            self._restore_boundary()
+        if self.mode=="dev" and status=="ready" and self._awaiting_walk_link() and self.state["session"]:
+            self.walk_stamp=self._walking_stamp({})
         self._forget_suggestion()
         if status=="ready":
             self.connect_attempts=0
@@ -423,7 +430,13 @@ class LiveExhibit:
         report=self._robot_report()
         wifi=bool(self.pc2_client and report)
         link=self._motion_frame(report)
-        if self.state.get("walking_mode")=="open" and (not report.get("manual_open_walk") or
+        if self._awaiting_walk_link():
+            if link.get("ready") is True and self.state["session"]:
+                if link.get("manual_open_walk") is True:
+                    self.walk_stamp=self._walking_stamp(link)
+                else:
+                    self._restore_boundary()
+        elif self.state.get("walking_mode")=="open" and (not report.get("manual_open_walk") or
                 self.walk_stamp!=self._walking_stamp(report)):
             self._restore_boundary()
         if self.change and not self._same_link(self.change.session,self.change.generation,self.change.peer,link):
@@ -586,9 +599,12 @@ class LiveExhibit:
             version=self.state.get("walking_revision",0)
             def permit_press():
                 if cue not in DIRECTIONS or self.state.get("walking_mode")!="open": return
-                if not self.walk_ticket or walk_ticket!=self.walk_ticket:
+                # Startup is a panel policy; a later explicit unlock is per panel.
+                if self.walk_ticket is not None and walk_ticket!=self.walk_ticket:
                     raise Unavailable("请先在本控制页解锁临时设置")
-                if self.mode=="real" and self.walk_stamp!=self._walking_stamp(self._robot_frame()):
+                link=self._robot_frame() if self.mode=="real" else {}
+                if (self.walk_stamp is None or self.walk_stamp!=self._walking_stamp(link)
+                        or self.mode=="real" and link.get("manual_open_walk") is not True):
                     raise Unavailable(center.EXPIRED)
                 # Reserved direction changes may dispatch on the next grip renewal.
                 self.open_grips.append(rid)
@@ -811,7 +827,10 @@ class LiveExhibit:
                                msg["forward_m"]<-.015 if decoded=="backward" else
                                msg["yaw_deg"]>2 if decoded=="left" else
                                msg["yaw_deg"]< -2 if decoded=="right" else False)
-                        if moved and cur["phase"]=="sent": cur["phase"]="measured"
+                        if moved:
+                            if decoded in DIRECTIONS:
+                                cur["movement_seen"] = True
+                            if cur["phase"]=="sent": cur["phase"]="measured"
                         self._event("feedback",rid,phase=cur["phase"],**{k:v for k,v in msg.items() if k!="request_id"})
             time.sleep(.06)
         done=load(case/"done.json")
@@ -853,6 +872,9 @@ class LiveExhibit:
                     if (self.environment!="production" or finish not in allowed.get(phase,()) or done.get("stopped") is not False
                             or (phase=="released" and (not self.grip or self.grip.ended!="release"))):
                         raise RuntimeError("动作指令回执不匹配")
+                    if phase=="released" and auto_right(decoded,getattr(self,"free_round",None)==rid):
+                        phase,end,msg=right_turn_result(None)  # An older receiver only acknowledged neutral input.
+                        self._finish(rid,phase,msg,end=end,stopped=False);return
                     if phase=="released" and getattr(self,"free_round",None)==rid and done.get("measured") is not True:
                         self._finish(rid,"not_started","未观测到所请求方向的移动。",end="no_gait",stopped=False);return
                     self._finish(rid,phase,done["message"],end=finish,stopped=False,
@@ -861,6 +883,15 @@ class LiveExhibit:
                 if phase=="failed": raise RuntimeError(done["message"])
                 if phase not in ("completed","stopped","cancelled") or (phase!="cancelled" and done.get("stopped") is not True):
                     raise RuntimeError("真机未确认停稳")
+                if auto_right(decoded,getattr(self,"free_round",None)==rid) and phase in ("completed","stopped") and (
+                        phase=="completed" or done.get("end") in ("turn_target_reached","turn_target_missed")):
+                    angle=done.get("yaw_deg")
+                    verdict,end,msg=right_turn_result(angle)
+                    if verdict=="completed" and (phase!="completed" or done.get("end")!="turn_target_reached"):
+                        verdict,end,msg=right_turn_result(None)  # Never promote a stopped or contradictory receipt.
+                    self._finish(rid,verdict,msg,end=end,stopped=True,
+                                 **({"yaw_deg":angle} if end!="turn_unverified" else {}),
+                                 **({"receipt_recovered":True} if done.get("receipt_recovered") else {}));return
                 self._finish(rid,phase,done["message"],stopped=done.get("stopped",False),end=done.get("end"),
                              **({"receipt_recovered":True} if done.get("receipt_recovered") else {}))
                 return
@@ -909,6 +940,9 @@ class LiveExhibit:
             self._neutral_result(rid,body);return
         if (end=="release" and body.get("input_released") is True and done["exit_code"]==0 and not body["failure"]
                 and body["request_id"]==rid and self.grip and self.grip.ended=="release"):
+            if auto_right(key,getattr(self,"free_round",None)==rid):
+                phase,reason,msg=right_turn_result(None)
+                self._finish(rid,phase,msg,end=reason,stopped=False);return
             if getattr(self,"free_round",None)==rid:
                 rows=body["actions"]
                 if not body["sent_motion"] or len(rows)!=1:
@@ -942,6 +976,9 @@ class LiveExhibit:
         f,side,yaw=row["forward_m"],row["lateral_m"],math.degrees(row["yaw_rad"])
         if not all(math.isfinite(x) for x in (f,side,yaw)): raise RuntimeError("无效的里程计反馈")
         metrics=dict(end=end,stopped=True,forward_m=f,lateral_m=side,yaw_deg=yaw)
+        if end=="release" and auto_right(key,getattr(self,"free_round",None)==rid):
+            phase,metrics["end"],msg=right_turn_result(yaw)
+            self._finish(rid,phase,msg,**metrics);return
         if end==stall_reason(key):
             self._finish(rid,"stopped","未确认持续移动，仿真已停稳。请松开方向键。",**metrics); return
         if end==HEADING_GUARD:
@@ -1033,8 +1070,14 @@ class LiveExhibit:
                          "自主授权已收回，本次指令已结束。")
         cur.update(phase=phase,result=dict(message=message,**metrics))
         self._event("terminal",rid,phase=phase,message=message,**metrics)
-        self._message(rid, result_line(self.mode, phase, cur.get("decoded"), message, metrics,
-                                       halted=self.state.get("halted")))
+        cue = cur.get("decoded")
+        event = body_event(cue, phase, metrics, movement_seen=cur.get("movement_seen") is True)
+        if event and event["kind"] == "movement":
+            end_position = position(self, self.state.get("session"))
+            if end_position is not None:
+                event["end_position"] = end_position
+        self._message(rid, result_line(self.mode, phase, cue, message, metrics,
+                                       halted=self.state.get("halted")), robot_event=event)
 
     def _media_session(self, sid):
         return (self.media is not None and sid and sid == self.state["session"] and
@@ -1107,6 +1150,10 @@ class LiveExhibit:
         except (OSError, TypeError, ValueError):
             return False
 
+    def _awaiting_walk_link(self):
+        # Only the startup default can be open without a bound link.
+        return self.state.get("walking_mode")=="open" and self.walk_stamp is None
+
     def _walking_stamp(self, link):
         return self.state["session"], link.get("pc2_session"), link.get("handset_generation")
 
@@ -1170,6 +1217,9 @@ class LiveExhibit:
                     if not self._free_body_idle(link):
                         raise Unavailable(center.NOT_IDLE)
                     self._request_board_center(session, link)
+                # A still-live map frame may predate this translation. The Agent must
+                # not describe it as relative to the new origin while the map refreshes.
+                self.agent_pose_valid_after = time.monotonic() + DISPLAY_TTL
                 self.last_direction = self.issued_change = self.unstarted_key = None
             except Unavailable:
                 raise

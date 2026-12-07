@@ -31,6 +31,11 @@ if [ -f "$state/saved" ]; then
   rm -f "$state/saved" "$state/previous.desktop" "$state/blocker-enabled-here"
 fi
 
+# Chrome and other desktop applications must inherit the same system IM at login.
+# im-config owns .xinputrc; do not replace it ourselves.
+if command -v im-config >/dev/null && ! grep -qx 'run_im ibus' "$HOME/.xinputrc" 2>/dev/null; then
+  im-config -n ibus
+fi
 if command -v gsettings >/dev/null && gsettings list-schemas | grep -Fxq org.gnome.desktop.a11y.applications; then
   gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled true
 fi

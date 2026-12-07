@@ -7,14 +7,15 @@ export function bindChatComposer(form, {state, ask, voiceRequest, voiceTurns}) {
   const welcome = $('chatWelcome'), starters = [...welcome.querySelectorAll('.starter-prompt')];
   let composing = false, edits = 0;
   const mic = bindChatVoice($('agentVoice'),voiceRequest,sync,voiceTurns);
-  bindTouchKeyboard(input);
+  const keyboard = bindTouchKeyboard(input, sync);
   function sync() {
     const {online, busy} = state();
     mic?.sync(online, busy);
     const blocked = busy || !!mic?.locksText();
     if (!online || blocked) composing = false;
     input.disabled = !online || blocked;
-    send.disabled = input.disabled || composing || !input.value.trim();
+    keyboard.sync(input.disabled);
+    send.disabled = input.disabled || composing || keyboard.composing() || !input.value.trim();
     reset.disabled = blocked; // An idle visitor can clear the conversation even offline.
     for (const button of starters) button.disabled = input.disabled;
     form.setAttribute('aria-busy', String(blocked));

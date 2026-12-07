@@ -280,7 +280,7 @@ def closed_receipt(state, sid, rid):
         if (closed.get("session"),closed.get("request_id"))!=(sid,rid): return None
         done=load(root/"requests"/rid/"done.json")
         if (done.get("target"),done.get("session"),done.get("request_id"))!=("real",sid,rid): return None
-        return {k:done[k] for k in ("target","session","request_id","phase","message","end","stopped","measured","handset_generation","next_id") if k in done}
+        return {k:done[k] for k in ("target","session","request_id","phase","message","end","stopped","measured","yaw_deg","handset_generation","next_id") if k in done}
     except (OSError,ValueError,AttributeError,TypeError): return None
 
 

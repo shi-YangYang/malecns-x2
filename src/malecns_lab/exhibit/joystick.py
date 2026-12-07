@@ -37,7 +37,7 @@ class HeldStick:
         self.mark = self.furthest = 0.
         self.ended = False
 
-    def command(self, now, sensor, odom_stamp, *, walking, progress):
+    def command(self, now, sensor, odom_stamp, *, walking, progress, neutral=False):
         """Progress is net travel from this grip, positive towards its goal, not path length."""
         if self.ended:
             return None
@@ -61,6 +61,12 @@ class HeldStick:
         if self.last is None:
             self.last = self.progress_at = now
             self.mark = self.furthest = progress
+        if neutral:
+            # The target controller deliberately commands zero to observe rebound.
+            # Start the next tracking window at the actual pose, never at a past peak.
+            self.last = self.progress_at = now
+            self.mark = self.furthest = progress
+            return 0.
         if now - self.progress_at >= PROGRESS_SECONDS:
             self.ended = True
             return None
@@ -97,11 +103,11 @@ class DriveStick:
     def measured(self, distance, yaw):
         return all(s.sign * (yaw if s.turn else distance) > s.checkpoint for s in self.axes)
 
-    def target(self, now, sensor, stamp, walking, distance, yaw, trim=0.):
+    def target(self, now, sensor, stamp, walking, distance, yaw, trim=0., *, neutral=False):
         linear, angular = 0., trim
         for s in self.axes:
             rate = s.command(now, sensor, stamp, walking=walking,
-                             progress=s.sign * (yaw if s.turn else distance))
+                             progress=s.sign * (yaw if s.turn else distance), neutral=neutral)
             if rate is None:
                 return None  # A stall on either axis ends the entire grip.
             if s.turn: angular = rate

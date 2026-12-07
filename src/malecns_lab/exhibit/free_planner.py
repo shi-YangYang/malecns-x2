@@ -85,13 +85,15 @@ def plan(agent, observation, choices):
         raise ProviderError("planner_unavailable")
     try:
         if set(choices)=={"narrate"}:
-            raw = (agent.local_model.answer(NARRATOR,observation) if agent.local_model else
-                   complete(agent.url,agent.model,agent.key,NARRATOR,observation))
+            guide = agent.decision_prompt(NARRATOR)  # Plain-text writer: no callable tools.
+            raw = (agent.local_model.answer(guide,{**observation,"task":"free_narration"}) if agent.local_model else
+                   complete(agent.url,agent.model,agent.key,guide,observation))
             return decision({"name":"narrate","args":{"text":raw}},choices)
-        guide, tools = PROMPT.read_text(encoding="utf8"), schemas(choices)
+        tools = schemas(choices)
+        guide = agent.decision_prompt(PROMPT.read_text(encoding="utf8"), tools)
         if agent.local_model:
             raw = agent.local_model.answer(guide+'\n只返回一个 JSON 对象 {"name":"工具名","args":{...}}，不要 Markdown。',
-                                          {**observation,"allowed_tools":tools})
+                                          {**observation,"task":"free_plan","allowed_tools":tools})
             try: call = json.loads(raw)
             except (TypeError, json.JSONDecodeError): raise InvalidChoice("expected_tool_object") from None
         else:

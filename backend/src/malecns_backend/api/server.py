@@ -8,6 +8,7 @@ import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
 from malecns_lab.exhibit.agent import VisitorAgent
+from malecns_lab.exhibit.agent_receipts import position
 from malecns_lab.exhibit.agent_config import settings
 from malecns_lab.exhibit.agent_provider import ProviderError, VisitorGone
 from malecns_lab.exhibit.live import Unavailable
@@ -26,7 +27,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, port, exhibit, *, agent_env=None, chat_db=None):
         self.app = exhibit
         self.mode_pin = settings(agent_env, keys=("X2_MODE_PIN",))["X2_MODE_PIN"]
-        self.agent = VisitorAgent(agent_env)
+        self.agent = VisitorAgent(agent_env, read_position=self._agent_position)
         self.chat_contexts = ContextStore(db_path=chat_db)
         self.assets = FrontendAssets()
         self.wall = WallView()
@@ -35,6 +36,14 @@ class Server(ThreadingHTTPServer):
         self.chat_token = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
 
+    def _agent_position(self):
+        # serve() binds the socket before attaching LiveExhibit. Resolve the current
+        # app/session per inference; arena_frame independently checks identity and TTL.
+        app = self.app
+        state = getattr(app, "state", None)
+        if not isinstance(state, dict):
+            return None
+        return position(app, state.get("session"))
 
     def server_close(self):
         self.autonomy.close()
