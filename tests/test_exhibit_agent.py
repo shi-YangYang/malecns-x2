@@ -123,7 +123,8 @@ class Confirmation(unittest.TestCase):
             with self.assertRaises(ValueError):command.handle(server,{})
             ensure.assert_called_once_with()
         _, result=guide.chat(server,{"text":"请让机器人右转","turn":"1"*32,"language":"zh"})
-        self.assertIn("右转",result["text"]);self.assertIn("尚未就绪",result["text"])
+        self.assertEqual(("right","not_confirmed"),(result["receipt"]["action"],result["receipt"]["status"]))
+        self.assertEqual(result["text"],"")
         self.assertFalse(app.state.get("suggestion"));self.assertIsNone(app.active)
 
     def test_only_touch_display_can_confirm_an_existing_ticket(self):
@@ -138,7 +139,7 @@ class Confirmation(unittest.TestCase):
             display=call("/api/state?view=display")[1]["token"]
             control=call("/api/state")[1]["token"]
             self.assertNotEqual(display,control)
-            self.assertIn("60 秒",call("/api/agent/chat",display,text="让机器人前进",spoken=True,channel="voice",turn="a"*32)[1]["text"])
+            self.assertEqual(60,call("/api/agent/chat",display,text="让机器人前进",spoken=True,channel="voice",turn="a"*32)[1]["receipt"]["expires_in_seconds"])
             ttl=self.app.suggestion_until-time.monotonic()
             self.assertGreater(ttl,59);self.assertLessEqual(ttl,60)
             ticket=self.app.snapshot()["suggestion"]["id"]

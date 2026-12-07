@@ -169,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
             # Atomic admission spans asynchronous model work and effects, not just validation of the packet.
             free = self.server.autonomy
             mic = self.path == "/api/agent/voice"
-            passive = self.path in ("/api/operator-settings", "/api/operation-mode", "/api/operation-lease", "/api/agent/operation-lease", "/api/agent/history",
+            passive = self.path in ("/api/speech-language", "/api/agent/speech-language", "/api/operator-settings", "/api/operation-mode", "/api/operation-lease", "/api/agent/operation-lease", "/api/agent/history",
                                     "/api/agent/follow", "/api/stop", "/api/release") or (
                 mic and body.get("op") in ("status","cancel","stop"))
             guard = nullcontext() if passive else free.admission(

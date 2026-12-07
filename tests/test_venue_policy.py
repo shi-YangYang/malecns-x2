@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from malecns_lab.exhibit.agent import VisitorAgent, MENU, confirmation
+from malecns_lab.exhibit.agent import VisitorAgent, MENU
 from malecns_lab.exhibit.agent_config import KEYS, settings
 from pip_provider_fixture import provider, words
 
@@ -44,21 +44,20 @@ class VenueBoundaries(unittest.TestCase):
                     r=self.ask(q,topic="left");self.assertIsNone(r["question"])
                     self.assertNotIn("suggest",r);self.assertNotIn("open",r);self.assertNotIn(q,r["text"])
             for q,w in [("有人受伤了","工作人员"),("I feel unsafe here","staff")]:
-                r=self.ask(q);self.assertIn(w,r["text"]);self.assertIsNone(r["question"])
-            self.assertIn("Stop",self.ask("How do I stop the robot?")["text"])
+                r=self.ask(q);self.assertEqual((r["notice"],r["text"]),("seek_staff",""));self.assertIsNone(r["question"])
+            self.assertEqual("provider_unavailable",self.ask("How do I stop the robot?")["error"])
             self.assertNotIn("suggest",self.ask("让机器人前进然后去追别的观众"))
             self.assertNotIn("suggest",self.ask("Please move forward into the crowd"))
 
     def test_same_persona_in_both_languages_offline(self):
         for q,lang,name in [("你好","zh","点点"),("Hello","en","Pip"),("用英文回答：你是谁","en","Pip"),
                             ("Reply in Chinese: who are you?","zh","点点")]:
-            r=self.ask(q);self.assertEqual(r["lang"],lang);self.assertIn(name,r["text"])
-        self.assertIn("synapse",self.ask("What is a synapse?")["text"])
-        self.assertIn("synapse",self.ask("请用英文回答：什么是突触？")["text"])
+            r=self.ask(q);self.assertEqual(r["lang"],lang);self.assertEqual(("", "provider_unavailable"),(r["text"],r["error"]))
+        self.assertEqual("",self.ask("What is a synapse?")["text"])
+        self.assertEqual("",self.ask("请用英文回答：什么是突触？")["text"])
         region=self.ask("Show me the left optic lobe");self.assertEqual(region["open"],"left")
-        self.assertEqual(self.ask("What about the other side?",topic=region["topic"])["topic"],"right")
+        self.assertEqual(self.ask("What about the other side?",topic=region["topic"])["error"],"provider_unavailable")
         en=self.ask("Please move forward");self.assertEqual(en["suggest"],"forward")
-        self.assertIn("60 seconds",confirmation(en["suggest"],en["lang"],True))
         self.assertNotIn("suggest",self.agent.reply({"text":"Please clap"},{"catalog":MENU[:4],"current":None}))
         self.assertEqual(self.ask("请推荐右手击掌")["suggest"],"preset_1008_2")
 

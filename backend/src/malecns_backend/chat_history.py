@@ -5,7 +5,7 @@ from threading import Condition
 
 PAGE = 16
 PAGE_BYTES = 256 * 1024  # A page budget, not a truncation limit: always return one whole turn.
-_PUBLIC = ("text", "lang", "topic", "subject", "focus", "cell", "cells")
+_PUBLIC = ("text", "lang", "topic", "subject", "focus", "cell", "cells", "error", "receipt", "notice")
 
 
 def display_reply(reply):

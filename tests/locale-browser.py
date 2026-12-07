@@ -14,6 +14,12 @@ until = base["until"]
 
 
 class Screens(base["Exhibit"]):
+    speech_language=None
+
+    def set_speech_language(self, language):
+        self.speech_language=language
+        return True
+
     def dev_screen(self, _):
         pass
 
@@ -24,7 +30,8 @@ class Screens(base["Exhibit"]):
 def check():
     app = Screens()
     server = Server(0,app,agent_env="/nonexistent/locale-fixture.env")
-    server.agent.cloud = False
+    server.agent.cloud = True
+    server.agent._completion=lambda ctx,**_: "Pip fixture reply" if ctx["language"]=="en" else "点点测试答复"
     thread = Thread(target=server.serve_forever,daemon=True); thread.start()
     try:
         with base["browser"]() as (cdp, js, reload):
@@ -43,9 +50,11 @@ def check():
                 js(f"agentPrompt.value='{question}';agentPrompt.dispatchEvent(new Event('input'));agentForm.requestSubmit()")
                 until(lambda:js(f"chat.lastElementChild?.querySelector('.chat-verbatim')?.textContent.includes('{fragment}')"),"wrong reply: "+question)
                 assert js(f"chat.lastElementChild.querySelector('[data-role=user] .chat-message').textContent==='{question}' && chat.lastElementChild.querySelector('.chat-ink').lang==='{lang}'")
+            until(lambda:app.speech_language=="en","English speech preference not delivered")
             ask("你是谁","en","Pip")
             js("panel.document.querySelector('[data-locale-toggle]').click()")
             until(lambda:js("document.documentElement.lang==='zh-CN' && voiceTitle.textContent==='思考过程'"),"reverse sync")
+            until(lambda:app.speech_language=="zh","Chinese speech preference not restored")
             ask("Who are you?","zh-CN","点点")
             js("panel.close();"+toggle+".click()");reload()
             until(lambda:js("chat.children.length===2 && document.documentElement.lang==='en' && document.querySelectorAll('.atlas-pin').length===4"),"reload lost language or history")

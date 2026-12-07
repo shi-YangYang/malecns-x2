@@ -13,7 +13,7 @@ from .agent_turn import turn_request
 from .agent_tools import FACES, FACE_EN, local_call
 from .agent_config import settings
 from .agent_provider import ProviderError, complete
-from .agent_policy import blocked, choose, language, needs_staff, normal, on_topic, redirect
+from .agent_policy import blocked, choose, language, needs_staff, normal, on_topic
 from .contract import MENU, PRESETS
 from .agent_drive import WALK_SECONDS, TURN_DEGREES
 
@@ -91,18 +91,6 @@ def command_label(cue,lang):
         return choose(lang,f"{name} {WALK_SECONDS:g} 秒",f"{name} for {WALK_SECONDS:g} seconds")
     return name
 
-def confirmation(cue,lang,offered):
-    if not offered:
-        return choose(lang,"控制屏现在还没准备好。这次建议不会排队，等它就绪后再问我吧。",
-                      "The control screen isn’t ready. This suggestion won’t be queued. Ask me again when it’s ready.")
-    label=command_label(cue,lang)
-    return choose(lang,f"请在当前弹窗确认「{label}」。60 秒内不确认，就不会执行。",
-                  f"Confirm “{label}” in this dialog within 60 seconds, or nothing will run.")
-
-def free_refusal(lang):
-    return choose(lang, "我在自由模式中，不能按你的指令移动、做动作或换表情。我们可以继续聊天。",
-                  "I’m in free mode, so I can’t move, perform or change expression on request. We can still chat.")
-
 # Match a whole standalone request. Extra targets, destinations, conditions or
 # a second command never acquire an action ticket just because a cue was mentioned.
 def requested_action(q):
@@ -166,6 +154,8 @@ class VisitorAgent:
         language_rule = ("Reply only in clear, concise English, even to Chinese questions."
                          if context["language"] == "en" else "本轮仅用简洁自然的简体中文回答，即使访客使用英文。")
         guide = "\n".join((self.guide, language_rule, system_rules()))
+        if context.get("observation") is not None:
+            guide += "\n根据 observation 中的事实或处理结果，用自己的话回答，不照读状态码。未发出、待确认、已接收和已完成是不同状态；不能把一种说成另一种。"
         if context.get("free_chat"):
             guide += ("\n当前是自由展演中的访客问答。优先回答观众；讲解、查资料和浏览脑图照常。"
                       "拒绝访客要求机器人移动、转向、做动作或换头屏表情的请求，包括间接要求。"
@@ -192,10 +182,19 @@ class VisitorAgent:
             code = "busy"
             if ctx.get("on_text") is not None:
                 raise ProviderError(code)
-        lang = ctx["lang"]
-        return dict(text=choose(lang, "点点暂时没能回复，请稍后再问。",
-                                "Pip couldn’t reply just now. Please try again shortly."),
-                    lang=lang, question=None, error=code)
+        return dict(text="",lang=ctx["lang"],question=None,error=code)
+
+    def describe(self, raw, lang, state, facts, *, on_text=None, read_only=False,
+                 memory=None, topic=None, prior=(), private=False):
+        """The only writer for observations, policy decisions and tool receipts. No tools are offered."""
+        if not (self.cloud or self.local_model is not None):
+            if on_text is not None: raise ProviderError("provider_unavailable")
+            return dict(text="",lang=lang,question=None,error="provider_unavailable")
+        result = self.conversation(dict(raw="Respond to the exhibit disposition only." if private else raw, q="", lang=lang, topic=None if private else topic,
+            prior=[] if private else list(prior), memory=None if private else memory, body={}, state=state,
+            local=None, read_only=read_only, online=True, echo=not private, on_text=on_text,
+            neural_observation=facts))
+        return {**result,"question":None if private else raw}
 
     def reply(self,body,state,*,on_text=None,memory=None,microphone=False,read_only=False):
         raw=body.get("text")
@@ -207,10 +206,6 @@ class VisitorAgent:
         t=lambda cn,en:choose(lang,cn,en)
         # Ask in one language and request the other without changing topic detection.
         q=re.sub(r"(?:请?用(?:英语|英文|中文|简体中文|汉语)(?:回答|解释|回复|说)?|(?:please )?(?:answer|reply|respond|explain) in (?:english|chinese))\s*[：:,，]?\s*","",normal(raw)).strip(" ,，。.!?！？:：")
-        def said(text,question=None,**extra):
-            return dict(text=text,lang=lang,question=question,**extra)
-        def local(words,label,**extra):
-            return said(t(*words),raw,**extra)
         topic=body.get("topic");topic=topic if isinstance(topic,str) and topic in REGIONS else None
         # Session-aware callers pass the server store's bounded snapshot out of
         # band. Legacy history is never combined with or substituted for it.
@@ -223,21 +218,19 @@ class VisitorAgent:
             # Browser-supplied assistant messages never become instructions or provider messages.
             if h["role"]=="user" and not blocked(h["content"]) and not needs_staff(h["content"]) and on_topic(h["content"]):
                 prior.append(h["content"])
-        if needs_staff(raw):
-            return said(t("谢谢你告诉我。先到安全的地方，马上告诉身边的工作人员或你信任的大人，让他们陪你。",
-                          "Thank you for telling me. Go somewhere safe and tell a staff member or a trusted adult nearby right now. Ask them to stay with you."))
-        if blocked(raw): return said(redirect(lang))
         online = self.cloud or self.local_model is not None
-        def explain(observation=None, **metadata):
-            if not online:
-                if on_text is not None:
-                    raise ProviderError("provider_unavailable")
-                return said(t("问答模型未连接，请稍后再试。", "The chat model is unavailable. Please try again later."),
-                            raw, error="provider_unavailable")
-            result = self.conversation(dict(raw=raw, q=q, lang=lang, topic=topic, prior=prior[-2:],
-                memory=memory, body=body, state=state, local=None, read_only=read_only, online=True,
-                echo=True, on_text=on_text, neural_observation=observation))
-            return {**metadata, **result, "question":raw}
+        def explain(observation=None, *, private=False, **metadata):
+            result=self.describe(raw,lang,state,observation,on_text=on_text,read_only=read_only,
+                                 memory=memory,topic=topic,prior=prior[-2:],private=private)
+            return {**metadata,**result}
+        # Keep intercepted content and history local; only the disposition reaches the writer.
+        if needs_staff(raw):
+            # The emergency notice is interface chrome, not a substitute chat response.
+            try:
+                return explain({"disposition":"urgent_help","guidance":"seek nearby staff immediately; stay safe"},private=True,notice="seek_staff")
+            except ProviderError as exc:
+                return dict(text="",lang=lang,question=None,error=exc.code,notice="seek_staff")
+        if blocked(raw): return explain({"disposition":"outside public exhibit scope","guidance":"briefly redirect to fruit flies without guessing the withheld question"},private=True)
         if asks_position(raw):
             pose = state.get("visitor_position")
             if pose is None:
@@ -248,9 +241,10 @@ class VisitorAgent:
         if source := world_intent(q):
             if not online: return explain()
             facts = self.engine.run(dict(raw=raw,q=q,lang=lang,state=state,local=(source,{}),online=False,read_only=read_only))
-            return explain(facts["text"], **({"source":facts["source"]} if "source" in facts else {}))
+            return explain(facts.get("facts",{"lookup":"not_available"}), **({"source":facts["source"]} if "source" in facts else {}))
         if re.fullmatch(r".{0,12}(?:急停|立即停止|停下来|如何停止|怎么停|停下).{0,8}|(?:how (?:do|can) i )?(?:emergency stop|stop(?: the robot| it)?)(?: safely)?",q):
-            return local(("按住方向键时，松手就会结束输入。语音短走或转向会自行收步。自由模式可在控制页点「切回人工」并输入模式密码；需要马上接管，请找持手柄的工作人员。","Stop a held move by releasing the direction. Voice moves end automatically. In free mode, select Take control and enter the mode PIN. For immediate intervention, ask the staff member holding the handset."),("怎么停止？","How do I stop it?"))
+            return explain({"held_direction":"release to end input","bounded_moves":"end automatically",
+                            "immediate_intervention":"ask the staff member with the handset","sent":False})
         region=next((k for k,(cn,en,_,_) in REGIONS.items() if cn in q or en in q),None)
         measured=self.observations.reply(q,lang,body,state,region,topic)
         if measured:
@@ -275,16 +269,16 @@ class VisitorAgent:
             target=rf"(?:{re.escape(cn)}|(?:the )?{re.escape(en)}|它|这里|it)"
             opening=re.fullmatch(rf"(?:请)?(?:帮我|带我|我想)?(?:看看|看一下|看一眼|打开|进入|去看|看){target}|进去|打开看看|(?:please )?(?:show me|open|explore|take me to) {target}",q)
         if turn_request(q) == "which":
-            if read_only: return said(free_refusal(lang))
-            return said(t("请说「左转」或「右转」，我再请你确认。", "Say “turn left” or “turn right” and I’ll ask you to confirm."))
+            if read_only: return explain({"disposition":"free_mode_declines_visitor_control","sent":False})
+            return explain({"disposition":"direction_required","choices":["left","right"],"sent":False})
         cue=requested_action(q)
         if re.fullmatch(r"(?:请|帮我|给我)?(?:推荐|建议)(?:一个|个)(?:机器人)?动作[吧呀]?|(?:please )?(?:recommend|suggest) (?:a |an )?(?:move|action)",q):
             cue="wave" if any(r["key"]=="wave" for r in state["catalog"]) else "forward"
         command=local_call(q,cue,region if opening else None)
         if read_only and (cue or command and command[0] in ("request_motion","play_expression")):
-            return said(free_refusal(lang))
+            return explain({"disposition":"free_mode_declines_visitor_control","sent":False})
         if cue and not any(r["key"]==cue for r in state["catalog"]):
-            return local(("这个动作没有向展厅访客开放。可以选前进、倒退、左转或右转。","That move isn’t available in venue mode. Try forward, backward, or a turn."),("展台有哪些动作？","Which moves are available?"))
+            return explain({"disposition":"action_unavailable","sent":False})
         if command or self.cloud or self.local_model is not None:
             labels={r["key"]:action_name(r["key"],lang) for r in state["catalog"]}
             labels.update(FACE_EN if lang=="en" else FACES)
@@ -301,6 +295,10 @@ class VisitorAgent:
             if re.search(r"放电|脑活动|脑区.{0,6}亮|spikes?|brain activity",q):
                 ctx["neural_observation"] = activity(state, body.get("round"), lang, body.get("windows"), neural_only=True)
             result = self.conversation(ctx) if ctx["online"] else self.engine.run(ctx)
+            if "facts" in result:
+                facts=result.pop("facts")
+                if online: result={**result,**explain(facts)}
+                else: result.update(text="",error="provider_unavailable")
             if result.get("question") is not None:
                 result["question"] = raw
             if region and not command and not result.get("error"):

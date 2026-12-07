@@ -32,7 +32,9 @@ class AgentMoves(unittest.TestCase):
                 for spoken in (False,True):
                     with self.subTest(text=text,spoken=spoken):
                         self.assertEqual(agent.reply({"text":text},{"catalog":MENU},microphone=spoken)["suggest"],cue)
+        with patch.object(agent,"_completion",return_value="左转还是右转？") as writer:
             ask=agent.reply({"text":"帮我转个向"},{"catalog":MENU})
+            writer.assert_called_once()
             self.assertIn("左转",ask["text"]);self.assertNotIn("suggest",ask)
 
     def job(self,cue):

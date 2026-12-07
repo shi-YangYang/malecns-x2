@@ -25,6 +25,13 @@ CUES = {
 }
 
 
+EN_CUES = {"wake":"I'm here. What would you like to ask?", **{f.key:f.cue_en for f in LIBRARY},
+           "head_touch":"Hee hee, that tickles my little head!"}
+
+def cue_text(key, language):
+    return (EN_CUES if language == "en" else CUES)[key]
+
+
 def digest(path):
     h = hashlib.sha256()
     with Path(path).open("rb") as f:

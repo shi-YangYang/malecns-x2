@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-from .speech import CUES
+from .speech import CUES, cue_text
 from .media import CAMERA_TOPIC, FACES, FRESH, PC3_DIR, FrameCache, media_listener
 
 
@@ -29,6 +29,7 @@ class RosMedia:
         self.thread = self.ros = None
         self.touch_guard = threading.Lock()
         self.touch_owner, self.touch_blocked_until, self.touch_busy_until = None, 0., 0.
+        self.language = "zh"
         self.encoder = None
         if wireless:
             try:
@@ -132,8 +133,13 @@ class RosMedia:
             if node: node.destroy_node()
             if ctx and ctx.ok(): ctx.shutdown()
 
-    def speak_cue(self, face):
-        return face in FACES and self.speak(CUES[face])
+    def set_language(self, language):
+        if language not in ("zh","en"): raise ValueError("unsupported speech language")
+        self.language = language
+        return True
+
+    def speak_cue(self, face, language=None):
+        return face in FACES and self.speak(cue_text(face, language or self.language))
 
     def speak(self, text):
         """Submit once to the system voice, off the ROS executor. ACK is not playback completion."""
@@ -215,7 +221,7 @@ class RosMedia:
         try: self._submit_face("head_touch")
         except (OSError,RuntimeError,ValueError): pass  # Speech is independent of a missing screen.
         finally:
-            threading.Thread(target=self.speak,args=(CUES["head_touch"],),daemon=True).start()
+            threading.Thread(target=self.speak,args=(cue_text("head_touch", self.language),),daemon=True).start()
 
     def _submit_face(self, face):
         request=self._start_video(face)

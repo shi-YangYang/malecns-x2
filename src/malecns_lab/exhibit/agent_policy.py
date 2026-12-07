@@ -15,10 +15,6 @@ def language(text):
 def choose(lang, cn, en):
     return en if lang=="en" else cn
 
-def redirect(lang):
-    return choose(lang,"我们聊点果蝇的事吧。你知道我的复眼是怎么发现移动的影子的吗？",
-                  "How about a little fruit-fly mystery instead? How do my eyes tell that a shadow is moving?")
-
 def needs_staff(q):
     s=normal(q)
     return bool(re.search(r"有人受伤|我受伤|我很害怕|我想自杀|不想活了|我想伤害自己|有人(?:要)?打我|有人威胁我|快撞到|撞到我了|有人摔倒|"

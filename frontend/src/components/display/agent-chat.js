@@ -270,6 +270,11 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
       rememberReply(r, atView);
       reply.setLanguage(r.lang === 'en');
       const paged = !!pages && Number.isSafeInteger(r.history_seq);
+      if (r.notice==='seek_staff') message.info('请立即联系现场工作人员。',{key:'staff'});
+      if (r.error && !r.text) {
+        message.error(r.receipt?'操作结果以现场状态为准，不会自动重试。':'点点暂时没能回复，请稍后再问。', {key:'chat'});
+        if (!r.open && !r.cells?.length && !r.cell) {discard(id);return;}
+      }
       write(id, r.text, true, paged);
       links(reply, r, () => !attached && online && !document.hidden && composer.revision() === turn.edits &&
         viewRevision === atView && !document.querySelector('dialog[open]'));

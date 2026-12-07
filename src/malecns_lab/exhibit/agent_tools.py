@@ -103,13 +103,3 @@ def local_call(q, cue, opening):
             return "open_neuron",{"body_id":key}
         return "find_neurons",{"query":key}
     return None
-
-
-def cell_result(matches, count, lang):
-    t=lambda cn,en:choose(lang,cn,en)
-    if not count:
-        return dict(text=t("这张图里没找到这个神经元。可以试试细胞类型 DNd01，或输入脑图里的编号。",
-                           "I didn’t find that neuron in this atlas. Try a cell type like DNd01, or an ID from the map."))
-    msg = (t("找到了，可以点编号打开。","Found it. Tap its ID to open it.") if count==1 else
-           t(f"找到了 {count} 个同类型的神经元。你想看哪一个？",f"There are {count} neurons of this type. Which one would you like to see?"))
-    return dict(text=msg, cells=matches)

@@ -78,12 +78,14 @@ def serve_media(sock, backend, *, receipt=None, frames_only=False):
         else: send(sock, {"size": 0, "reuse": keep}, due)
         return keep
     elif frames_only: raise ValueError("图像连接只允许读取下一帧")
+    elif op == "language" and req.get("language") in ("en","zh"):
+        send(sock, {"accepted":backend.set_language(req["language"])}, due)
     elif op == "audio":
         send(sock, {"audio":False}, due)  # Legacy peers have no physical capture gate.
     elif op == "audio_gated":
         from .voice.lane import serve_audio
         if getattr(backend,"audio",None) is not None:backend.wake()
-        return serve_audio(sock, getattr(backend,"audio",None), backend.stop,
+        return serve_audio(sock, getattr(backend,"audio",None), backend.stop, set_language=getattr(backend,"set_language",None),
                            speak=getattr(backend,"speak",None) if req.get("native_tts") is True else None)
     elif (op == "touch_gate" and set(req) == {"protocol","op","owner","block"}
           and ident(req["owner"]) and type(req["block"]) is bool):
@@ -91,11 +93,13 @@ def serve_media(sock, backend, *, receipt=None, frames_only=False):
     elif op == "receipt" and receipt and ident(req.get("peer")) and ident(req.get("id")):
         send(sock, {"done": receipt(req["peer"], req["id"])}, due)
     elif op == "face" and isinstance(req.get("face"), str) and req["face"] in FACES:
+        lang=req.get("language")
+        if lang is not None and lang not in ("en","zh"): raise ValueError("unsupported speech language")
         accepted = backend.play(req["face"]) is True
         reply = {"accepted": accepted}
         if req.get("voice_receipt") is True:
             speak = getattr(backend, "speak_cue", None)
-            reply["speech_accepted"] = bool(accepted and speak and speak(req["face"]))
+            reply["speech_accepted"] = bool(accepted and speak and (speak(req["face"],lang) if lang else speak(req["face"])))
         send(sock, reply, due)
     else: raise ValueError("未知媒体请求")
 
@@ -106,7 +110,7 @@ class MediaClient:
         self.settings = None
         self.context = None
         self.init_lock = threading.Lock()
-        self.gates = {k: threading.Lock() for k in ("frame", "face", "receipt", "touch_gate")}
+        self.gates = {k: threading.Lock() for k in ("frame", "face", "receipt", "touch_gate", "language")}
         self.stream = None
         self.pull_lock = threading.Lock()
         self.pending_frame = None
@@ -177,7 +181,7 @@ class MediaClient:
             msg=receive(sock,due)
             if op=="face": return msg if kw.get("voice_receipt") else msg.get("accepted") is True
             if op=="receipt": return msg.get("done")
-            if op=="touch_gate": return msg.get("accepted") is True
+            if op in ("touch_gate","language"): return msg.get("accepted") is True
             n,ms=msg.get("size"),msg.get("age_ms")
             if type(n) is not int or not 0<=n<=MAX_JPEG: return None
             data=bytearray()

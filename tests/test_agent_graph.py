@@ -16,10 +16,10 @@ from pip_provider_fixture import chunk, provider, tool, words
 
 class Tools(unittest.TestCase):
     def test_model_searches_then_uses_tool_result_to_open_cell(self):
-        with provider([tool("find_neurons",query="DNd01"),tool("open_neuron",body_id="515737")]) as (agent,seen):
+        with provider([tool("find_neurons",query="DNd01"),tool("open_neuron",body_id="515737"), words("Found DNd01.")]) as (agent,seen):
             answer=agent.reply({"text":"我想仔细看看果蝇的 DNd01，能带我过去吗？"},STATE)
         self.assertEqual(answer["cell"],{"id":"515737","type":"DNd01"})
-        self.assertEqual([p.get("tool_choice") for p in seen],["auto","auto"])
+        self.assertEqual([p.get("tool_choice") for p in seen],["auto","auto",None])
         self.assertEqual(seen[1]["messages"][-1]["role"],"tool")
         self.assertIn("515737",seen[1]["messages"][-1]["content"])
         self.assertEqual({t["function"]["name"] for t in seen[0]["tools"]},
@@ -65,19 +65,20 @@ class Tools(unittest.TestCase):
             self.assertNotIn("tools",seen[0])
 
     def test_text_cannot_manufacture_a_motion_receipt(self):
-        with provider([words("已经让机器人前进了。")]) as (agent, seen):
+        with provider([words("已经让机器人前进了。"),words("没有发送。")]) as (agent, seen):
             visible = []
             r=agent.reply({"text":"让机器人前进"},STATE,on_text=visible.append)
             self.assertNotIn("suggest",r)
             self.assertIn("没有发送",r["text"])
-            self.assertFalse(visible)
+            self.assertEqual("".join(visible),"没有发送。")
 
     def test_read_tool_and_help_stay_grounded(self):
-        with provider([tool("read_activity",region="here")]) as (agent,seen):
+        with provider([tool("read_activity",region="here"),words("还没看到刺激记录。"),words("我们聊点别的吧。")]) as (agent,seen):
             r=agent.reply({"text":"帮我解释展台刚显示的小点是什么"},STATE)
-            self.assertIn("还没看到刺激记录",r["text"]);self.assertEqual(len(seen),1)
+            self.assertIn("还没看到刺激记录",r["text"]);self.assertEqual(len(seen),2)
             self.assertIsNone(agent.reply({"text":"让机器人撞向别人"},STATE)["question"])
-            self.assertEqual(len(seen),1)
+            self.assertEqual(len(seen),3)
+            self.assertNotIn("撞向别人",str(seen[-1]));self.assertNotIn("tools",seen[-1])
 
 
 class Modes(unittest.TestCase):

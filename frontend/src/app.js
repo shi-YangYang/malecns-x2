@@ -7,6 +7,7 @@ import { $, show, text } from './shared/dom.js';
 import { createExhibitClient } from './api/exhibit-client.js';
 import { watchExhibitEvents } from './api/exhibit-events.js';
 import { setupCockpit, actionNotice, panelLocks } from './components/control/cockpit.js';
+import { useSpeechLanguage } from './hooks/use-speech-language.js';
 import { usePanelConnection } from './hooks/use-panel-connection.js';
 import { bindDrivePad } from './components/control/drive-pad.js';
 import { bindConfirmation } from './components/control/agent-confirm.js';
@@ -37,6 +38,7 @@ mountCredits();
 message.mount();
 const client = createExhibitClient();
 const { post } = client;
+const syncSpeechLanguage=!wall && useSpeechLanguage(post,!!$('agentForm'));
 const syncOperation=bindOperationMode(client);
 const menu = createActionMenu();
 const { label, kind } = menu;
@@ -185,6 +187,7 @@ function adoptSnapshot(s) {
 }
 function render() {
   if (!state) return;
+  if(syncSpeechLanguage)syncSpeechLanguage(connected,state.session);
   syncOperation(state.operation, connected, state.session, !!state.session && state.target_status==='ready' && !state.halted, state.walking_mode, state.walking_revision);
   const free=state.operation?.mode==='free';
   menu.sync(state);

@@ -36,6 +36,7 @@
     "hooks/use-camera-feed.js",
     "hooks/use-panel-connection.js",
     "hooks/use-screen-startup.js",
+    "hooks/use-speech-language.js",
     "hooks/use-tab-context.js",
     "shared/dom.js",
     "shared/kiosk-gestures.js",

@@ -204,7 +204,7 @@ class BoardAudio:
             return {'state':state,'capture':grant,'ready':self.capture_ready,'gap':gap,'speaking':self._muted(now)},audio if grant else b''
 
 
-def serve_audio(sock,board,stop,*,speak=None):
+def serve_audio(sock,board,stop,*,speak=None,set_language=None):
     # Caller has already verified the exhibit's TLS peer or private local socket.
     if board is None:
         send(sock,{'audio':False},time.monotonic()+1);return
@@ -223,6 +223,9 @@ def serve_audio(sock,board,stop,*,speak=None):
             grant=msg.get('capture')
             if 'capture' not in msg or (grant is not None and not ident(grant)):
                 raise ValueError('missing or invalid capture grant')
+            if "language" in msg:
+                if msg["language"] not in ("en","zh"): raise ValueError("unsupported speech language")
+                if set_language: set_language(msg["language"])
             board.authorize(grant)
             text=msg.get('tts')
             if text is not None:
@@ -276,7 +279,7 @@ class Speaker:
             return None,b''
 
 
-def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lambda:None,native=False):
+def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lambda:None,native=False,language=None):
     # A second TCP connection is used for audio; camera and motion are independent.
     from ..media import VERSION
     send(sock,{'protocol':VERSION,'op':'audio_gated',**({'native_tts':True} if native else {})},time.monotonic()+1)
@@ -285,13 +288,17 @@ def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lam
         raise OSError('compatible audio lane not enabled')
     available=False
     speaker.connected(True)
-    last_id,state=None,'idle';seq=0
+    last_id,state=None,'idle';seq=0;sent_language=None
     try:
         while not stop.is_set() and valid():
             start=time.monotonic();due=start+.85
             token,pcm=(None,b'') if native else speaker.next(last_id,state)
             grant=dialog.capture_ticket()
             head={'seq':seq,'id':token,'capture':grant}
+            if language:
+                selected=language()
+                if selected!=sent_language:
+                    head['language']=sent_language=selected
             if native:
                 text=speaker.take_text()
                 if text is not None:head['tts']=text

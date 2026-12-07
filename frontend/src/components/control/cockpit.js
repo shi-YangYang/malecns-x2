@@ -1,7 +1,7 @@
 import { mountCameraView } from './camera-view.js';
 import {mountFaceShelf} from './face-shelf.js';
 import {setupArenaMap} from './arena-map.js';
-import { t } from '../../shared/locale.js';
+import { getLocale, t } from '../../shared/locale.js';
 import {FaceRequestError} from '../../api/exhibit-client.js';
 import {message} from '../shared/message.js';
 
@@ -124,7 +124,7 @@ export function setupCockpit(post,onBusyChange){
     faceBusy = true; syncKeys(); onBusyChange();
     let playing=false;
     try {
-      const reply = await post('face', {face:item.key, session:state.session, ...(!real && {preview_only:true})});
+      const reply = await post('face', {face:item.key, language:getLocale(), session:state.session, ...(!real && {preview_only:true})});
       if (ticket !== faceEpoch) return;
       if (reply?.status !== (real?'accepted':'preview')) throw new FaceRequestError();
       playing=true;

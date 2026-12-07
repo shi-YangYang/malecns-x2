@@ -60,6 +60,8 @@ class LiveExhibit:
         self.pc2_client=Path(pc2_client).resolve() if pc2_client is not None else None
         if self.pc2_client and self.environment!="production": raise ValueError("无线 PC2 仅用于显式生产连接")
         self.media = MediaClient(self.pc2_client) if mode=="real" else None
+        self.speech_language = "zh"
+        self.speech_language_lock = threading.Lock()
         self.free_round = None
         self.face_until=0.
         self.press_pc2=None
@@ -1108,10 +1110,20 @@ class LiveExhibit:
             self.state["face_busy"]=False
             self._event("system",face_busy=False)
 
-    def expression(self, face, sid):
+    def set_speech_language(self, language):
+        if language not in ("zh","en"): raise ValueError("unsupported speech language")
+        with self.speech_language_lock:
+            self.speech_language = language
+            if self.media is None: return True
+            sid = self.audio_session()
+            if not sid and not self.pc2_client: return False
+            # Only a preference crosses this lane. It cannot grant capture or move the robot.
+            return self.media.request(sid,"language",language=language) is True
+
+    def expression(self, face, sid, language=None):
         with self.cv:
             self._reserve_face(face, sid)
-        return self._play_reserved_face(face, sid)
+        return self._play_reserved_face(face, sid, language)
 
     def _reserve_face(self, face, sid):
         if getattr(self, "calibrating", False): raise Unavailable(center.NOT_IDLE)
@@ -1130,10 +1142,10 @@ class LiveExhibit:
         self.state["face_busy"]=True
         self._event("system",face_busy=True)
 
-    def _play_reserved_face(self, face, sid):
+    def _play_reserved_face(self, face, sid, language=None):
         try:
             if self.mode=="dev": return {"status":"preview"}
-            receipt=self.media.request(sid,"face",face=face,voice_receipt=True)
+            receipt=self.media.request(sid,"face",face=face,voice_receipt=True,language=language or self.speech_language)
             accepted=receipt.get("accepted") if isinstance(receipt,dict) else receipt
             with self.cv:
                 if not self._media_session(sid) or accepted is not True:

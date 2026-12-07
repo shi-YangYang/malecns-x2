@@ -381,7 +381,9 @@ class Arbitration(unittest.TestCase):
             r=c.getresponse();body=json.loads(r.read());status=r.status;c.close();return status,body
         try:
             with provider([tool("focus",topic="视觉"),tool("speak",style="wonder"),
-                           words("我的复眼喜欢追着亮点看。")]) as (actual.agent,requests):
+                           words("我的复眼喜欢追着亮点看。"),words("我是点点。"),
+                           *[words("在自由模式下我不接受指令。") for _ in range(4)],
+                           words("Not in free mode."),words("点点在这里。")]) as (actual.agent,requests):
                 op={"mode":"free","revision":actual.autonomy.rev,"language":"zh","supervised":True}
                 self.assertEqual(post("operation-mode",op,actual.chat_token)[0],403)
                 for invalid in ({},{"pin":"0000"},{"pin":3857},{"pin":"１２１２"}):
@@ -580,16 +582,17 @@ class Observations(unittest.TestCase):
         cn=f'<li><a href="{href}" title="云粒子研究">云粒子研究</a><span>{now:%Y年%m月%d日}</span></li>'
         xml=f'<rss><channel><item><title>New clouds</title><link>https://www.nasa.gov/clouds/</link><pubDate>{format_datetime(now)}</pubDate></item></channel></rss>'
         read=Mock(side_effect=[cn.encode(),xml.encode()])
-        with provider([]) as (agent,seen):
+        with provider([words("report 1"), words("report 2"), words("report 3"), words("no current data")]) as (agent,seen):
             agent.world=WorldTools({},read=read)
             for lang,expected in (("zh","中国科学院"),("zh","中国科学院"),("en","NASA")):
                 reply=agent.reply({"text":"科学新闻","language":lang},{"catalog":MENU,"current":None})
-                self.assertIn(expected,reply["text"]);self.assertIn("https://",reply["source"])
-            self.assertIn("查不到",agent.reply({"text":"天气预报","language":"zh"},{"catalog":MENU})["text"])
-            self.assertEqual(seen,[]);self.assertEqual(read.call_count,2)
+                self.assertTrue(reply["text"].startswith("report "));self.assertIn("https://",reply["source"])
+                self.assertEqual(json.loads(seen[-1]["messages"][1]["content"])["observation"]["source"],expected)
+            self.assertEqual("no current data",agent.reply({"text":"天气预报","language":"zh"},{"catalog":MENU})["text"])
+            self.assertEqual(len(seen),4);self.assertFalse(any(req.get("tools") for req in seen));self.assertEqual(read.call_count,2)
 
     def test_chat_model_can_choose_a_read_only_tool_for_an_open_question(self):
-        with provider([tool(NEWS)]) as (agent,seen):
+        with provider([tool(NEWS),words("暂时没有消息。")]) as (agent,seen):
             agent.world=Mock(wraps=WorldTools({}))
             agent.world.lookup.return_value={"available":False,"kind":NEWS}
             result=agent.reply({"text":"最近有什么新发现？","language":"zh"},{"catalog":MENU,"current":None})

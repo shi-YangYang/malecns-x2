@@ -36,6 +36,8 @@ COMMANDS = {
     "/api/release": Command(control.release),
     "/api/stop": Command(control.stop),
     "/api/resume": Command(control.resume),
+    "/api/speech-language": Command(media.speech_language),
+    "/api/agent/speech-language": Command(media.speech_language, display_token=True),
     "/api/face": Command(media.expression),
     "/api/agent/connect": Command(control.display_connect, display_token=True),
     "/api/agent/voice": Command(guide.voice_input, display_token=True),

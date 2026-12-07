@@ -24,12 +24,28 @@ def robot_camera(handler, query):
     })
 
 
+def speech_language(server, body):
+    if set(body)!={"language"}: raise ValueError("expected language")
+    synced=server.app.set_speech_language(body["language"])
+    return 200, {"synced":synced}
+
+
+def preview_cue(voice, ticket, face, language):
+    if language == "en":
+        from malecns_lab.exhibit.speech import cue_text
+        voice.say(ticket, cue_text(face, language))
+    else:
+        voice.cue(ticket, face)
+
+
 def expression(server, body):
     if body.get("preview_only") is True and server.app.mode != "dev":
         return 409, {"error": "此请求只用于本机表情预览"}
     face = body.get("face")
-    result = server.app.expression(face, body.get("session"))
+    language = body.get("language",server.app.speech_language)
+    if language not in ("zh","en"): raise ValueError("unsupported speech language")
+    result = server.app.expression(face, body.get("session"), language)
     voice = getattr(server, "voice", None)
     if voice and result["status"] == "preview":
-        voice.cue(voice.begin(), face)
+        preview_cue(voice, voice.begin(), face, language)
     return 200, result

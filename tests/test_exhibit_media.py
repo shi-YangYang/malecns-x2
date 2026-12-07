@@ -41,7 +41,7 @@ class CameraAndScreen:
         f=Future();f.set_result(NS(success=True));return f
     def frame(self): return self.cache.get()
     def play(self,key): return self.head.play(key)
-    def speak_cue(self,key): self.speech.append(key);return True
+    def speak_cue(self,key,language=None): self.speech.append(key);return True
 
 
 @contextmanager
@@ -63,7 +63,7 @@ def local_http(app):
 def media_app(sid,media,root):
     app=object.__new__(LiveExhibit)
     app.cv=threading.Condition();app.media=media;app.mode="real"
-    app.active=app.change=None;app._event=Mock()
+    app.speech_language="zh";app.speech_language_lock=threading.Lock();app.active=app.change=None;app._event=Mock()
     app.state={"session":sid,"sim":"ready","halted":False,"brain":"ready"}
     app.closing=threading.Event();app.proc=NS(poll=lambda:None);app.simroot=Path(root)
     app._robot_status=lambda *_:("ready",None,False)
@@ -229,7 +229,7 @@ class MediaTests(unittest.TestCase):
                     result=face(sid)
                     expected=(200,{"status":"accepted","speech_accepted":isinstance(receipt,dict) and receipt["speech_accepted"]}) if receipt else (409,{"error":"没收到播放回执，请先看一下机器人头屏。"})
                     self.assertEqual(result,expected)
-                    media.request.assert_called_once_with(sid,"face",face="starry",voice_receipt=True)
+                    media.request.assert_called_once_with(sid,"face",face="starry",voice_receipt=True,language="zh")
 
     def test_node_uses_ack_not_future_presence_and_never_retries(self):
         backend=CameraAndScreen();node,typ,clients=backend.head.ros;c=clients[0]

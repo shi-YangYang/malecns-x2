@@ -4,8 +4,9 @@ import re
 
 from ...chat_context import ContextBusy, ContextStale
 from ...chat_history import TurnFailure
-from malecns_lab.exhibit.agent import command_label, confirmation, free_refusal, requested_action
-from malecns_lab.exhibit.agent_policy import choose, normal, remember_turn
+from malecns_lab.exhibit.agent import command_label, requested_action
+from malecns_lab.exhibit.agent_policy import normal, remember_turn
+from .media import preview_cue
 from malecns_lab.exhibit.agent_tools import local_call
 from malecns_lab.exhibit.agent_provider import ProviderError, VisitorGone
 from malecns_lab.exhibit.live import Unavailable
@@ -99,15 +100,25 @@ def _visitor_chat(server, body, *, emit=None, transient=False, voice_ticket=None
         if spoken is not None:
             kwargs["microphone"] = True  # Exact voice commands run the local tool graph without a model round trip.
         answer = server.agent.reply(body, state, on_text=delta if emit else None, **kwargs)
+        receipt = None
         if read_only and ("suggest" in answer or "face" in answer):
-            answer = {"lang":answer["lang"], "question":None, "text":free_refusal(answer["lang"])}
+            answer = {"lang":answer["lang"],"text":"","question":body["text"]}
+            receipt = {"status":"free_mode_declined","dispatched":False}
         elif "suggest" in answer or "face" in answer:
-            # Reset and committing an effect for this conversation are ordered;
-            # a delayed tool result must not act on behalf of the next visitor.
+            # Commit exactly once. Never hold the state lock during language generation.
             with contexts.guard(ticket) if ticket else nullcontext():
                 if voice and "face" in answer:
                     voice.finish_thinking(voice_ticket)
-                spoken_face = _perform_intent(app, state, body, answer, publish if emit else None, spoken)
+                receipt, spoken_face = _perform_intent(app,state,body,answer,publish if emit else None,spoken)
+        if receipt is not None:
+            # A writer failure cannot turn an accepted action into a failed/retriable command.
+            answer["receipt"] = receipt
+            try:
+                words = server.agent.describe(body["text"],answer["lang"],state,receipt,
+                                              read_only=read_only,on_text=delta if emit else None)
+                answer.update(words)
+            except ProviderError as exc:
+                answer.update(text="",error=exc.code)
         if ticket:
             keep = not answer.get("error") and remember_turn(body["text"], answer["text"])
             if not contexts.finish(ticket, body["text"], answer["text"], reply=answer, remember=keep):
@@ -115,7 +126,7 @@ def _visitor_chat(server, body, *, emit=None, transient=False, voice_ticket=None
         if voice and not answer.get("error"):
             # Speak the committed answer, not its token deltas or a restored history page.
             if spoken_face:
-                if server.app.mode == "dev": voice.cue(voice_ticket, spoken_face)
+                if server.app.mode == "dev": preview_cue(voice,voice_ticket,spoken_face,answer["lang"])
             else:
                 queued_speech = voice.say(voice_ticket, answer["text"])
                 if queued_speech is True:
@@ -140,51 +151,30 @@ def _perform_intent(app, state, body, answer, emit, spoken):
     lang = answer["lang"]
     cue, face = answer.pop("suggest", None), answer.pop("face", None)
     target = face or cue
+    def outcome(status, **facts):
+        return {"action":target,"label":command_label(target,lang),"status":status,**facts}
+    pending=outcome("awaiting_visitor_confirmation",expires_in_seconds=60,dispatched=False)
     try:
         app.claim_agent_turn(body.get("turn"), state["seq"])
         if spoken is None:
             app.offer_suggestion(target, state["seq"])
-            answer["text"] = confirmation(target, lang, True)
-            return
-        # Recommendations can open a typed ticket but are not voice orders. Bind
-        # the effect to this utterance, never to the conversation or the model alone.
+            return pending, None
         q = normal(body["text"]).strip(" .!?。！？")
         intent = local_call(q, requested_action(q), None)
         expected = ("play_expression", {"face":face}) if face else ("request_motion", {"cue":cue})
         if intent != expected or re.search(r"推荐|建议|\b(?:suggest|recommend)\b", q):
-            answer["text"] = choose(lang,"这次没有执行。想试的话，直接说动作或表情的名字就好。",
-                                  "Nothing was sent. Say the move or expression you want to try.")
-            return
+            return outcome("not_an_explicit_order",dispatched=False), None
         result = app.execute_spoken(target, spoken, state["seq"])
         if result["status"] == "confirmation_required":
-            answer["text"] = confirmation(target, lang, True)
-            return
+            return pending, None
         if face:
-            answer["text"] = (choose(lang,"控制屏已收到表情预览。","The expression preview is ready.")
-                              if result["status"]=="preview" else
-                              choose(lang,"头屏已接收这次表情请求。","The head display accepted the expression."))
-            if result.get("speech_accepted") is False:
-                answer["text"] = choose(lang,"头屏已接收表情，语音未确认。","Expression accepted; audio was not confirmed.")
-            return face
-        label = command_label(target, lang)
-        answer["text"] = choose(lang,f"已请求「{label}」。",f"Requested: {label}.")
+            return outcome(result["status"],speech_accepted=result.get("speech_accepted")),face
+        return outcome("request_accepted",completion_confirmed=False),None
     except Unavailable:
-        if cue in ("left", "right"):
-            current = app.snapshot()
-            status = current.get("target_status")
-            if status != "ready" or not current.get("session"):
-                device = choose(lang, "机器人", "the robot") if current.get("mode") == "real" else choose(lang, "仿真", "the simulator")
-                why = choose(lang, f"{device}尚未就绪，等连接就绪后再试。", f"Wait for {device} to connect and become ready.")
-            elif current.get("face_busy") or (current.get("current") or {}).get("phase") in {"stimulus", "decoded", "sent", "measured", "stopping"}:
-                why = choose(lang, "当前互动还没结束，请稍后再试。", "An interaction is still in progress. Try again when it finishes.")
-            else:
-                why = choose(lang, "现场控制状态已变化，请查看控制页后再试。", "The control state changed. Check the control screen and try again.")
-            label = command_label(cue, lang)
-            answer["text"] = choose(lang, f"我听懂了，是「{label}」。{why}这次没有发出动作。",
-                                    f"You asked for “{label}”. {why} No motion was sent.")
-            return
-        answer["text"] = (confirmation(target,lang,False) if spoken is None else
-                          choose(lang,"这次指令未获确认，不会自动重试。","This request was not confirmed and won’t be retried."))
+        current = app.snapshot()
+        return outcome("not_confirmed", target_status=current.get("target_status"),
+                       busy=bool(current.get("face_busy") or (current.get("current") or {}).get("phase") in
+                                 {"stimulus","decoded","sent","measured","stopping"}),retry=False),None
 
 
 def accept(server, body):
@@ -192,7 +182,7 @@ def accept(server, body):
         raise ValueError("无效的确认请求")
     result = server.app.accept_suggestion(body.get("id"), body.get("session"))
     if result.get("status")=="preview" and (voice := getattr(server, "voice", None)):
-        voice.cue(voice.begin(), result["face"])
+        preview_cue(voice,voice.begin(),result["face"],server.app.speech_language)
     return 200, result
 
 

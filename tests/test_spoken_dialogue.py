@@ -14,7 +14,6 @@ from unittest.mock import Mock, patch
 from malecns_backend.api.routes import guide, media
 from malecns_backend.chat_context import ContextStore
 from malecns_backend.spoken_dialogue import Dialogue, LocalMicrophone
-from malecns_lab.exhibit.agent import confirmation
 from malecns_lab.exhibit.media import serve_media
 from malecns_lab.exhibit.voice.aimdk import FocusOutput
 from malecns_lab.exhibit.voice.input import capture_pcm, mono16, pcm, peel_wake, Segmenter, write_wav
@@ -44,8 +43,9 @@ class InputTests(unittest.TestCase):
 class SpeechRoutes(unittest.TestCase):
     def setUp(self):
         self.t=100.; self.v=Mock();self.v.busy.return_value=False
-        self.r=Mock();self.server=NS(voice=self.v,app=NS(mode='real',spoken_permit=Mock(),snapshot=lambda:{'seq':23,'catalog':[],'current':None,'session':'robot'}),
+        self.r=Mock();self.server=NS(voice=self.v,app=NS(mode='real',speech_language='zh',spoken_permit=Mock(),snapshot=lambda:{'seq':23,'catalog':[],'current':None,'session':'robot'}),
                                       agent=Mock(),chat_contexts=ContextStore())
+        self.server.agent.describe.side_effect=lambda q,lang,state,facts,**kw: {"text":"writer:"+facts["status"],"lang":lang}
         self.d=Dialogue(self.server,self.r,clock=lambda:self.t)
         self.addCleanup(self.d.close)
 
@@ -178,7 +178,7 @@ class SpeechRoutes(unittest.TestCase):
         self.turn("眨眨眼")
         self.server.app.spoken_permit.assert_not_called()
         self.assertTrue(self.server.agent.reply.call_args.kwargs["read_only"])
-        self.assertIn("自由模式",self.v.say.call_args.args[1])
+        self.assertEqual("writer:free_mode_declined",self.v.say.call_args.args[1])
 
     def test_spoken_move_announces_confirmation_but_gestures_and_faces_keep_their_path(self):
         app=self.server.app
@@ -187,12 +187,12 @@ class SpeechRoutes(unittest.TestCase):
         self.tap();self.v.cue.reset_mock();self.turn('前进')
         app.execute_spoken.assert_called_once_with('forward',app.spoken_permit.return_value,23);app.offer_suggestion.assert_not_called()
         self.assertRegex(app.claim_agent_turn.call_args.args[0],r'^[0-9a-f]{32}$')
-        self.assertEqual(self.v.say.call_args.args[1],confirmation('forward','zh',True))
+        self.assertEqual(self.v.say.call_args.args[1],'writer:awaiting_visitor_confirmation')
         self.server.agent.reply.return_value={'text':'','suggest':'forward','lang':'zh'}
         self.next_tap();self.turn('推荐前进');self.assertEqual(app.execute_spoken.call_count,1)
         app.execute_spoken.return_value={'status':'requested'}
         self.server.agent.reply.return_value={'text':'','suggest':'wave','lang':'zh'}
-        self.next_tap();self.turn('挥挥手');self.assertIn('已请求',self.v.say.call_args.args[1])
+        self.next_tap();self.turn('挥挥手');self.assertEqual('writer:request_accepted',self.v.say.call_args.args[1])
         self.assertEqual([call.args[1] for call in self.v.cue.call_args_list],['wake','wake'])
         self.v.cue.reset_mock()  # Two explicit follow-up taps; expression playback is independent.
         app.expression=Mock(return_value={'status':'rejected'})

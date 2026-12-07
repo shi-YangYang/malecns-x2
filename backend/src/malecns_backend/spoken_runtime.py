@@ -30,7 +30,7 @@ class PairedAudio:
             try:
                 with self.app.media.connection(sid,time.monotonic()+1.2) as sock:
                     host_stream(sock,self.speaker,self.dialog,self.stop,lambda:self.app.audio_session()==sid,
-                                native=True, thinking_ticket=self.speaker.thinking_ticket)
+                                native=True, language=lambda:self.app.speech_language, thinking_ticket=self.speaker.thinking_ticket)
             except (OSError,EOFError,ValueError,KeyError):pass
             self.stop.wait(2.)
 

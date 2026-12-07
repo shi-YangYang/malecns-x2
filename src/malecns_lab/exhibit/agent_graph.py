@@ -7,8 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 
 from .world_tools import DESCRIPTIONS as WORLD_READS
-from .agent_policy import choose, redirect
-from .agent_tools import (DENIAL, FACE_EN, FACES, REGION_NAMES, cell_result, find_cells,
+from .agent_tools import (DENIAL, REGION_NAMES, find_cells,
                           neuron_index, schemas, valid_call)
 
 def _intent(s):
@@ -53,7 +52,7 @@ class GuideGraph:
 
     @staticmethod
     def _reject(c):
-        return {"reply":{"text":redirect(c["lang"]),"lang":c["lang"],"question":None}}
+        return {"reply":{"text":"","lang":c["lang"],"question":None,"error":"unverified_tool"}}
 
     def _plan(self,s):
         c=s["ctx"]
@@ -75,10 +74,9 @@ class GuideGraph:
             result = self.guide._completion(public, robot_event=c.get("robot_event"), tools=offered, trail=s["trail"], on_text=c.get("on_text"))
             if isinstance(result, str):
                 if offered and not intent and c.get("may_read_world"):
-                    result = choose(c["lang"],"这次没有查到经核实的进展。","I didn’t verify a recent update this time.")
-                if intent and intent[0] in ("request_motion", "play_expression", "open_neuron", "open_region"):
-                    # No completed tool call means no effect: only a local receipt can describe execution.
-                    result = choose(c["lang"], "这次没有发送操作。", "No operation was sent this time.")
+                    return {"reply":{"lang":c["lang"],"text":"","facts":{"lookup":"no_verified_update"}}}
+                if intent:
+                    return {"reply":{"lang":c["lang"],"text":"","facts":{"tool":intent[0],"disposition":"not_dispatched"}}}
                 return {"reply": {"text": result, "lang": c["lang"], "question": c["raw"] if c["echo"] else None}}
             call = result
         else:
@@ -92,14 +90,14 @@ class GuideGraph:
 
     def _tool(self,s):
         c=s["ctx"]; call=s["call"]; name,args=call["name"],call["args"]; value=next(iter(args.values()),None)
-        lang=c["lang"]; t=lambda cn,en:choose(lang,cn,en)
-        def done(text,label,**extra):
-            return {"reply":{"lang":lang,"question":label,"text":text,**extra}}
+        lang=c["lang"]
+        def done(facts,**extra):
+            return {"reply":{"lang":lang,"question":c["raw"],"text":"","facts":facts,**extra}}
         # Tool outputs are receipts and registered IDs; no arbitrary output becomes a command.
         if name in WORLD_READS:
             if DENIAL.search(c["q"]): return self._reject(c)
             item = self.guide.world.lookup(name,lang)
-            return done(self.guide.world.describe(item,lang),c["raw"],**({"source":item["url"]} if item["available"] else {}))
+            return done(item,**({"source":item["url"]} if item["available"] else {}))
         if name=="find_neurons":
             found,n=find_cells(value)
             if n==1 and not re.search(r"查找|找找|搜索|\bfind |\bsearch ",c["q"]):
@@ -110,27 +108,26 @@ class GuideGraph:
                        "function":{"name":name,"arguments":json.dumps(args)}}]},
                        {"role":"tool","tool_call_id":call["id"],"content":json.dumps(found)}]
                 return {"trail":trail,"found":found,"call":None}
-            return {"reply":{"lang":lang,"question":t("查找神经元","Find a neuron"),**cell_result(found,n,lang)}}
+            return done({"matches":found,"count":n},cells=found)
         if name=="read_activity":
             q=("那两边呢" if value=="both" else "那"+REGION_NAMES[value][0]+"呢" if value in REGION_NAMES else "这里呢") if c["body"].get("focus") else (
                 "刚才哪边亮了" if value=="both" else "刚才这里为什么亮了" if value=="here" else "刚才"+REGION_NAMES[value][0]+"为什么亮了")
-            return {"reply":self.guide.observations.reply(q,lang,c["body"],c["state"],value if value in REGION_NAMES else None,c["topic"])}
+            observation=self.guide.observations.reply(q,lang,c["body"],c["state"],value if value in REGION_NAMES else None,c["topic"])
+            if not observation: return self._reject(c)
+            return done(observation["text"],**{k:observation[k] for k in ("topic","subject","focus") if k in observation})
         if DENIAL.search(c["q"]): return self._reject(c)
         if name=="open_neuron":
             ids,_=neuron_index()
             if (value not in ids or not (re.search(r"(?<!\d)"+value+r"(?!\d)",c["raw"]) or
                                         any(cell["id"]==value for cell in s["found"]))):
-                return {"reply":{"lang":lang,"question":t("查找神经元","Find a neuron"),**cell_result([],0,lang)}}
+                return done({"count":0},cells=[])
         if name=="open_region":
-            label=t(*REGION_NAMES[value])
-            return done(t("一起看看"+label+"。","Let’s explore the "+label+"."),t("探索"+label,"Explore the "+label),topic=value,open=value)
+            return done({"requested_region":value},topic=value,open=value)
         if name=="open_neuron":
-            cell=ids[value]; tag=(cell["type"]+" · " if cell["type"] else "")+value
-            return done(t("找到这个神经元了："+tag+"。","I found this neuron: "+tag+"."),t("打开神经元 "+value,"Open neuron "+value),cell=cell)
+            cell=ids[value]
+            return done({"selected_neuron":cell},cell=cell)
         if name=="play_expression":
-            label=t(FACES[value],FACE_EN[value])
-            return done("",t("播放表情："+label,"Play expression: "+label),face=value)
+            return {"reply":{"lang":lang,"question":c["raw"],"text":"","face":value}}
         if name=="request_motion":
-            label=c["labels"][value]
-            return done("",t("请求动作："+label,"Request: "+label),suggest=value)
+            return {"reply":{"lang":lang,"question":c["raw"],"text":"","suggest":value}}
         return self._reject(c)
