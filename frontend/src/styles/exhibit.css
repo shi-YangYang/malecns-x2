@@ -705,7 +705,12 @@ body { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 :is(img,svg,canvas,a) { -webkit-user-drag:none; }
 
 /* Camera HUD: no layout or hit targets over the live video. */
-.camera-frame{container:camera-field / size}
+.camera-frame{container:camera-field / size;--hud-inset:clamp(8px,1.35vw,22px);--settings-size:44px;--above-settings:calc(var(--hud-inset) + var(--settings-size) + 8px)}
+.camera-frame .operation-switch{position:absolute;z-index:4;right:var(--hud-inset);bottom:var(--hud-inset);width:var(--settings-size);height:var(--settings-size);min-width:0;padding:0}
+.operation-switch .icon{width:22px;height:22px}
+@media(min-width:701px){
+  .camera-frame .face-preview{bottom:var(--above-settings);max-height:calc(100% - var(--above-settings) - 8px)}
+}
 .arena-map{
   pointer-events:none;position:absolute;z-index:1;left:clamp(10px,1.35vw,22px);bottom:clamp(10px,1.35vw,22px);
   box-sizing:border-box;width:clamp(142px,19cqw,196px);padding:9px 11px 8px;border:1px solid #45647d;
@@ -721,7 +726,7 @@ body { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 .arena-map[data-state=live] #arenaStatus{color:#9ff6ff}.arena-map[data-state=buffer] #arenaStatus,.arena-map[data-state=outside] #arenaStatus{color:#ffd17d}
 @media(max-width:700px){
   .arena-map{left:8px;bottom:8px}
-  .camera-frame:has(.face-preview:not([hidden])) .arena-map{left:auto;right:8px}
+  .camera-frame:has(.face-preview:not([hidden])) .arena-map{left:auto;right:var(--hud-inset);bottom:var(--above-settings)}
 }
 @container camera-field (max-width:490px) or (max-height:230px){
   .arena-map{width:123px;padding:5px 7px;font-size:11px}

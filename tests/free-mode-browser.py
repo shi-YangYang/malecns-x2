@@ -68,7 +68,7 @@ def check():
                 for kind in ("keyDown","keyUp"):
                     panel("Input.dispatchKeyEvent",type=kind,key="Escape",code="Escape",windowsVirtualKeyCode=27)
                 until(lambda:p("!operationDialog.open"),"Escape did not dismiss")
-                assert p("operationSwitch.textContent==='临时设置'")
+                assert p("operationSwitch.getAttribute('aria-label')==='临时设置' && !!operationSwitch.querySelector('svg')")
                 p("operationSwitch.click();operationPin.value='0000';operationForm.requestSubmit()")
                 until(lambda:p("document.body.innerText.includes('模式密码不正确') && !operationPin.disabled"),"wrong PIN not rejected")
                 assert p("operationDialog.open && operationPin.value==='' && manualMask.hidden")

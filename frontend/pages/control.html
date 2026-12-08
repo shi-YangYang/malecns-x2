@@ -36,7 +36,6 @@
         <span id="readiness" class="connection-tag" role="status" aria-atomic="true" data-state="connecting">连接中</span>
         <div class="camera-tools">
         <button type="button" class="locale-toggle" data-locale-toggle lang="en" aria-label="Switch to English">EN</button>
-        <button type="button" class="locale-toggle operation-switch" id="operationSwitch" aria-haspopup="dialog" aria-controls="operationDialog" disabled>临时设置</button>
         <a class="screen-nav" href="/display">探索脑图</a>
         </div>
       </div>
@@ -122,6 +121,12 @@
         <figcaption><span id="previewTitle">表情预览</span><button id="closePreview" aria-label="关闭预览" type="button">×</button></figcaption>
         <video id="previewFilm" muted playsinline preload="none"></video>
       </figure>
+      <button type="button" class="locale-toggle operation-switch" id="operationSwitch" aria-label="临时设置" title="临时设置" aria-haspopup="dialog" aria-controls="operationDialog" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M10.5 2.5h3l.5 2.1 1.8.8 1.9-1.1 2 2-1.1 1.9.8 1.8 2.1.5v3l-2.1.5-.8 1.8 1.1 1.9-2 2-1.9-1.1-1.8.8-.5 2.1h-3l-.5-2.1-1.8-.8-1.9 1.1-2-2 1.1-1.9-.8-1.8-2.1-.5v-3l2.1-.5.8-1.8-1.1-1.9 2-2 1.9 1.1 1.8-.8Z"/>
+          <circle cx="12" cy="12" r="3.2"/>
+        </svg>
+      </button>
     </div></div>
   </section>
 
