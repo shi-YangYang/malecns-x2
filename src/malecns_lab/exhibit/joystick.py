@@ -4,6 +4,7 @@ import math
 # Signed (entry, full deflection). Full is also capped by this press's live MC bounds.
 STICK = {"forward": (.20, .80), "backward": (-.20, -1.),
          "left": (.25, 1.), "right": (-.25, -1.)}
+PANEL_MAGNITUDE = .80  # m/s longitudinally, rad/s in yaw; symmetric on each axis.
 TURN_BREAKAWAY_CAP = .60
 TURN_BREAKAWAY_SLOPE = .50
 RAMP_SECONDS = 1.
@@ -24,23 +25,23 @@ def speed_bounds(msg, axis):
 
 
 class HeldStick:
-    def __init__(self, key, msg):
+    def __init__(self, key, msg, *, panel=False):
         self.entry, full = STICK[key]
         self.turn = key in ("left", "right")
         self.sign = math.copysign(1., self.entry)
         self.axis = "angular_bounds" if self.turn else "forward_bounds"
         self.bounds = speed_bounds(msg, self.axis)
+        self.panel = panel
         self.cap = min(abs(full), self.bounds[1] if self.sign > 0 else -self.bounds[0])
         self.rate = abs(self.entry)
-        if self.cap < self.rate:
+        if not panel and self.cap < self.rate:
             raise ValueError("当前方向的低速限值不足以起步")
         self.checkpoint = TURN_PROGRESS if self.turn else LINEAR_PROGRESS
         self.last = self.progress_at = None
         self.mark = self.furthest = 0.
-        self.entry_stamp = None
         self.ended = False
 
-    def command(self, now, sensor, odom_stamp, *, walking, progress, neutral=False, turn_entry=False):
+    def command(self, now, sensor, odom_stamp, *, walking, progress, neutral=False, claim=False):
         """Progress is net travel from this grip, positive towards its goal, not path length."""
         if self.ended:
             return None
@@ -51,21 +52,19 @@ class HeldStick:
             self.ended = True
             raise ValueError("行走反馈中断，本轮不再续发")
         try:
-            if speed_bounds(msg, self.axis) != self.bounds:
+            bounds = speed_bounds(msg, self.axis)
+            if self.panel:
+                # Both keys on the axis use the same attainable magnitude.
+                magnitude = min(PANEL_MAGNITUDE, -bounds[0], bounds[1])
+                if neutral: return 0.
+                return self.sign * (min(abs(self.entry), magnitude) if claim else magnitude)
+            if bounds != self.bounds:
                 raise ValueError("低速档限值已改变，本轮不再续发")
         except ValueError:
             self.ended = True
             raise
         if not walking:
             if self.last is None:
-                if self.turn and turn_entry:
-                    # New manual stick on a still-owned native gait. Only the existing
-                    # breakaway range, paced by new MC samples (not wall time or repeats).
-                    dt = 0. if self.entry_stamp is None else min(.10, max(0., stamp-self.entry_stamp))
-                    self.entry_stamp = stamp
-                    self.rate = min(self.cap, TURN_BREAKAWAY_CAP, self.rate + TURN_BREAKAWAY_SLOPE*dt)
-                    return self.sign*self.rate
-                self.entry_stamp = None
                 self.rate = abs(self.entry)
                 return self.entry
             self.ended = True
@@ -106,20 +105,20 @@ class HeldStick:
 
 class DriveStick:
     """One dead-man grip, with independent limits, progress and ramp for each selected axis."""
-    def __init__(self, key, msg):
+    def __init__(self, key, msg, *, panel=False):
         from .drive import CHORDS
-        self.axes = tuple(HeldStick(k, msg) for k in CHORDS.get(key, (key,)))
+        self.axes = tuple(HeldStick(k, msg, panel=panel) for k in CHORDS.get(key, (key,)))
         self.arc = len(self.axes) == 2
         self.straight = not self.arc and not self.axes[0].turn
 
     def measured(self, distance, yaw):
         return all(s.sign * (yaw if s.turn else distance) > s.checkpoint for s in self.axes)
 
-    def target(self, now, sensor, stamp, walking, distance, yaw, trim=0., *, neutral=False, turn_entry=False):
+    def target(self, now, sensor, stamp, walking, distance, yaw, trim=0., *, neutral=False, claim=False):
         linear, angular = 0., trim
         for s in self.axes:
             rate = s.command(now, sensor, stamp, walking=walking,
-                             progress=s.sign * (yaw if s.turn else distance), neutral=neutral, turn_entry=turn_entry)
+                             progress=s.sign * (yaw if s.turn else distance), neutral=neutral, claim=claim)
             if rate is None:
                 return None  # A stall on either axis ends the entire grip.
             if s.turn: angular = rate

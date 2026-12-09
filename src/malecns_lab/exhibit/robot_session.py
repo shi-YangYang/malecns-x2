@@ -8,7 +8,7 @@ import time
 from .arena import ArenaBlocked, chest_forward_xy
 from .agent_drive import PREPARE_SECONDS, RightTurnServo, auto_right, fresh_arm, quarter_turn_rate, right_turn_result
 from .contract import PRESETS, read_robot_decision
-from .drive import DIRECTIONS, LINEAR, TURNS, DrivePermit, SWITCH_WINDOW, heading_tripped, stall_reason, switch_ticket
+from .drive import DIRECTIONS, DrivePermit, SWITCH_WINDOW, heading_tripped, stall_reason, switch_ticket
 from .live import atomic, load
 from .handoff import RoutineWait, ACK_WINDOW, FRESH, HANDSET_TAKEOVER, STILL_FOR, WALK_ENTRY_WINDOW, heading_delta
 from .joystick import BodyTravel, DriveStick
@@ -226,11 +226,12 @@ class RobotSession:
                 self.feedback(False,gate="prepared",yaw_deg=0.,nonzero_sent=0)
                 self.tick()
             self.before_send(d)
+        panel = self.venue and d.get("panel_hold") is True and not d.get("autonomous")
         attitude0,xy0=self.link.odom[3:5]
         try:
-            stick=DriveStick(key,self.link.mc[1])
+            stick=DriveStick(key,self.link.mc[1],panel=panel)
             axis=chest_forward_xy(attitude0) if stick.straight or stick.arc else None
-            forward,_,turn=stick.target(self.clock(),self.link.mc,self.link.odom[0],False,0.,0.)
+            forward,_,turn=stick.target(self.clock(),self.link.mc,self.link.odom[0],False,0.,0.,claim=True)
         except ValueError as exc: self.reject(str(exc))
         servo=RightTurnServo() if auto_right(key,d.get("autonomous")) else None
         stalled=stall_reason(key)
@@ -249,9 +250,6 @@ class RobotSession:
         released,self.last_release=self.last_release,None
         repeat=(self.panel_input() and released is not None and released[:2]==(self.epoch,self.press_generation)
                 and 0 <= first-released[2] <= REPRESS_WINDOW and self.link.owns())
-        panel = d.get("panel_hold") is True and not d.get("autonomous")
-        cross_axis = (repeat and panel and key in TURNS and released[3] in LINEAR
-                      and first-released[2] <= SWITCH_WINDOW)
         return_seen=False; last_bridge_frame=None
         entry_until=first+WALK_ENTRY_WINDOW
         offered_during_playback=self.panel_input() and self.link.mc[1].motion_status.player_state.value in (1,2)
@@ -300,8 +298,18 @@ class RobotSession:
                 displaced=stick.measured(progress,yaw)
                 if stick.straight and heading_tripped(yaw):
                     self.reject("检测到偏航，已停止发送速度")
-                turn_entry = False
-                if self.gate=="drive_start":
+                walking=self.gate=="drive"
+                if panel and self.gate=="drive_start":
+                    # This grip already owns the SDK source. A native gait change is
+                    # telemetry, not a failed command. Keep the admission gate on the
+                    # owned transition so tick() also reports it consistently.
+                    walking=self.link.moving_confirmed()
+                    if not walking:
+                        if self.link.mc[0]==last_bridge_frame:
+                            self.tick();continue
+                        last_bridge_frame=self.link.mc[0]
+                    offered_during_playback=False
+                elif self.gate=="drive_start":
                     returning = repeat and not saw_entry and self.link.returning_to_stand()
                     if returning and not return_seen:
                         return_seen=True
@@ -312,12 +320,12 @@ class RobotSession:
                         self.reject("未在起步时限内确认持续行走，本轮已结束")
                     if self.link.moving_confirmed():
                         self.gate="drive"
+                        walking=True
                         self.guard()
                     elif self.link.entering_walk():
                         # Native LOCOMOTION is already running. It needs this same
                         # held input to survive until the slower FSM reports MOVING.
                         saw_entry=True
-                        turn_entry = cross_axis
                     elif (return_seen and not saw_entry and
                           (returning or self.link.standing_confirmed())):
                         # Same source has ACKed the *new* first velocity. Renew only
@@ -327,18 +335,16 @@ class RobotSession:
                         if self.link.mc[0]==last_bridge_frame:
                             self.tick();continue
                         last_bridge_frame=self.link.mc[0]
-                        turn_entry = cross_axis and returning
                     elif saw_entry:
                         self.reject("机器人已退出起步状态，本轮不再续发")
                     else:
                         self.tick()
                         continue
-                if self.gate=="drive" and displaced and (not forward or self.link.odom[1]>.035):
+                if walking and displaced and (not forward or self.link.odom[1]>.035):
                     measured=True
                 if end: break
-                try: target=stick.target(self.clock(),self.link.mc,self.link.odom[0],self.gate=="drive",progress,yaw,
-                                        neutral=bool(servo and servo.coast is not None),
-                                        turn_entry=turn_entry and self.clock()-first <= SWITCH_WINDOW)
+                try: target=stick.target(self.clock(),self.link.mc,self.link.odom[0],walking,progress,yaw,
+                                        neutral=bool(servo and servo.coast is not None))
                 except ValueError as exc: self.reject(str(exc))
                 if target is None:
                     end=stalled
@@ -358,7 +364,7 @@ class RobotSession:
                 if not applied:
                     end=self.end() or "expired";self.gate="drive_settle";break
                 sent+=1
-                self.feedback(measured,gate=self.gate,nonzero_sent=sent,forward_m_s=applied[0],angular_rad_s=applied[1],
+                self.feedback(measured,gate="drive" if walking else self.gate,nonzero_sent=sent,forward_m_s=applied[0],angular_rad_s=applied[1],
                               travel_m=round(math.dist(xy0,self.link.odom[4]),4),yaw_deg=round(math.degrees(yaw),2))
                 self.tick()
         except ArenaBlocked as exc:
@@ -370,14 +376,14 @@ class RobotSession:
                     self.link.velocity(0.,0.);zero_sent=True
                     if end=="arena_boundary" and self.venue:
                         self.panel_epoch=(self.epoch,self.press_generation)
-                        self.last_release=(*self.panel_epoch,self.clock(),None)
+                        self.last_release=(*self.panel_epoch,self.clock())
         # Do not keep publishing zero over somebody else's control. Confirm the
         # stop using independent fresh samples; no branch here can re-arm the grip.
         if self.venue and end=="release" and not servo:
             self.check_handset()
             if zero_sent:
                 self.panel_epoch=(self.epoch,self.press_generation)
-                self.last_release=(*self.panel_epoch,self.clock(),key if panel else None)
+                self.last_release=(*self.panel_epoch,self.clock())
             if d.get("autonomous") is True and not measured:
                 return result("not_started","未确认本次起步。",end="no_gait")
             return result("released","方向输入已结束。",end="release",measured=measured)

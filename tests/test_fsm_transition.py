@@ -119,12 +119,12 @@ class RecordedDrive(unittest.TestCase):
                 self.assertEqual((result['end'],new[-1]),('release',(3980,0.,0.)))
                 self.doCleanups()
 
-    def test_manual_linear_to_turn_before_stand_is_a_new_bounded_yaw_only_grip(self):
-        for linear in ("forward","backward"):
+    def test_manual_turn_before_stand_uses_only_the_new_yaw_for_any_previous_key(self):
+        for previous in ("forward","backward","left","right","backward_left"):
             for turn,sign in (("left",1),("right",-1)):
-                with self.subTest(linear=linear,turn=turn):
+                with self.subTest(previous=previous,turn=turn):
                     link,session=self.prepare()
-                    session.drive(linear,{"created_mono":link.clock(),"panel_hold":True})
+                    session.drive(previous,{"created_mono":link.clock(),"panel_hold":True})
                     i=len(link.writes); link.spin()
                     self.assertEqual(link.writes[-1][1:],(0.,0.))
                     # Use the recorded return frames, and release before any STAND frame.
@@ -133,12 +133,11 @@ class RecordedDrive(unittest.TestCase):
                     samples=link.writes[i:]; rates=[sign*w for _,v,w in samples[:-1]]
                     self.assertTrue(all(v==0 for _,v,_ in samples))
                     self.assertEqual(rates[0],.25)
-                    self.assertAlmostEqual(max(rates),.60)
-                    self.assertTrue(all(0<=b-a<=.051 for a,b in zip(rates,rates[1:])))
+                    self.assertEqual(set(rates[1:]),{.8})
                     self.assertEqual((samples[-1],out["phase"],out["measured"]),((1780,0.,0.),"released",False))
                     self.doCleanups()
 
-    def test_non_panel_grip_or_takeover_cannot_use_the_turn_handoff(self):
+    def test_only_the_current_manual_press_uses_native_speed_and_handset_still_preempts(self):
         for first_panel,next_panel,takeover in ((False,True,False),(True,False,False),(True,True,True)):
             with self.subTest(first=first_panel,next=next_panel,takeover=takeover):
                 l,s=self.prepare()
@@ -154,7 +153,23 @@ class RecordedDrive(unittest.TestCase):
                     self.assertFalse(any(t>=1080 for t,v,w in l.writes[i:]))
                 else:
                     s.drive("right",{"created_mono":l.clock(),"panel_hold":next_panel})
-                    self.assertEqual(max(abs(w) for _,_,w in l.writes[i:]),.25)
+                    self.assertAlmostEqual(max(abs(w) for _,_,w in l.writes[i:]),.8 if next_panel else .25)
+                self.doCleanups()
+
+    def test_panel_press_follows_native_entry_return_and_eventual_gait_without_stand(self):
+        rows=json.loads((Path(__file__).parent/"fixtures/x2_short_entries.json").read_text())["cases"]["forward"]["mc"]
+        # The first transition is recorded. Extend it past the previous timeout,
+        # briefly run, return once more, then resume, without a new button press.
+        rows=rows+[[t,5,"LOCOMOTION_DEFAULT",200 if t<1580 or t==1880 else 100,1,0,"exhibit"]
+                   for t in range(980,2281,100)]
+        for key,sgn in (("forward",1),("backward",-1)):
+            with self.subTest(key=key):
+                link,session=self.prepare(frames=rows,release=2280)
+                out=session.drive(key,{"created_mono":link.clock(),"panel_hold":True})
+                self.assertEqual((out["phase"],out["end"],out["measured"]),("released","release",True))
+                rates={t:sgn*v for t,v,_ in link.writes}
+                self.assertEqual([rates[t] for t in (1780,1880,2180)],[.8]*3)
+                self.assertEqual(link.writes[-1],(2280,0.,0.))
                 self.doCleanups()
 
     def test_new_grip_release_or_handset_during_return_cannot_run_later(self):

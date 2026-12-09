@@ -748,7 +748,7 @@ class LiveExhibit:
                     if self.agent_drive.prepare_required: decision["agent_prepare"] = True
                 if self.grip:
                     decision["control"]="hold"
-                    if self.mode=="real" and self.grip.panel: decision["panel_hold"]=True
+                    if self.grip.panel: decision["panel_hold"]=True
                     if (self.state.get("walking_mode")=="open" and rid in self.open_grips and
                             not self.agent_drive and not decision.get("autonomous") and
                             self.walk_stamp==self._walking_stamp(link)):

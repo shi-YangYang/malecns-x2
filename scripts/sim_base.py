@@ -47,7 +47,7 @@ def gait_transition_refused(core, reason, now):
             and core.ready_reason(now) in (None, "mc_not_ready"))
 
 
-def held_sim_target(core, stick, sensor, now, distance, angle, trim=0., *, neutral=False):
+def held_sim_target(core, stick, sensor, now, distance, angle, trim=0., *, neutral=False, claim=False):
     """Only the interactive simulator uses this adapter; finite diagnostic skills are unchanged."""
     if not sensor or not core.odom or not core.mc:
         raise RuntimeError("Missing interactive simulation feedback")
@@ -58,7 +58,7 @@ def held_sim_target(core, stick, sensor, now, distance, angle, trim=0., *, neutr
         raise RuntimeError(f"Interactive simulation drive unavailable: {reason}")
     walking = (core.state == "FORWARD" and core.mc.mode == "LOCOMOTION_DEFAULT"
                and core.mc.action_status == 100 and core.ready_reason(now) is None)
-    return stick.target(now, sensor, core.odom.received, walking, distance, angle, trim, neutral=neutral)
+    return stick.target(now, sensor, core.odom.received, walking, distance, angle, trim, neutral=neutral, claim=claim)
 
 
 def main():
@@ -239,7 +239,7 @@ def main():
                         lo, hi = speed_bounds(speed_frame[1], "angular_bounds")
                         trim = max(lo, min(hi, trim))
                 target = held_sim_target(core, stick, speed_frame, time.monotonic(),
-                                         path.distance if stick.arc else f, angle, trim, neutral=bool(servo and servo.coast is not None))
+                                         path.distance if stick.arc else f, angle, trim, neutral=bool(servo and servo.coast is not None), claim=not sent_motion)
                 if target is None:
                     raise EndGrip(stall_reason(decision["decoded"]))
                 if decision.get("agent_prepare") is True and decision["decoded"] in ("left","right"):
@@ -389,9 +389,10 @@ def main():
                         total_turn if permit else angle_delta(yaw(core.odom.quaternion), heading))
             if permit:
                 if not speed_frame: raise RuntimeError("No simulator speed bounds")
-                stick = DriveStick(decision["decoded"], speed_frame[1])
+                stick = DriveStick(decision["decoded"], speed_frame[1],
+                                   panel=decision.get("panel_hold") is True and not (decision.get("autonomous") or decision.get("agent_prepare")))
                 if stick.arc: path = BodyTravel(xy)
-                entry = stick.target(time.monotonic(), speed_frame, core.odom.received, False, 0., 0.)
+                entry = stick.target(time.monotonic(), speed_frame, core.odom.received, False, 0., 0., claim=True)
                 remaining = permit.read() - time.monotonic()
                 if remaining <= 0: raise EndGrip(permit.ended or "expired")
                 core.target = entry

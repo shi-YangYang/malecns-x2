@@ -15,6 +15,20 @@ def status(linear=(-1., .8), angular=(-1., 1.), mode=1):
 
 
 class StickLimits(unittest.TestCase):
+    def test_panel_is_symmetric_within_live_bounds_without_a_progress_budget(self):
+        m=status(linear=(-1.,.8),angular=(-.95,.85))
+        for key,want in (("forward",(.8,0.,0.)),("backward",(-.8,0.,0.)),("left",(0.,0.,.8)),
+                         ("right",(0.,0.,-.8)),("backward_left",(-.8,0.,.8))):
+            with self.subTest(key=key):
+                stick=DriveStick(key,m,panel=True)
+                for t,walking,distance,angle in ((0.,False,0.,0.),(3.,True,0.,0.),
+                                                  (6.,True,0.,0.),(12.,True,0.,-2*math.tau)):
+                    self.assertEqual(stick.target(t,(t,m),t,walking,distance,angle),want)
+                narrower=status(linear=(-.6,.4),angular=(-.4,.55))
+                self.assertEqual(stick.target(13.,(13.,narrower),13.,True,0.,0.),
+                                 tuple(v/2 for v in want))
+                with self.assertRaises(ValueError): stick.target(14.,(12.,m),14.,True,0.,0.)
+
     def test_missing_invalid_or_too_small_direction_fails_before_motion(self):
         for key, msg in (("left", NS()), ("forward", status(mode=2)),
                          ("left", status(angular=(-1., .2))), ("right", status(angular=(0., 1.))),
