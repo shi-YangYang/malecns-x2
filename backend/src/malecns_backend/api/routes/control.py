@@ -104,14 +104,15 @@ def walking_mode(server, body):
 def calibrate_origin(server, body):
     if failure := _pin_error(server, body):
         return failure
-    if set(body) != {"pin", "session", "revision", "confirmed"} or body["confirmed"] is not True:
+    if (set(body) != {"pin", "session", "revision", "confirmed", "alignment"}
+            or body["confirmed"] is not True or body["alignment"] != "forward"):
         raise ValueError("需要明确确认标定")
     # HTTP admission owns this manual revision until the receiver answers.
     guard = server.autonomy
     with guard.lock:
         if guard.mode != "manual" or body["revision"] != guard.rev:
             return 409, {"error": "连接或模式已更新，请重新进入设置"}
-    server.app.calibrate_origin(body["session"])
+        server.app.calibrate_origin(body["session"])
     return 200, {"calibrated": True}
 
 
@@ -121,7 +122,3 @@ def operation_mode(server, body):
     request = {k: v for k, v in body.items() if k != "pin"}
     select = server.autonomy.select_profile if "profile" in request else server.autonomy.switch
     return 200, select(request)
-
-
-def operation_lease(server, body):
-    return 200, server.autonomy.lease(body)

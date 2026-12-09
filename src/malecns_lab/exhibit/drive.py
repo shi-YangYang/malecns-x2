@@ -49,6 +49,7 @@ class Grip:
     until: float                # server monotonic time, never a browser timestamp
     seq: int = 0                # zero: press admitted, but no authority to move yet
     ended: str | None = None
+    panel: bool = False           # set only by the manual control route, not chat or autonomous turns
 
 
 @dataclass

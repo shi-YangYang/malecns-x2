@@ -27,8 +27,6 @@ class RosMedia:
         self.stop, self.cache = stop, FrameCache()
         self.lock, self.playing = threading.Lock(), threading.Lock()
         self.thread = self.ros = None
-        self.touch_guard = threading.Lock()
-        self.touch_owner, self.touch_blocked_until, self.touch_busy_until = None, 0., 0.
         self.language = "zh"
         self.encoder = None
         if wireless:
@@ -141,7 +139,10 @@ class RosMedia:
     def speak_cue(self, face, language=None):
         return face in FACES and self.speak(cue_text(face, language or self.language))
 
-    def speak(self, text):
+    def narrate(self, text):
+        return self.speak(text, expressive=True)
+
+    def speak(self, text, *, expressive=False):
         """Submit once to the system voice, off the ROS executor. ACK is not playback completion."""
         binding = self.tts
         if not binding or self.stop.is_set() or not self.tts_lock.acquire(blocking=False):
@@ -159,7 +160,7 @@ class RosMedia:
             units = re.findall(r"[A-Za-z0-9]+|[^\x00-\x7f\s]", text)
             fallback = 1.2 + .45*len(units)
             is_wake=text==CUES['wake']
-            fence=self.audio.begin_speech(fallback+.55,wake=is_wake) if self.audio else None
+            fence=self.audio.begin_speech(fallback+.55,wake=is_wake,expressive=expressive and not is_wake) if self.audio else None
             future = client.call_async(req)
             done = threading.Event(); future.add_done_callback(lambda _: done.set())
             if not done.wait(.55):
@@ -195,27 +196,12 @@ class RosMedia:
             if self.audio is None:return
             if self.audio.take_listen_face():
                 self._submit_face("voice_listen")
-            else:
-                self.audio.show_thinking_if_due(lambda:self._submit_face("thinking"))
+            elif not self.audio.show_speaking_if_due(self._submit_face):
+                self.audio.show_thinking_if_due(self._submit_face)
         except Exception:
             self.thought_request=None
 
-    def touch_gate(self, owner, block):
-        # Paired host only. An old owner's release cannot clear a newer owner's lease.
-        with self.touch_guard:
-            now=time.monotonic()
-            if block and (self.touch_busy_until>now or self.touch_blocked_until>now and self.touch_owner!=owner):
-                return False
-            if not block and self.touch_owner!=owner: return False
-            self.touch_owner=owner if block else None
-            self.touch_blocked_until=now+10. if block else 0.
-            return True
-
     def _head_touch(self):
-        with self.touch_guard:
-            if time.monotonic() < self.touch_blocked_until: return
-            self.touch_busy_until=time.monotonic()+3.
-
         # Local sensor edge: play one silent smile and one existing line, even
         # with the chat closed. Never wait for TTS on the ROS executor.
         try: self._submit_face("head_touch")

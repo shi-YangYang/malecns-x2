@@ -84,19 +84,23 @@ def from_wire(record, now, elapsed):
     return None
 
 
-def pc2_sample(state_dir, expected, now):
-    from .arena_store import MONITOR_TTL, run_directory
-    from .boot_identity import private_json
-    if not isinstance(expected, (list, tuple)) or len(expected) != 2 or not all(expected):
-        return None
+def pc2_field(state_dir, expected, now, *, view):
+    """Calibration can see a fresh raw frame; the public map only sees calibrated coordinates."""
+    from .arena_store import MONITOR_TTL
+    from .arena_calibration import board_path, effective_origin, raw_frame
+    from .arena import ArenaBlocked
+    if not isinstance(expected, (list, tuple)) or len(expected) != 2: return {}
     try:
-        frame = private_json(run_directory(state_dir) / "live.json")
-        if frame["identity"] == list(expected) and 0 <= now - frame["t"] <= MONITOR_TTL:
-            origin=frame["origin"]
-            if "still" in frame:  # Older receiver snapshots do not support explicit calibration.
-                from .arena_calibration import board_path, effective_origin
-                origin=effective_origin(board_path(state_dir,expected), list(expected), origin)
-            return to_wire(observation(origin, frame["pose"], frame["t"]), now)
-    except (OSError, KeyError, TypeError, ValueError, OverflowError):
-        pass
-    return None
+        frame = raw_frame(state_dir, expected, now, MONITOR_TTL)
+        ref = [*expected, frame["epoch"]]
+        result = {"center_frame": ref}
+        if view:
+            try:
+                origin = effective_origin(board_path(state_dir, expected), list(expected), frame["epoch"])
+            except ArenaBlocked:
+                result["needs_center"] = True
+            else:
+                result["arena"] = to_wire(observation(origin, frame["pose"], frame["t"]), now)
+        return result
+    except (OSError, KeyError, TypeError, ValueError, OverflowError, AttributeError):
+        return {}

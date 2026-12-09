@@ -55,7 +55,8 @@ class VenueHandoff(unittest.TestCase):
 
     def update(self,gen):
         atomic(self.link,dict(mode="real",session=self.app.state["session"],t=time.monotonic(),
-                              ready=True,presets_ready=True,handset_generation=gen))
+                              ready=True,presets_ready=True,handset_generation=gen,center_frame=["boot","writer","f"*32],
+                              arena=dict(forward_m=0,left_m=0,yaw_deg=0,until=time.monotonic()+.9)))
 
     def press(self):
         a=self.app
@@ -223,7 +224,8 @@ class VenueHandoff(unittest.TestCase):
         a.pc2_client=Path("site.json")
         def report(peer,ready):
             atomic(a.simroot/"link.json",dict(mode="real",t=time.monotonic(),session=a.state["session"],
-                   ready=ready,presets_ready=ready,pc2_session=peer,handset_generation=11))
+                   ready=ready,presets_ready=ready,pc2_session=peer,handset_generation=11,
+                   center_frame=["boot","writer","f"*32],arena=dict(forward_m=0,left_m=0,yaw_deg=0,until=time.monotonic()+.9)))
             a._refresh_robot_status()
         with a.cv: report("1"*32,True)
         a.submit("wave",rid)

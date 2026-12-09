@@ -4,6 +4,8 @@ import math
 # Signed (entry, full deflection). Full is also capped by this press's live MC bounds.
 STICK = {"forward": (.20, .80), "backward": (-.20, -1.),
          "left": (.25, 1.), "right": (-.25, -1.)}
+TURN_BREAKAWAY_CAP = .60
+TURN_BREAKAWAY_SLOPE = .50
 RAMP_SECONDS = 1.
 PROGRESS_SECONDS = 2.
 TURN_PROGRESS = math.radians(6)
@@ -35,9 +37,10 @@ class HeldStick:
         self.checkpoint = TURN_PROGRESS if self.turn else LINEAR_PROGRESS
         self.last = self.progress_at = None
         self.mark = self.furthest = 0.
+        self.entry_stamp = None
         self.ended = False
 
-    def command(self, now, sensor, odom_stamp, *, walking, progress, neutral=False):
+    def command(self, now, sensor, odom_stamp, *, walking, progress, neutral=False, turn_entry=False):
         """Progress is net travel from this grip, positive towards its goal, not path length."""
         if self.ended:
             return None
@@ -55,7 +58,16 @@ class HeldStick:
             raise
         if not walking:
             if self.last is None:
-                return self.entry  # waiting or confirmed entry bridge; never bank this time
+                if self.turn and turn_entry:
+                    # New manual stick on a still-owned native gait. Only the existing
+                    # breakaway range, paced by new MC samples (not wall time or repeats).
+                    dt = 0. if self.entry_stamp is None else min(.10, max(0., stamp-self.entry_stamp))
+                    self.entry_stamp = stamp
+                    self.rate = min(self.cap, TURN_BREAKAWAY_CAP, self.rate + TURN_BREAKAWAY_SLOPE*dt)
+                    return self.sign*self.rate
+                self.entry_stamp = None
+                self.rate = abs(self.entry)
+                return self.entry
             self.ended = True
             return None
         if self.last is None:
@@ -84,7 +96,7 @@ class HeldStick:
         if self.turn:
             # Preserve the previously measured .25 -> .60 turn breakaway envelope;
             # above it we need real signed rotation, not just a held button.
-            step = max(step, min(.50 * dt, slope * dt, .60 - self.rate))
+            step = max(step, min(TURN_BREAKAWAY_SLOPE * dt, slope * dt, TURN_BREAKAWAY_CAP - self.rate))
         self.rate = min(self.cap, self.rate + step)
         return self.sign * self.rate
 
@@ -103,11 +115,11 @@ class DriveStick:
     def measured(self, distance, yaw):
         return all(s.sign * (yaw if s.turn else distance) > s.checkpoint for s in self.axes)
 
-    def target(self, now, sensor, stamp, walking, distance, yaw, trim=0., *, neutral=False):
+    def target(self, now, sensor, stamp, walking, distance, yaw, trim=0., *, neutral=False, turn_entry=False):
         linear, angular = 0., trim
         for s in self.axes:
             rate = s.command(now, sensor, stamp, walking=walking,
-                             progress=s.sign * (yaw if s.turn else distance), neutral=neutral)
+                             progress=s.sign * (yaw if s.turn else distance), neutral=neutral, turn_entry=turn_entry)
             if rate is None:
                 return None  # A stall on either axis ends the entire grip.
             if s.turn: angular = rate

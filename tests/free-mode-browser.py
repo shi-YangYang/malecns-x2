@@ -1,4 +1,5 @@
 """Real Chrome and loopback exhibit, with a delayed atlas, scripted provider and no robot."""
+import json
 import base64
 from contextlib import ExitStack
 import os
@@ -23,15 +24,23 @@ def capture(call, name):
         (Path(folder)/name).write_bytes(base64.b64decode(data))
 
 
-def check():
-    with TemporaryDirectory() as tmp,provider([words("我的触角上有感受气味的细胞。")]) as (agent,seen):
+def check(calibration_only=False):
+    with TemporaryDirectory() as tmp,provider([words("我的触角上有感受气味的细胞。"),words("自由模式下不能按你的指令移动。")]) as (agent,seen):
         app=h["OfflineDeck"]("no-model","no-ros","no-executor",Path(tmp)/"output",auto_start=False)
         app.simroot=Path(tmp)/"sim";(app.simroot/"requests").mkdir(parents=True)
         app.proc=Mock();app.proc.poll.return_value=None;app.brain=Mock(graph_hash="fixture");app.gesture_ack=Event()
         sid=uuid4().hex
-        app.state.update(brain="ready",sim="ready",session=sid)
+        app.state.update(brain="ready",sim="ready",session=sid,walking_mode="bounded",arena_tracking="uncalibrated")
         location={"forward_m":0,"left_m":0,"yaw_deg":0,"ttl_ms":580}
-        app.arena_frame=lambda stamp: {"session":sid,"pose":location.copy()}
+        original_calibrate=app.calibrate_origin
+        def calibrate(stamp):
+            original_calibrate(stamp)
+            with app.cv:
+                app.state["arena_tracking"]="calibrated"
+                app._event("system",arena_tracking="calibrated")
+        app.calibrate_origin=calibrate
+        app.arena_frame=lambda stamp: {"session":sid,"pose":location.copy() if (app.simroot/"arena-center.json").exists() else None,
+                                      "needs_center":not (app.simroot/"arena-center.json").exists()}
         app._free_body_idle=lambda link: True
         config=Path(tmp)/".env";config.write_text("X2_MODE_PIN=3857\n")
         server=Server(0,app,agent_env=config);server.agent=agent;server.voice=None
@@ -77,14 +86,21 @@ def check():
                 import time
                 from malecns_lab.exhibit.live import atomic
                 from malecns_lab.exhibit.arena_view import observation
+                assert p("operationDialog.querySelector('input[value=manual_open]').disabled && operationDialog.querySelector('input[value=autonomous]').disabled")
+                assert p("[...baseActions.querySelectorAll('button')].every(b=>b.disabled)")
                 p("operationDialog.querySelector('[data-center]').click()")
-                assert p("operationTitle.textContent==='重新标定行走原点？'") and not (app.simroot/"arena-center.json").exists()
+                assert p("operationTitle.textContent==='标定场地中心和朝向？'") and not (app.simroot/"arena-center.json").exists()
                 boot, pose, now=(0,0,1,0),(1,1.5,0,1),time.time()
                 atomic(app.simroot/"arena-view.json",dict(session=sid,arena=observation(boot,pose,now),
-                      raw_pose=pose,boot_origin=boot,body_idle_until=now+.44))
+                      raw_pose=pose,boot_origin=boot,body_idle_until=now+.44,raw_until=now+.44,calibration_version=2))
                 p("operationDialog.querySelector('[data-enable]').click()")
                 until(lambda:p("operationDialog.querySelector('[role=status]').textContent==='原点已标定'"),"calibration receipt not shown")
                 center_bytes=(app.simroot/"arena-center.json").read_bytes()
+                if calibration_only:
+                    assert json.loads(center_bytes)["origin"]==list(pose)
+                    assert p("!operationDialog.querySelector('input[value=manual_open]').disabled")
+                    print("Chrome: uncalibrated blocks walking; settings PIN + forward confirmation -> position and heading saved; walking profiles available.")
+                    return
                 def unlock():
                     p("operationSwitch.click();operationPin.value='3857';operationForm.requestSubmit()")
                     until(lambda:p("operationDialog.open && !operationDialog.querySelector('[data-settings]').hidden"),"settings locked")
@@ -105,7 +121,7 @@ def check():
                 until(lambda:p("!manualMask.hidden && document.querySelector('.pad').inert && document.querySelector('.direction-well').inert && !operationSwitch.disabled"),"controls not locked")
                 assert p("""[...document.querySelectorAll('#baseActions button,#presetActions button')].every(b=>{
                   const r=b.getBoundingClientRect();return !r.width||!!document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('#manualMask');
-                }) && manualMask.textContent.includes('点点自主中，无法人工控制') && !document.querySelector('.screen-nav').closest('[inert]')""")
+                }) && manualMask.textContent.includes('自由模式中，无法人工控制') && !document.querySelector('.screen-nav').closest('[inert]')""")
                 assert app.state["walking_mode"]=="bounded" and app.walk_ticket is None
                 assert (app.simroot/"arena-center.json").read_bytes()==center_bytes
                 capture(panel,"control-free.png")
@@ -125,7 +141,7 @@ def check():
                 assert p("location.pathname==='/display' && !screenLoading.hidden && document.querySelector('main').inert && getComputedStyle(screenLoading).opacity==='1'")
                 release.set()
                 until(lambda:p(ready+" && !agentPrompt.disabled && !document.querySelector('main').inert"),"chat not interactive")
-                entered=server.autonomy.expires
+                entered=server.autonomy.state()["revision"]
                 def ask(q):
                     p(f"agentPrompt.value='{q}';agentPrompt.dispatchEvent(new Event('input'));agentForm.requestSubmit()")
                 ask("你的触角能闻到什么？")
@@ -134,10 +150,10 @@ def check():
                 until(lambda:p("chat.innerText.includes('不能按你的指令移动') && !agentPrompt.disabled"),"no conversational refusal")
                 until(lambda:w("chat.innerText.includes('不能按你的指令移动') && document.querySelector('main').inert"),"wall did not mirror chat")
                 assert p("!document.querySelector('dialog[open]')") and not app.active and not app.state.get("suggestion")
-                assert len(seen)==1 and "当前是自由展演中的访客问答" in seen[0]["messages"][0]["content"]
+                assert len(seen)==2 and "当前是自由展演中的访客问答" in seen[0]["messages"][0]["content"]
                 assert not {"request_motion","play_expression"} & {t["function"]["name"] for t in seen[0].get("tools",[])}
-                until(lambda:server.autonomy.expires>entered,"supervised touch tab did not renew from display",7)
-                print("Free-mode display: slow atlas held behind curtain; questions stream, right turn refused without a confirmation; wall mirrors chat but cannot operate. Same touch tab renewed the lease.")
+                assert server.autonomy.state()["revision"]==entered
+                print("Free-mode display: slow atlas held behind curtain; questions stream, right turn refused without a confirmation; wall mirrors chat but cannot operate. Navigation kept the same mode revision.")
                 panel("Emulation.setEmulatedMedia",features=[{"name":"prefers-reduced-motion","value":"reduce"}])
                 p("document.querySelector('.screen-nav').click()")
                 assert p("getComputedStyle(screenLoading,'::before').animationName==='none'")
@@ -155,6 +171,12 @@ def check():
                 assert (app.simroot/"arena-center.json").read_bytes()==center_bytes and not app.active
                 until(lambda:p("manualMask.hidden && !document.querySelector('.pad').inert && !document.querySelector('#baseActions button').disabled"),"manual controls did not return")
                 print("Return: reduced motion respected; control page reopened in free mode; Take control unlocked manual inputs.")
+                unlock();choose("autonomous")
+                until(lambda:p("!manualMask.hidden && !operationDialog.open"),"free mask missing")
+                with app.cv: app.state["session"]=uuid4().hex  # replacement of the control session
+                until(lambda:p("manualMask.hidden && operationNote.hidden && !document.querySelector('.pad').inert"),"manual mask still latched after control loss")
+                assert server.autonomy.state()["mode"]=="manual" and not app.active and not p("operationDialog.open")
+                print("Control connection loss exited free mode; no body command issued.")
                 fail_atlas.set()
                 p("document.querySelector('.screen-nav').click()")
                 until(lambda:p("location.pathname==='/display' && "+ready+" && !!document.querySelector('.atlas-unavailable') && !agentPrompt.disabled && chat.innerText.includes('不能按你的指令移动')"),"failed atlas trapped the page or the saved chat was blank")
@@ -169,4 +191,6 @@ def check():
             release.set();server.autonomy.close();app.proc=None;app.close();server.shutdown();server.server_close()
 
 
-if __name__=="__main__":check()
+if __name__=="__main__":
+    import sys
+    check(calibration_only=sys.argv[1:]==["--calibration-only"])

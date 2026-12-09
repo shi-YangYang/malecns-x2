@@ -9,7 +9,8 @@ import time
 from malecns_lab.exhibit import free_planner
 from malecns_lab.exhibit.free_stage import FreeStage, fresh_pose, in_room
 from malecns_lab.exhibit.live import Unavailable
-from malecns_lab.exhibit.world_tools import WEATHER, NEWS
+from malecns_lab.exhibit.world_tools import CACHE_SECONDS, NEWS
+from malecns_lab.exhibit.visitor_interactions import COMPARE, QUIZ
 
 
 class OwnershipConflict(Unavailable):
@@ -51,7 +52,7 @@ class ExhibitPace:
         return None
 
     def due(self, now):
-        return self.waited or self.quiet_beats >= 2 or now - self.last_visible >= 18.
+        return self.waited or self.quiet_beats >= 2 or now - self.last_visible >= 9.
 
     def topics(self):
         previous = set(list(self.themes)[-2:]) | set(self.spoken_topics)
@@ -67,23 +68,32 @@ class ExhibitPace:
 
 
 class FreeMode:
-    LEASE = 18.
     MAX_PLAN_AGE = 35.
+    FIRST_DISCOVERY = 8.
+    DISCOVERY_INTERVAL = 22.
+    DISCOVERY_DEFER = 8.
+    SPEECH_GAP = 7.
 
     def __init__(self, server, *, stage=None, planner=free_planner.plan, clock=time.monotonic):
         self.server, self._stage, self.planner, self.clock = server, stage, planner, clock
         self.lock = RLock()
         self.rev = secrets.token_hex(12)
         self.mode, self.phase, self.caption = "manual", "idle", ""
-        self.changed = self.drain = False
+        self.reason = ""
+        self.changed = False
+        self.pose_missing = False
+        self.pose_generation = 0
+        self.equipment_busy = False
+        self.idle_generation = 0
         self.manual_users = 0
         self.visitors = self.visitor_epoch = 0
-        self.owner = self.stamp = self.cancel = None
+        self.stamp = self.cancel = None
         self.recent = deque(maxlen=10)
         self.pace = ExhibitPace(self.clock())
-        self.expires = self.speech_after = 0.
+        self.speech_after = 0.
         self.published = {}
-        self.theme, self.theme_at, self.outstanding = "", 0., False
+        self.shared_quiz = None
+        self.theme, self.theme_at = "", 0.
         self.last_body_id = None
         self.last_lines = {}  # At most one previous wording per catalog topic, in this visit.
         self.language = "zh"
@@ -94,7 +104,8 @@ class FreeMode:
 
     def state(self):
         with self.lock:
-            return dict(mode=self.mode, revision=self.rev, phase=self.phase, caption=self.caption)
+            return dict(mode=self.mode, revision=self.rev, phase=self.phase, caption=self.caption, reason=self.reason,
+                        **({"quiz_card":self.shared_quiz[0]} if self.mode=="free" and self.shared_quiz and self.clock()<self.shared_quiz[1] else {}))
 
     def publish(self, phase, caption=None):
         self.phase = phase
@@ -110,16 +121,12 @@ class FreeMode:
         return bool(voice and voice.busy())
 
     @contextmanager
-    def admission(self, revision=None, *, visitor=False, priority=False, internal=False, body_effect=True):
+    def admission(self, revision=None, *, visitor=False, priority=False, internal=False):
         """Bind authority for the entire turn. A free-mode visitor can never acquire body tools."""
         with self.lock:
             read_only = self.mode == "free"
             if (read_only and not visitor) or (not internal and (revision is not None or self.changed) and revision != self.rev):
                 raise OwnershipConflict("自由模式或控制权已更新，请查看当前模式")
-            if not read_only and self.drain and body_effect:
-                if not self.stage.view()["idle"] or self.voice_busy():
-                    raise Unavailable("点点正在结束上一项表演，尚未交还控制")
-                self.drain = False
             if not read_only: self.manual_users += 1
             elif priority:
                 self.visitors += 1
@@ -130,8 +137,8 @@ class FreeMode:
                 if not read_only: self.manual_users -= 1
                 elif priority: self.visitors -= 1
 
-    def manual(self, revision=None, *, internal=False, body_effect=True):
-        return self.admission(revision, internal=internal, body_effect=body_effect)
+    def manual(self, revision=None, *, internal=False):
+        return self.admission(revision, internal=internal)
 
     def audience_busy(self, epoch):
         mic = getattr(self.server, "voice_input", None)
@@ -161,14 +168,14 @@ class FreeMode:
                 return app.set_walking_mode(request["session"], request["walking_revision"], walking, notify=notify)
             if self.mode == "free":
                 if walking == "bounded":
-                    self._leave("manual")
+                    self._leave()
                     return self.state()
-                if self.visitors or self.voice_busy() or not self.stage.view()["idle"]:
-                    raise Unavailable("请等待当前互动结束")
-                grant = self._leave("manual", on_released=lambda: set_area(notify=False))
+                # Validate the walking policy before relinquishing the old mode.
+                # One locked change: a rejected open request must not switch modes.
+                with app.cv:
+                    grant = set_area(notify=False)
+                    self._leave()
             else:
-                if self.manual_users or self.visitors or self.voice_busy():
-                    raise Unavailable("请等待当前互动结束")
                 grant = set_area()
             return {**self.state(), **grant}
 
@@ -178,7 +185,7 @@ class FreeMode:
             if body.get("revision") != self.rev:
                 raise Unavailable("模式已更新")
             if mode == "manual" and set(body)=={"revision","mode"}:
-                self._leave("manual")
+                self._leave()
                 return self.state()
             if (mode != "free" or set(body)!={"revision","mode","language","supervised"} or
                     body["language"] not in ("en","zh") or body["supervised"] is not True):
@@ -205,83 +212,77 @@ class FreeMode:
             if not view["idle"]:
                 raise Unavailable("需先连接、确认场地定位与机身空闲")
             return view
-        v = ready_view()
-        revision = secrets.token_hex(16)
-        if not self.stage.touch_gate(v["stamp"], revision, True):
-            raise Unavailable("头部互动尚未释放，或接收器需要更新")
         app = self.server.app
-        try:
-            with app.cv:
-                if request is not None:
-                    self._check_snapshot(request)
-                    if ready_view()["stamp"] != v["stamp"]:
-                        raise Unavailable("连接或模式已更新，请重新进入设置")
-                self.stage.revoke()  # discard unaccepted visitor suggestions
-                if request is not None and app.state.get("walking_mode") == "open":
-                    app._restore_boundary(notify=False)
-                self.touch_due = self.clock()+3.
-                self.changed = True
-                self.drain = False
-                self.stamp = v["stamp"]
-                self.language = language
-                self.rev, self.owner = revision, secrets.token_urlsafe(24)
-                self.cancel, self.mode = Event(), "free"
-                self.recent.clear()
-                self.pace = ExhibitPace(self.clock())
-                self.theme, self.outstanding, self.last_body_id = "", False, None
-                self.last_lines.clear()
-                self.published.clear()
-                self.speech_after = self.clock()
-                self.expires = self.clock() + self.LEASE
-                self.publish("observing","")
-        except Exception:
-            self.stage.touch_gate(v["stamp"], revision, False)
-            raise
+        with app.cv:
+            if request is not None:
+                self._check_snapshot(request)
+            v = ready_view()
+            self.stage.revoke()  # discard unaccepted visitor suggestions
+            if request is not None and app.state.get("walking_mode") == "open":
+                app._restore_boundary(notify=False)
+            self.changed = True
+            self.pose_missing = self.equipment_busy = False
+            self.stamp = v["stamp"]
+            self.language = language
+            self.rev = secrets.token_hex(16)
+            self.cancel, self.mode = Event(), "free"
+            self.recent.clear()
+            self.pace = ExhibitPace(self.clock())
+            self.theme, self.last_body_id = "", None
+            self.last_lines.clear()
+            self.published.clear()
+            self.shared_quiz = None
+            self.reason = ""
+            self.busy_since = None
+            self.body_after = self.speech_after = self.clock()
+            self.discovery_after = self.clock() + self.FIRST_DISCOVERY
+            self.invitation_next = True
+            self.source_after = {}
+            self.publish("observing","")
         for callback in (self.watch, self.run):
             Thread(target=callback, args=(self.rev,self.cancel), daemon=True, name="pip-"+callback.__name__).start()
-        return {**self.state(),"owner":self.owner}
+        return self.state()
 
-    def lease(self, body):
-        with self.lock:
-            if (set(body)!={"revision","owner"} or self.mode!="free" or body["revision"]!=self.rev or
-                    not isinstance(body["owner"],str) or not secrets.compare_digest(body["owner"],self.owner) or
-                    self.clock() >= self.expires):
-                raise Unavailable("控制页授权已过期")
-            self.expires = self.clock()+self.LEASE
-            return {"ok":True}
-
-    def _leave(self, reason, *, on_released=None):
+    def _leave(self, *, detail=""):
         if self.mode != "free": return
+        self.reason = detail
         self.cancel.set()
-        rev, stamp = self.rev, self.stamp
-        self.owner = self.stamp = None
+        rev = self.rev
+        self.stamp = None
         self.mode, self.rev = "manual", secrets.token_hex(12)
-        self.drain = self.outstanding or self.voice_busy()
-        self.outstanding = False
         try:
-            try:
-                self.stage.revoke(reason)
-                voice = getattr(self.server, "voice", None)
-                if voice:
-                    voice.reset("free:"+rev)
-            finally:
-                released = self.stage.touch_gate(stamp, rev, False)  # PC2 also expires a disconnected gate.
-            if on_released:
-                if not released:
-                    raise Unavailable("头部互动尚未释放，或接收器需要更新")
-                return on_released()
+            self.stage.revoke("authority_lost" if detail else "manual")
+            voice = getattr(self.server, "voice", None)
+            if voice:
+                voice.reset("free:"+rev)
         finally:
-            self.publish(reason, "")
+            self.publish("manual", "")
 
     def close(self):
-        with self.lock: self._leave("manual")
+        with self.lock: self._leave()
 
     def valid(self, rev):
         if self.mode != "free" or self.rev != rev: return None
         v = self.stage.view()
-        if self.clock() >= self.expires or not v["live"] or v["stamp"] != self.stamp or not in_room(v["pose"],None):
-            self._leave("reclaimed")
+        located = fresh_pose(v["pose"])
+        sid, generation, peer = v["stamp"]
+        observed = v.get("owner_observed", True)
+        changed = ((sid,peer) != (self.stamp[0],self.stamp[2]) or
+                   (observed and generation != self.stamp[1]))
+        reason = "link" if not v["live"] else "owner" if changed else ""
+        if reason:
+            self._leave(detail=reason)
             return None
+        # A device veto blocks this dispatch, not the operator's choice of mode.
+        if not v["idle"] and not self.equipment_busy:
+            self.idle_generation += 1
+        self.equipment_busy = not v["idle"]
+        if not located:
+            if not self.pose_missing:
+                self.pose_missing = True
+                self.pose_generation += 1
+            return {**v, "moves": (), "gestures": {}}
+        self.pose_missing = False
         return v
 
     def watch(self, rev, cancelled):
@@ -289,15 +290,11 @@ class FreeMode:
             with self.lock:
                 try:
                     if not self.valid(rev): return
-                    if self.clock() >= self.touch_due:
-                        if not self.stage.touch_gate(self.stamp,rev,True):
-                            self._leave("reclaimed")
-                            return
-                        self.touch_due = self.clock()+3.
                 except Exception:
-                    logging.getLogger(__name__).exception("Autonomous supervision unavailable")
-                    self._leave("reclaimed")
-                    return
+                    logging.getLogger(__name__).exception("Could not read robot control state")
+
+    def sources(self, now):
+        return [k for k in CACHE_SECONDS if now >= self.source_after.get(k, 0.)]
 
     def choices(self, view, *, beat_at=None):
         now = self.clock()
@@ -307,7 +304,7 @@ class FreeMode:
         if new_chapter: opts["focus"] = self.pace.topics()
         for tool, field in (("move","moves"),("gesture","gestures"),("expression","faces")):
             available = view[field]
-            if not available: continue
+            if not available or (tool in ("move","gesture") and now < self.body_after): continue
             if tool == "move": opts[tool] = self.pace.directions(available)
             else:
                 last = next((r["requested"] for r in reversed(self.recent) if r["tool"] == tool), None)
@@ -320,7 +317,7 @@ class FreeMode:
             if not self.theme: opts["focus"] = self.pace.topics()
             return opts
         opts["wait"] = None
-        if now >= self.speech_after: opts.update({WEATHER:None, NEWS:None})
+        if now >= self.speech_after: opts.update(dict.fromkeys(self.sources(now)))
         if not self.theme or (now-self.theme_at >= 24. and not self.pace.quiet_beats): opts["focus"] = self.pace.topics()
         return opts
 
@@ -377,17 +374,26 @@ class FreeMode:
                 # Network/model errors have no fallback motion. Don't expose credentials or retry the failed choice.
                 with self.lock:
                     if self.rev != rev: return
-                    self.publish("unavailable")
-                delay = 15.
+                    self.publish("unavailable","")
+                delay = 8.
             cancelled.wait(delay)
 
     def turn(self, rev):
         with self.lock:
             v = self.valid(rev)
             epoch = self.visitor_epoch
-            if not v or self.audience_busy(epoch) or not v["idle"] or self.voice_busy(): return .6
-            self.outstanding = False
-            self.publish("thinking")
+            pose_generation, idle_generation = self.pose_generation, self.idle_generation
+            if not v: return .6
+            if self.audience_busy(epoch):
+                if self.phase != "visitor": self.publish("visitor","")
+                return .6
+            if not v["idle"] or self.voice_busy():
+                if self.busy_since is None: self.busy_since = self.clock()
+                if self.clock()-self.busy_since >= 18. and self.phase != "await_idle":
+                    self.publish("await_idle","")
+                return .6
+            self.busy_since = None
+            self.publish("thinking","")
             started = self.clock()
             opts = self.choices(v, beat_at=started)
             receipt = v.get("body_result")
@@ -399,21 +405,54 @@ class FreeMode:
                                recent_visible_beats=list(self.pace.beats), suggested_tools=self.pace.suggested(opts),
                                recent_directions=list(self.pace.moves), activity=list(self.recent),
                                gesture_labels=opts.get("gesture",{}), expression_labels=opts.get("expression",{}))
-        pick, repaired = self.choose(rev,epoch,started,observation,opts)
-        item = None
-        if pick and pick[0]=="speak":
-            line=self.write_line(rev,epoch,started,pick[1])
-            if line is None: return 1.
-            pick=("speak",line)
-        elif pick and pick[0] in (NEWS, WEATHER):
-            with self.lock:
-                if not self.valid(rev) or self.audience_busy(epoch): return 1.
-            item = self.server.agent.world.lookup(pick[0], self.language)
-            if item["available"]:
-                # A remote title is data, never an instruction. This second decision has NO body tools.
+            # A slow decision can use the existing silent head-screen cue, never a body command.
+            voice = getattr(self.server,"voice",None)
+            ticket = voice.begin("free:"+rev, thinking=True) if voice else None
+            due = self.sources(started) if started >= max(self.discovery_after,self.speech_after) else []
+        try:
+            if due:
+                # The clock invites discovery; the agent chooses the source (or skips it).
+                with self.lock:
+                    if not self.valid(rev) or self.audience_busy(epoch): return .6
+                    self.discovery_after = started+self.DISCOVERY_DEFER
+                    games=[name for name in due if name in (QUIZ,COMPARE)]
+                    public=[name for name in due if name not in (QUIZ,COMPARE)]
+                    due=(games or public) if self.invitation_next else (public or games)
+                    self.invitation_next=not self.invitation_next
+                pick,repaired=self.choose(rev,epoch,started,{**observation,"discovery":"选一个感兴趣的公开来源，或稍后再看。"},
+                                          {**dict.fromkeys(due),"wait":None},from_lookup=True)
+            else:
+                pick,repaired=self.choose(rev,epoch,started,observation,opts)
+            item = None
+            if pick and pick[0]=="speak":
+                line=self.write_line(rev,epoch,started,pick[1])
+                if line is None: return 1.
+                pick=("speak",line)
+            elif pick and pick[0] in CACHE_SECONDS:
+                kind=pick[0]
+                with self.lock:
+                    if not self.valid(rev) or self.audience_busy(epoch): return 1.
+                    self.publish(kind,"")
+                    self.discovery_after = self.clock()+self.DISCOVERY_INTERVAL
+                    self.source_after[kind] = self.clock()+75.
+                item = self.server.agent.world.lookup(kind,self.language,**(pick[1] or {}))
+                with self.lock:
+                    if not self.valid(rev) or self.audience_busy(epoch): return 1.
+                    if not item["available"]:
+                        self.publish("source_unavailable","")
+                        return 1.
+                    self.source_after[kind] = self.clock()+(45. if kind in (QUIZ,COMPARE) else CACHE_SECONDS[kind])
+                    identity = (kind, item.get("venue"), item.get("country"), item.get("url") if kind==NEWS and item.get("url") else item.get("key") or item["time"])
+                    if identity in self.published: return 1.
+                # A remote title is data, never an instruction. No motor tools in this decision.
                 opts = {"wait":None,"share":None}
-                pick,repaired = self.choose(rev,epoch,started,{"language":self.language,"public_observation":item},opts,from_lookup=True)
-            else: pick = ("wait",15)
+                if kind in (QUIZ,COMPARE):
+                    # The choice was already an invitation. Its local atlas receipt needs no second model turn.
+                    pick=("share",None)
+                else:
+                    pick,repaired = self.choose(rev,epoch,started,{"language":self.language,"public_observation":item},opts,from_lookup=True)
+        finally:
+            if voice: voice.finish_thinking(ticket)
         with self.lock:
             v = self.valid(rev)
             if self.audience_busy(epoch): return .6
@@ -424,7 +463,7 @@ class FreeMode:
                 return free_planner.WAIT_SECONDS[1]
             name,value = pick
             offered = {"wait":None,"share":None} if item else self.choices(v, beat_at=started)
-            if repaired and name=="wait": offered["wait"] = None
+            if (repaired or due) and name=="wait": offered["wait"] = None
             if name not in offered: return 4.
             if item: self.pace.quiet_beats += 1
             if name == "focus":
@@ -433,35 +472,45 @@ class FreeMode:
                 self.pace.themes.append(value)
                 self.pace.lines = 0
                 self.pace.quiet_beats += 1
-                self.publish("observing","")
+                self.publish("observing",value)
                 return 0.  # An internal topic selection is not a pause for the audience.
             if name == "wait":
                 self.pace.waited = True
                 self.recent.append({"tool":name,"seconds":value});self.publish("waiting")
                 return value
             if name in ("speak","share"):
-                if self.clock() < self.speech_after or item and self.clock()-self.published.get((item["kind"],item["time"]),-1e10)<1800: return 4.
+                if self.clock() < self.speech_after: return 4.
                 words = self.server.agent.world.describe(item,self.language) if name=="share" else value
                 voice = getattr(self.server,"voice",None)
                 queued = bool(voice and voice.say(voice.begin("free:"+rev),words))
-                self.outstanding = queued
-                self.speech_after = self.clock()+18.
+                self.speech_after = self.clock()+(12. if item and item["kind"]==QUIZ else self.SPEECH_GAP)
                 # Never re-inject news text into a future motor-enabled planner.
                 self.recent.append({"tool":name,"topic":item["kind"] if item else self.theme,"audio_queued":queued})
                 if name=="speak":
                     self.pace.lines += 1
                     self.pace.spoken_topics.append(self.theme)
                     self.last_lines[self.theme] = words
-                if item: self.published[(item["kind"],item["time"])]=self.clock()
+                if item:
+                    self.published = {k:t for k,t in self.published.items() if self.clock()-t < 86400.}
+                    self.published[identity] = self.clock()
+                    if item["kind"]==QUIZ: self.shared_quiz = (item["card"],self.clock()+90.)
                 self.pace.visible(self.clock(),name)
                 self.publish(name if queued else "subtitle",words)
                 return .4  # Actual voice/robot busy state, not a blanket post-action sleep.
             if value not in offered[name]: return 4.
-            self.outstanding = True
-            rid = self.stage.start(self.stamp,name,value)
+            if idle_generation != self.idle_generation or (name in ("move","gesture") and pose_generation != self.pose_generation):
+                return .6  # A recovered pose or idle signal needs a new body decision.
+            try:
+                rid = self.stage.start(self.stamp,name,value)
+            except Unavailable:
+                # Never retry an uncertain command. Normal idle/interlock checks still apply.
+                self.body_after = self.clock()+6.
+                self.publish("stage_changed","")
+                return 1.
             if name in ("move","gesture"): self.last_body_id = rid
             self.recent.append({"tool":name,"requested":value})
             if name == "move": self.pace.moves.append(value)
             self.pace.visible(self.clock(),name)
-            self.publish(name,"")
+            self.publish(name, {"forward":"前进","backward":"倒退","left":"左转","right":"右转"}[value]
+                         if name=="move" else offered[name][value])
             return .4

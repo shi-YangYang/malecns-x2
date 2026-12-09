@@ -35,13 +35,27 @@ def measured_motion(skill, forward, lateral, angle):
 
 
 class EndGrip(Exception):
-    """Normal release or dead-man expiry, not a failed motion."""
+    """End this input without replaying it; final feedback decides the outcome."""
+
+
+def gait_transition_refused(core, reason, now):
+    # An owned, upright controller can decline the stand -> walk transition.
+    # ready_reason checks ownership and fresh MC/odometry before gait readiness.
+    return (reason in ("startup_transition_timeout", "mc_not_ready")
+            and core.mc is not None and core.mc.mode in ("STAND_DEFAULT", "LOCOMOTION_DEFAULT")
+            and core.mc.action_status in ((100, 200) if reason == "startup_transition_timeout" else (200,))
+            and core.ready_reason(now) in (None, "mc_not_ready"))
 
 
 def held_sim_target(core, stick, sensor, now, distance, angle, trim=0., *, neutral=False):
     """Only the interactive simulator uses this adapter; finite diagnostic skills are unchanged."""
-    if not sensor or not core.odom or not core.mc or core._active_reason(now):
-        raise RuntimeError("Interactive simulation feedback or ownership lost")
+    if not sensor or not core.odom or not core.mc:
+        raise RuntimeError("Missing interactive simulation feedback")
+    reason = core._active_reason(now)
+    if reason:
+        if core.state == "FORWARD" and gait_transition_refused(core, reason, now):
+            raise EndGrip("gait_transition_rejected")
+        raise RuntimeError(f"Interactive simulation drive unavailable: {reason}")
     walking = (core.state == "FORWARD" and core.mc.mode == "LOCOMOTION_DEFAULT"
                and core.mc.action_status == 100 and core.ready_reason(now) is None)
     return stick.target(now, sensor, core.odom.received, walking, distance, angle, trim, neutral=neutral)
@@ -156,6 +170,18 @@ def main():
         class HeldCore(RenewedVelocity, VelocityCore):
             pass
         core_type = HeldCore
+        if registration.get("panel_commands") is True and not (decision.get("agent_prepare") or decision.get("autonomous")):
+            class PanelGrip(HeldCore):
+                def tick(self):
+                    first = self._first_nonzero_published_at
+                    result = super().tick()
+                    # A renewed manual grip uses the same gait-change window as a key handoff.
+                    # Anchor it to the first command, never to subsequent renewals.
+                    if first is None and self._first_nonzero_published_at is not None:
+                        self._startup_transition_deadline = self._first_nonzero_published_at + SWITCH_WINDOW
+                        result["startup_transition_deadline"] = self._startup_transition_deadline
+                    return result
+            core_type = PanelGrip
     core = core_type(publish, fixed_turn=True, feedback_turn=True,
                         turn_velocities={"TURN_LEFT": .8, "TURN_RIGHT": -.8})
     def odom(msg):
@@ -248,7 +274,11 @@ def main():
                 (root/"feedback.tmp").replace(root/"feedback.json")
                 last_snapshot = tic
         if not stopping:
-            if core.failures: raise RuntimeError(str(core.failures))  # real publisher/feedback failures still win
+            if core.failures:
+                if (permit and sent_motion and len(core.failures) == 1 and
+                        gait_transition_refused(core, core.failures[0], time.monotonic())):
+                    raise EndGrip("gait_transition_rejected")
+                raise RuntimeError(str(core.failures))
             if arena_end is not None:
                 if isinstance(arena_end,ArenaBoundary): raise EndGrip("arena_boundary")
                 raise RuntimeError(str(arena_end))
@@ -444,6 +474,9 @@ def main():
         except Exception as exc:
             failure = failure or repr(exc)
         publish(ZERO)
+        if drive_end == "gait_transition_rejected" and (not sent_motion or not stopped() or not standing()
+                or any(f not in ("startup_transition_timeout", "mc_not_ready") for f in core.failures)):
+            failure = failure or "Gait rejection without healthy final stop"
         if trip_yaw is not None and (core.failures or not stopped() or not standing()):
             failure = failure or "Heading guard stop not confirmed by healthy MC and odometry"
         if permit and drive_end and sent_motion and origin and core.odom:

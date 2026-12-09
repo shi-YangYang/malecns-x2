@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from malecns_lab.exhibit.arena import ArenaBlocked, ArenaBoundary, centre_limits, PlanarVelocity, HALF_EXTENTS, check_motion, relative, sim_origin, sim_pose
+from malecns_lab.exhibit.arena_calibration import board_center, board_path
 from malecns_lab.exhibit.arena_store import ArenaMonitor, ArenaReader
 from malecns_lab.exhibit.contract import PRESETS
 from malecns_lab.exhibit.robot_link import RobotLink
@@ -124,50 +125,62 @@ class BootArena(unittest.TestCase):
         self.link.odom=(tic,0.,0.,Q,xy,0.)
 
     def seed(self,pose=ORIGIN,ident=ID):
-        for i in range(11):self.mon.observe(ident,True,pose,True,100.+i/10)
+        for i in range(11):self.mon.observe(ident,pose,True,100.+i/10)
 
-    def test_passive_boot_no_client_then_reconnect_and_restart_away_from_centre(self):
-        self.seed()
+    def confirm(self, now=101.01, ident=ID):
+        with patch("malecns_lab.exhibit.arena_store.run_directory",return_value=self.run):
+            board_center(self.root,[*ident,self.mon.epoch],now)
+
+    def test_calibrated_center_survives_clean_receiver_restart_not_robot_reboot(self):
+        self.seed();self.confirm()
         for i in range(1,16):
-            self.mon.observe(ID,False,(i/10,0.,1.,0.),False,101.+i/10)
+            self.mon.observe(ID,(i/10,0.,1.,0.),False,101.+i/10)
         self.pose((1.5,0.),102.5)
         with patch("time.monotonic",return_value=102.51):
             for reader in (self.read,ArenaReader(self.root,self.run)):
-                origin,pose,*_=reader.sample(self.link);self.assertEqual(origin,ORIGIN);self.assertEqual(pose[:2],(1.5,0.))
+                self.assertEqual(reader.sample(self.link)[:2],(ORIGIN,(1.5,0.,1.,0.)))
         self.mon.close()
-        fresh=self.monitor();fresh.observe(ID,False,(1.5,0.,1.,0.),True,239.9)
-        fresh.observe(ID,False,(1.5,0.,1.,0.),True,240.)
-        self.assertEqual(fresh.anchor,ORIGIN)
+        self.mon=self.monitor();self.mon.observe(ID,(1.5,0.,1.,0.),True,239.9)
+        self.mon.observe(ID,(1.5,0.,1.,0.),True,240.)
         self.pose((1.5,0.),240.)
         with patch("time.monotonic",return_value=240.01):self.assertEqual(self.read.sample(self.link)[0],ORIGIN)
+        self.new_boot=("12345678-abcd-4444-9999-012345678902", ID[1])
+        self.seed(ident=self.new_boot); self.link.wire_profile.arena_identity=self.new_boot;self.pose()
+        with patch("time.monotonic",return_value=101.01),self.assertRaisesRegex(ArenaBlocked,"标定"):
+            self.read.sample(self.link)
 
-    def test_late_start_and_changed_writer_never_become_new_centre(self):
-        self.mon.observe(ID,False,(1.,1.,0.,1.),True,100.)
-        self.seed()
-        self.assertFalse((self.run/"live.json").exists())
-        new=("12345678-abcd-4444-9999-012345678902","new")
-        self.seed((4.,9.,0.,1.),new)
-        self.assertEqual(self.mon.anchor,(4.,9.,0.,1.))
-        self.mon.observe((new[0],"different"),True,(4.,9.,0.,1.),True,102.)
-        self.assertTrue(self.mon.invalid.exists())
-        self.assertFalse((self.run/"live.json").exists())
+    def test_boot_and_legacy_coordinates_never_grant_an_origin(self):
+        for suffix,row in [(".json",{"writer":ID[1],"origin":ORIGIN}),
+                           (".blocked",{"invalid":True}),(".center.json",{"xy":[0,0]})]:
+            (self.mon.directory/(ID[0]+suffix)).write_text(json.dumps(row))
+        self.seed();self.pose()
+        with patch("time.monotonic",return_value=101.01),self.assertRaisesRegex(ArenaBlocked,"标定"):
+            self.read.sample(self.link)
+        self.assertFalse(board_path(self.root,ID).exists())
+        self.confirm()
+        with patch("time.monotonic",return_value=101.01):
+            self.assertEqual(self.read.sample(self.link)[0],ORIGIN)
 
-    def test_movement_during_startup_does_not_recentre_after_restart(self):
-        self.mon.observe(ID,True,ORIGIN,False,100.)
-        self.mon=self.monitor()
-        self.seed((.19,0.,1.,0.))
-        self.assertTrue(self.mon.invalid.exists());self.assertIsNone(self.mon.anchor)
+    def test_moving_robot_and_new_writer_cannot_inherit_authority(self):
+        self.seed();self.confirm()
+        new=(ID[0],"different")
+        for i in range(12):self.mon.observe(new,(i/20,0.,1.,0.),False,102.+i/10)
+        with self.assertRaisesRegex(ArenaBlocked,"静止"):self.confirm(103.11,new)
+        self.link.wire_profile.arena_identity=new;self.pose((.55,0),103.1)
+        with patch("time.monotonic",return_value=103.11),self.assertRaisesRegex(ArenaBlocked,"标定"):
+            self.read.sample(self.link)
 
-    def test_jump_latches_for_entire_boot_even_after_reconnect(self):
-        self.seed()
-        self.mon.observe(ID,False,(1.,0.,1.,0.),True,101.1)
-        self.mon=self.monitor();self.seed()
-        self.assertTrue(self.mon.invalid.exists())
-        self.pose()
-        with self.assertRaisesRegex(ArenaBlocked,"已失效"):self.read.sample(self.link)
+    def test_jump_revokes_center_until_another_explicit_calibration(self):
+        self.seed();self.confirm();old=self.mon.epoch
+        for i in range(12):self.mon.observe(ID,(1.,0.,1.,0.),True,101.1+i/10)
+        self.assertNotEqual(old,self.mon.epoch);self.pose((1.,0.),102.2)
+        with patch("time.monotonic",return_value=102.21),self.assertRaisesRegex(ArenaBlocked,"标定"):
+            self.read.sample(self.link)
+        self.confirm(102.21)
+        with patch("time.monotonic",return_value=102.21):self.assertEqual(self.read.sample(self.link)[0],(1.,0.,1.,0.))
 
     def test_lost_monitor_old_pose_disagreement_and_old_writer_fail_closed(self):
-        self.seed();self.pose()
+        self.seed();self.confirm();self.pose()
         with patch("time.monotonic",return_value=102.),self.assertRaises(ArenaBlocked):self.read.sample(self.link)
         for tic,xy,writer in ((100.,(0.,0.),ID),(101.,(1.,0.),ID),(101.,(0.,0.),(ID[0],"other"))):
             self.pose(xy,tic);self.link.wire_profile.arena_identity=writer
@@ -176,14 +189,14 @@ class BootArena(unittest.TestCase):
         with self.assertRaisesRegex(ArenaBlocked,"PC2"):self.read.sample(self.link)
 
     def test_source_clock_regression_and_unobserved_displacement(self):
-        self.seed()
-        self.mon.observe(ID,False,ORIGIN,True,101.1,source_stamp=100000)
-        self.mon.observe(ID,False,ORIGIN,True,101.2,source_stamp=90000)
-        self.assertTrue(self.mon.invalid.exists())
+        self.seed();old=self.mon.epoch
+        self.mon.observe(ID,ORIGIN,True,101.1,source_stamp=100000)
+        self.mon.observe(ID,ORIGIN,True,101.2,source_stamp=90000)
+        self.assertNotEqual(old,self.mon.epoch)
         new=("12345678-abcd-4444-9999-012345678902","new")
-        self.seed(ident=new)
-        self.mon.observe(new,False,(.8,0.,1.,0.),True,110.)
-        self.assertTrue(self.mon.invalid.exists())
+        self.seed(ident=new);old=self.mon.epoch
+        self.mon.observe(new,(.8,0.,1.,0.),True,110.)
+        self.assertNotEqual(old,self.mon.epoch)
 
     def test_pc2_publishes_the_limited_stick_not_the_requested_stick(self):
         l=RobotLink.__new__(RobotLink);l.source="fixture";l.preset_until=0.
@@ -201,7 +214,7 @@ class BootArena(unittest.TestCase):
         self.assertEqual(l.velocity(0.,0.),(0.,0.))
 
     def test_final_sdk_boundary_neutral_and_cancel_always_pass(self):
-        self.seed()
+        self.seed();self.confirm()
         l=RobotLink.__new__(RobotLink);l.source="fixture";l.arena=self.read
         l.profile_ok=True;l.wire_profile=self.link.wire_profile;l.preset_until=0.
         l.Velocity=lambda:NS(header=NS())
@@ -209,7 +222,7 @@ class BootArena(unittest.TestCase):
         l.mc=(101.,NS(motion_status=NS(player_state=NS(value=0))))
         l.node=Mock();l.pub=Mock();l.pre=Mock()
         for tic,x in ((101.,0.),(101.1,.05),(101.2,.1),(101.3,.15)):
-            l.odom=(tic,0.,0.,Q,(x,0.),0.);self.mon.observe(ID,False,(x,0.,1.,0.),False,tic)
+            l.odom=(tic,0.,0.,Q,(x,0.),0.);self.mon.observe(ID,(x,0.,1.,0.),False,tic)
             with patch("time.monotonic",return_value=tic+.01):l.velocity(.1,0.)
         with patch("time.monotonic",return_value=101.31): self.assertGreater(self.read.sample(l)[2],.45)
         self.assertEqual(l.pub.publish.call_count,4)

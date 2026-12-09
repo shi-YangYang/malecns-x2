@@ -63,7 +63,7 @@ const $=id=>document.getElementById(id);
 export function setupCockpit(post,onBusyChange){
   if(!$('camera'))return null;
   const arenaMap=setupArenaMap($('arenaMap'));
-  let state,online=false,available=false,instance,session,tab='gestures',faceEpoch=0,faceBusy=false;
+  let state,online=false,instance,session,tab='gestures',faceEpoch=0,faceBusy=false;
   let revealFace=()=>{};
   const faceClipMs=3000;
   let previewEpoch=0, motionBusy=false, clipTimer, previewTimer;
@@ -85,8 +85,12 @@ export function setupCockpit(post,onBusyChange){
     if(which!=='faces'&&!preview.hidden)closePreview();
   }
   $('gestureTab').onclick=()=>pick('gestures');$('faceTab').onclick=()=>pick('faces');
+  function faceLocked(){
+    return !online || motionBusy || faceBusy || state.face_busy || state.halted ||
+      (state.mode==='real' && (!state.session || !['ready','waiting'].includes(state.target_status) || state.wireless_connected===false));
+  }
   function syncKeys(){
-    for(const b of $('faceActions').children)b.disabled=!online||motionBusy||faceBusy||state.face_busy||(state.mode==='real'&&!available);
+    for(const b of $('faceActions').children)b.disabled=faceLocked();
   }
   function playPreview(item) {
     const ticket = ++previewEpoch, asset = '/static/faces/' + item.key;
@@ -118,7 +122,7 @@ export function setupCockpit(post,onBusyChange){
     pick('faces');revealFace(item.key);playPreview(item);
   }
   async function choose(item) {
-    if (faceBusy || motionBusy || state.face_busy || !online || (state.mode === 'real' && !available)) return;
+    if (faceLocked()) return;
     const ticket = ++faceEpoch;
     const real = state.mode === 'real';
     faceBusy = true; syncKeys(); onBusyChange();
@@ -149,7 +153,6 @@ export function setupCockpit(post,onBusyChange){
     const newSession=instance!==s.instance||session!==s.session;
     const changed=newSession||(!connected&&online);
     state=s;online=connected;
-    available=online&&!s.halted&&s.target_status==='ready'&&s.brain==='ready';
     if(changed){clearTimeout(clipTimer);++faceEpoch;faceBusy=false;message.dismiss('face');}
     if(newSession&&!preview.hidden)closePreview();
     const badge=$('readiness'), [tone, caption, detail]=connectionBadge(s, connected);

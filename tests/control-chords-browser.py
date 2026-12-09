@@ -17,16 +17,19 @@ until=base["until"]
 
 class OfflineDeck(LiveExhibit):
     def _load_brain(self): pass
+    def arena_frame(self,sid):
+        return {"session":sid,"pose":{"forward_m":0,"left_m":0,"yaw_deg":0,"ttl_ms":500}}
     def _monitor(self):
         while not self.closing.wait(.03):
             with self.cv:
                 self._expire_drive()
                 self._expire_face()
     def release_drive(self,rid,key,cause=None):
+        reply=super().release_drive(rid,key,cause)
         if rid==getattr(self,"delayed_up_id",None):
             self.up_entered.set()
-            self.up_ack.wait(1)
-        return super().release_drive(rid,key,cause)
+            self.up_ack.wait(2)
+        return reply
     def _await_feedback(self,rid,case,root,decoded):
         if not self.grip:
             self.gesture_ack.wait(5)
@@ -48,7 +51,7 @@ def check():
         app.simroot=Path(tmp)/"fixture";(app.simroot/"requests").mkdir(parents=True)
         app.proc=Mock();app.proc.poll.return_value=None
         app.brain=Mock(graph_hash="fixture");app.decoder=None;app.gesture_ack=Event()
-        app.state.update(brain="ready",sim="ready",session=uuid4().hex)
+        app.state.update(brain="ready",sim="ready",walking_mode="bounded",arena_tracking="calibrated",session=uuid4().hex)
         server=Server(0,app,agent_env="/nonexistent/fixture.env");Thread(target=server.serve_forever,daemon=True).start()
         try:
             with base["browser"]() as (cdp,js,reload):
@@ -79,6 +82,11 @@ def check():
                         raise
                 def idle():
                     until(lambda:not app.active and not app.change and js("!forward.hasAttribute('aria-disabled')"),"keys stayed locked")
+                # The displayed map snapshot can lag the executor's calibrated pose.
+                with app.cv: app._event("system",arena_tracking="uncalibrated")
+                until(lambda:js("forward.disabled"),"unregistered origin offered a press")
+                with app.cv: app._event("system",arena_tracking="waiting")
+                until(lambda:js("!forward.disabled"),"map refresh swallowed a fresh press")
                 touch("touchStart","forward");sent("forward")
                 touch("touchStart","forward","left");sent("forward_left")
                 assert js("document.querySelectorAll('#baseActions [data-held]').length===2 && backward.getAttribute('aria-disabled')==='true' && right.getAttribute('aria-disabled')==='true'")
@@ -103,6 +111,7 @@ def check():
                 touch("touchEnd")
                 assert app.up_entered.wait(.5) and js("window.faceEnabledAtLift")
                 assert not app.state["face_busy"]
+                time.sleep(.82)  # Above the old global 750 ms release cutoff.
                 app.up_ack.set()
                 print("release → face: clickable on UP; the following click does not overtake the release request")
                 until(lambda:js("!facePreview.hidden && !forward.hasAttribute('aria-disabled')"),"face blocked pad")
@@ -119,6 +128,9 @@ def check():
                 app.gesture_ack.set();sent("forward")
                 touch("touchEnd");idle()
                 print("gesture → direction: press during gesture dispatch; direction delivered without waiting for playback")
+                with app.cv: app._event("system",mode="real",target_status="waiting",wireless_connected=True)
+                until(lambda:js("forward.disabled && !faceActions.firstElementChild.disabled"),"head screen coupled to leg readiness")
+                print("Connected head screen available while leg controls are not ready")
         finally:
             app.closing.set();server.shutdown();server.server_close();app.monitor.join(1);app.journal.close()
 

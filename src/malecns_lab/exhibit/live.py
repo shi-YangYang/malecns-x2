@@ -95,7 +95,7 @@ class LiveExhibit:
         self.calibrating = False
         self.walk_ticket = self.walk_stamp = None
         self.open_grips = deque(maxlen=8)
-        self.state.update(walking_mode="open" if mode=="dev" or self.pc2_client else "bounded",walking_revision=0)
+        self.state.update(arena_tracking="waiting",walking_mode="open" if mode=="dev" or self.pc2_client else "bounded",walking_revision=0)
         self.agent_drive = None
         self.spoken_round = None
         self.agent_turns = deque(maxlen=512)  # Only opaque IDs; never retain visitor text.
@@ -377,6 +377,11 @@ class LiveExhibit:
                              self._suggestion_key(item["cue"])!=self.suggestion_source):
                     self._forget_suggestion()
                 proc,root=self.proc,self.simroot
+                tracking=self.arena_frame(self.state["session"])
+                status="calibrated" if tracking["pose"] else "uncalibrated" if tracking.get("needs_center") else "waiting"
+                if status!=self.state["arena_tracking"]:
+                    self.state["arena_tracking"]=status
+                    self._event("system",arena_tracking=status)
                 if proc is None: continue
                 if proc.poll() is not None:
                     self._note_reaped(root, proc.returncode)
@@ -520,10 +525,10 @@ class LiveExhibit:
                 raise Unavailable("上次按压已结束，请重新按键")
             if replacement and self.issued_change and link.get("next_only"):
                 self.seen[rid]=cue
-                self.change=DirectionChange(last[0],rid,cue,Grip(key,now+LEASE_SECONDS),*last[2:5],now+SWITCH_WINDOW)
+                self.change=DirectionChange(last[0],rid,cue,Grip(key,now+LEASE_SECONDS,panel=True),*last[2:5],now+SWITCH_WINDOW)
                 self.unstarted_key=None
                 return True
-            return self.submit(cue,rid,grip=key)
+            return self.submit(cue,rid,grip=key,panel=True)
         if replacement and self.grip and parent==self.active:
             old=self.active,self.grip.key
         if (not self.grip or old!=(self.active,self.grip.key) or rid==self.active or self.change or (self.issued_change and not replacement)
@@ -534,7 +539,7 @@ class LiveExhibit:
         if self.grip.ended is None: self._end_drive("release",input_cause="direction_change")
         self.unstarted_key=None
         self.seen[rid]=cue
-        self.change=DirectionChange(self.active,rid,cue,Grip(key,now+LEASE_SECONDS),self.state["session"],
+        self.change=DirectionChange(self.active,rid,cue,Grip(key,now+LEASE_SECONDS,panel=True),self.state["session"],
                                     self.press_generation,self.press_pc2,now+SWITCH_WINDOW)
         return True
 
@@ -600,7 +605,9 @@ class LiveExhibit:
             if not session or session!=self.state["session"]: raise Unavailable("连接已更新，请重新点选动作")
             version=self.state.get("walking_revision",0)
             def permit_press():
-                if cue not in DIRECTIONS or self.state.get("walking_mode")!="open": return
+                if cue not in DIRECTIONS: return
+                if previous is not None: self._require_center(session)
+                if self.state.get("walking_mode")!="open": return
                 # Startup is a panel policy; a later explicit unlock is per panel.
                 if self.walk_ticket is not None and walk_ticket!=self.walk_ticket:
                     raise Unavailable("请先在本控制页解锁临时设置")
@@ -632,9 +639,9 @@ class LiveExhibit:
                     raise Unavailable("执行端暂不可用")
             if self.state.get("walking_revision",0)!=version: raise Unavailable(center.EXPIRED)
             permit_press()
-            return self.submit(cue,rid,**kwargs)
+            return self.submit(cue,rid,panel=True,**kwargs)
 
-    def submit(self,cue,rid,*,grip=None,origin=None):
+    def submit(self,cue,rid,*,grip=None,origin=None,panel=False):
         if cue not in ACTIONS or not re.fullmatch("[a-f0-9]{32}",rid): raise ValueError("无效的互动请求")
         if ((cue in DIRECTIONS) != (grip is not None)
                 or grip is not None and (not isinstance(grip,str) or not re.fullmatch("[a-f0-9]{32}",grip))):
@@ -653,7 +660,9 @@ class LiveExhibit:
                 raise Unavailable("不在展台动作目录")
             if self.mode=="real" and cue in PRESETS and not self._robot_status(link)[2]:
                 raise Unavailable("机器人尚未准备好播放肢体动作")
-            self._start_round(cue,rid,Grip(grip,time.monotonic()+LEASE_SECONDS) if grip is not None else None,link)
+            if cue in DIRECTIONS or cue in PRESETS:
+                self._require_center(self.state["session"])
+            self._start_round(cue,rid,Grip(grip,time.monotonic()+LEASE_SECONDS,panel=panel) if grip is not None else None,link)
             return True
 
     def _start_round(self,cue,rid,grip,link):
@@ -738,6 +747,7 @@ class LiveExhibit:
                     if self.agent_drive.prepare_required: decision["agent_prepare"] = True
                 if self.grip:
                     decision["control"]="hold"
+                    if self.mode=="real" and self.grip.panel: decision["panel_hold"]=True
                     if (self.state.get("walking_mode")=="open" and rid in self.open_grips and
                             not self.agent_drive and not decision.get("autonomous") and
                             self.walk_stamp==self._walking_stamp(link)):
@@ -959,14 +969,14 @@ class LiveExhibit:
                 self._finish(rid,"released","已观测到本次移动，方向输入已结束。",end=end,
                              measured=True,forward_m=f,yaw_deg=angle,stopped=False);return
             self._finish(rid,"released","方向输入已结束。",end=end,stopped=False);return
-        if (done["exit_code"]!=0 or body["failure"] or end not in ("release","expired",HEADING_GUARD,stall_reason(key))
+        if (done["exit_code"]!=0 or body["failure"] or end not in ("release","expired","gait_transition_rejected",HEADING_GUARD,stall_reason(key))
                 or body.get("request_id")!=rid or (body["sent_motion"] and not body["final_stop"])):
             raise RuntimeError("仿真未确认收步："+str(body["failure"] or "缺少停稳反馈"))
         if end==HEADING_GUARD and (key not in ("forward","backward") or done.get("started") is not True
                 or body["sent_motion"] is not True or body["final_stop"] is not True
                 or not heading_tripped(body.get("trip_yaw_rad"))):
             raise RuntimeError("本次偏航保护缺少有效的里程计证据")
-        if end in (TURN_STALLED,LINEAR_STALLED) and (not done.get("started") or not body["sent_motion"]):
+        if end in (TURN_STALLED,LINEAR_STALLED,"gait_transition_rejected") and (not done.get("started") or not body["sent_motion"]):
             raise RuntimeError("缺少本次方向收步的运动记录")
         if not body["sent_motion"]:
             if getattr(self,"free_round",None)==rid:
@@ -978,6 +988,8 @@ class LiveExhibit:
         f,side,yaw=row["forward_m"],row["lateral_m"],math.degrees(row["yaw_rad"])
         if not all(math.isfinite(x) for x in (f,side,yaw)): raise RuntimeError("无效的里程计反馈")
         metrics=dict(end=end,stopped=True,forward_m=f,lateral_m=side,yaw_deg=yaw)
+        if end=="gait_transition_rejected":
+            self._finish(rid,"stopped","运控未接受本次步态切换，仿真已停稳。",**metrics);return
         if end=="release" and auto_right(key,getattr(self,"free_round",None)==rid):
             phase,metrics["end"],msg=right_turn_result(yaw)
             self._finish(rid,phase,msg,**metrics);return
@@ -1134,8 +1146,6 @@ class LiveExhibit:
             raise Unavailable("连接已更新，表情没有发送。请等控制页就绪。")
         if (self.active and not self._released_input()) or self.change or self.state.get("face_busy"):
             raise Unavailable("当前互动尚未结束，请稍后再试。")
-        if self.mode=="real" and not self._available():
-            raise Unavailable("机器人尚未就绪，表情没有发送。")
         # Reserve before the network call. Keep the gate through playback,
         # including when a delivered command may have lost its acknowledgment.
         self.face_until=math.inf
@@ -1177,21 +1187,25 @@ class LiveExhibit:
         if notify:
             self._event("system",walking_mode="bounded",walking_revision=self.state["walking_revision"])
 
+    def _require_center(self, session):
+        if not self.arena_frame(session)["pose"]:
+            raise Unavailable(center.NEEDS_CENTER)
+
     def set_walking_mode(self, session, version, mode, *, notify=True):
         with self.cv:
             if (not session or session!=self.state["session"] or type(version) is not int or
                     version!=self.state.get("walking_revision",0)):
                 raise Unavailable(center.EXPIRED)
             if mode not in ("open","bounded"): raise ValueError("无效行走模式")
-            if self.calibrating or self.active or self.change or self.state.get("face_busy"):
+            if self.calibrating or self.active or self.change:
                 raise Unavailable("请等待当前互动结束")
+            self._require_center(session)
             if mode=="bounded":
                 self._restore_boundary()
                 return {"walking_mode":"bounded"}
             link=self._robot_frame() if self.mode=="real" else {}
-            if (self.state.get("walking_mode")=="open" or not self._available(link) or self.state["halted"]
-                    or not self._free_body_idle(link) or not self.arena_frame(session).get("pose")):
-                raise Unavailable("需先连接、确认场地定位与机身空闲")
+            if self.state.get("walking_mode")=="open" or not self._available(link) or self.state["halted"]:
+                raise Unavailable("执行端暂不可用")
             if self.mode=="real" and link.get("manual_open_walk") is not True:
                 raise Unavailable("接收器不支持自由行走")
             self._forget_suggestion()
@@ -1218,13 +1232,14 @@ class LiveExhibit:
                 if self.mode == "dev":
                     frame = load(self.simroot / "arena-view.json")
                     now = time.time()
-                    if frame.get("session") != session or not to_wire(frame.get("arena"), now):
+                    if (frame.get("session") != session or frame.get("calibration_version") != 2 or
+                            not 0 < (frame.get("raw_until") or 0)-now <= .451):
                         raise Unavailable(center.NOT_READY)
                     if not sim_idle(frame, session, now):
                         raise Unavailable(center.NOT_IDLE)
                     center.save_center(self.simroot / "arena-center.json", session, frame["boot_origin"], frame["raw_pose"])
                 else:
-                    if not self.pc2_client or not link.get("center_frame") or link.get("next_only"):
+                    if not self.pc2_client or not isinstance(link.get("center_frame"), list) or len(link["center_frame"])!=3 or link.get("next_only"):
                         raise Unavailable(center.NOT_READY)
                     if not self._free_body_idle(link):
                         raise Unavailable(center.NOT_IDLE)
@@ -1263,22 +1278,28 @@ class LiveExhibit:
     def arena_frame(self, sid):
         # A read cannot start a session, extend its idle life, or renew an input.
         with self.cv:
-            pose = None
+            pose, needs_center = None, False
             if (sid and sid == self.state["session"] and self.simroot and self.proc
                     and self.proc.poll() is None and not self.closing.is_set()
                     and not (self.simroot/"shutdown").exists()):
                 if self.mode == "real":
-                    pose = to_wire(self._robot_report().get("arena"), time.monotonic())
+                    report = self._robot_report()
+                    ref = report.get("center_frame")
+                    if isinstance(ref,list) and len(ref)==3:
+                        pose = to_wire(report.get("arena"), time.monotonic())
+                        needs_center = report.get("needs_center") is True
                 else:
                     # The simulator may run in a Linux VM on Mac. Its monotonic clock
                     # is not the host's: a short UTC deadline fails closed on skew.
                     try:
                         view = load(self.simroot/"arena-view.json")
-                        if view["session"] == sid:
-                            pose = to_wire(view["arena"], time.time())
+                        if view["session"] == sid and view.get("calibration_version") == 2:
+                            now = time.time()
+                            pose = to_wire(view["arena"], now)
+                            needs_center = not pose and 0 < (view.get("raw_until") or 0)-now <= .451
                     except (OSError, KeyError, ValueError, TypeError):
                         pass
-            return {"session": self.state["session"], "pose": pose}
+            return {"session": self.state["session"], "pose": pose, "needs_center": bool(needs_center)}
 
     def camera(self):
         with self.cv:

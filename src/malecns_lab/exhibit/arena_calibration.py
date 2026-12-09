@@ -1,36 +1,38 @@
-"""Explicit operator translation of a verified coordinate frame; never a new odometry source."""
+"""An operator defines both axes. Raw odometry (even a valid boot pose) is not a calibration."""
 import json
 import os
 from pathlib import Path
 import tempfile
 from uuid import UUID
 
-from .arena import ArenaBlocked, checked_pose
+from .arena import ArenaBlocked, POSE_AGE, checked_pose
 
 NOT_IDLE = "请先将机器人放在场地中心并保持静止"
 NOT_READY = "当前连接没有可标定的活动区定位"
+NEEDS_CENTER = "请先在设置中标定场地中心和正前方"
 EXPIRED = "连接或模式已更新，请重新进入设置"
 UNKNOWN = "未收到标定回执，请查看小地图后再操作"
 
 
-def effective_origin(path, identity, boot):
-    boot = checked_pose(boot)
+def reference(value):
+    # On PC2 this is a continuous odometry epoch. In simulation it is the verified reset seed.
+    return UUID(value).hex if isinstance(value, str) else list(checked_pose(value))
+
+
+def effective_origin(path, identity, frame):
     try:
         row = json.loads(path.read_bytes())
-        xy = row["xy"]
-        if row["identity"] != identity or row["boot"] != list(boot) or len(xy) != 2:
-            raise ValueError("frame mismatch")
-        return checked_pose((*xy, *boot[2:]))
+        if row.get("schema") != 2 or row["identity"] != identity or row["frame"] != reference(frame):
+            raise ArenaBlocked(NEEDS_CENTER)
+        return checked_pose(row["origin"])
     except FileNotFoundError:
-        return boot
-    except (OSError, ValueError, TypeError, KeyError) as exc:
-        raise ArenaBlocked(NOT_READY) from exc
+        raise ArenaBlocked(NEEDS_CENTER) from None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise ArenaBlocked(NEEDS_CENTER) from exc
 
 
-def save_center(path, identity, boot, pose):
-    boot, pose = checked_pose(boot), checked_pose(pose)
-    effective_origin(path, identity, boot)  # A damaged or replaced frame is not permission to rebase.
-    row = dict(identity=identity, boot=boot, xy=pose[:2])
+def save_center(path, identity, frame, pose):
+    row = dict(schema=2, identity=identity, frame=reference(frame), origin=checked_pose(pose))
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as out:
         tmp = Path(out.name)
         try:
@@ -46,18 +48,25 @@ def board_path(state, identity):
     boot, writer = identity
     if str(UUID(boot)) != boot or not isinstance(writer, str) or not writer:
         raise ArenaBlocked(NOT_READY)
-    return state / "arena-origins" / (boot + ".center.json")
+    return state / "arena-origins" / (boot + ".field-center.json")
 
 
-def board_center(state, identity, now):
-    from .arena import POSE_AGE
+def raw_frame(state, identity, now, max_age=POSE_AGE):
     from .arena_store import run_directory
     from .boot_identity import private_json
     frame = private_json(run_directory(state) / "live.json")
-    path = board_path(state, identity)
-    if (frame["identity"] != identity or not 0 <= now - frame["t"] <= POSE_AGE
-            or path.with_suffix("").with_suffix(".blocked").exists()):
+    if (frame["identity"] != list(identity) or not 0 <= now-frame["t"] <= max_age
+            or UUID(frame["epoch"]).hex != frame["epoch"]):
         raise ArenaBlocked(NOT_READY)
+    return frame
+
+
+def board_center(state, expected, now):
+    boot, writer, epoch = expected
+    identity = [boot, writer]
+    frame = raw_frame(state, identity, now)
+    if epoch != frame["epoch"]:
+        raise ArenaBlocked(EXPIRED)
     if frame.get("still") is not True:
         raise ArenaBlocked(NOT_IDLE)
-    save_center(path, identity, frame["origin"], frame["pose"])
+    save_center(board_path(state, identity), identity, epoch, frame["pose"])

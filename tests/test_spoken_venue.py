@@ -60,7 +60,7 @@ class VenueSpeech(unittest.TestCase):
             t=threading.Thread(target=receiver);t.start()
             try:yield host
             finally:host.close();t.join(2)
-        app=Mock(mode='real',media=NS(connection=connection))
+        app=Mock(mode='real',speech_language='zh',media=NS(connection=connection))
         app.audio_session.return_value=None  # Display chat alone, no movement/control session.
         app.snapshot.return_value={'mode':'real','seq':1,'session':'a'*32,'catalog':[],'current':None}
         answer='我是点点，很高兴见到你。'

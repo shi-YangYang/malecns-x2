@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from .agent_policy import choose
-from .world_tools import DESCRIPTIONS
+from .world_tools import DESCRIPTIONS, read_schema, valid_args
 from .face_catalog import FACE_EN, FACES, LIBRARY
 
 REGION_NAMES = {"left": ("左视叶", "left optic lobe"), "right": ("右视叶", "right optic lobe"),
@@ -57,16 +57,16 @@ def schemas(state, *, read_only=False):
     if actions and not read_only:
         specs.append(("request_motion", "选择一次已开放的动作。前后走固定短程，左右各约转 90°；不接受自定义距离、角度或速度。确认由展台按来源处理。"+json.dumps(actions,ensure_ascii=False),
                       "cue", {"type":"string","enum":list(actions)}))
-    specs.extend((name,desc,None,None) for name,desc in DESCRIPTIONS.items())
     return [{"type":"function","function":{"name":n,"description":d,"parameters":{"type":"object",
-             "properties":{arg:rule} if arg else {},"required":[arg] if arg else [],"additionalProperties":False}}} for n,d,arg,rule in specs]
+             "properties":{arg:rule} if arg else {},"required":[arg] if arg else [],"additionalProperties":False}}} for n,d,arg,rule in specs] + [read_schema(name) for name in DESCRIPTIONS]
 
 
 def valid_call(name, args, tools):
     for spec in tools:
         f=spec["function"]; p=f["parameters"]["properties"]
-        if f["name"] != name or type(args) is not dict or args.keys()!=p.keys(): continue
-        if not p: return name in DESCRIPTIONS
+        if f["name"] != name or type(args) is not dict: continue
+        if name in DESCRIPTIONS: return valid_args(name,args)
+        if args.keys()!=p.keys(): return False
         key,rule=next(iter(p.items())); value=args[key]
         if not isinstance(value,str) or not 0<len(value)<=64: return False
         if "enum" in rule: return value in rule["enum"]

@@ -41,7 +41,7 @@ class WalkingMode(TestCase):
         app=LiveExhibit.__new__(LiveExhibit);app.mode="dev";app.cv=Condition()
         app.state=dict(session="session",halted=False,walking_revision=0,walking_mode="bounded")
         app.active=app.change=None;app.calibrating=False;app.open_grips=deque(maxlen=8);app.walk_ticket=None
-        app._available=lambda _: True;app._free_body_idle=lambda _: True;app.arena_frame=lambda _:{"pose":{"ttl_ms":500}}
+        app._available=lambda _: True;app._free_body_idle=Mock(return_value=False);app.arena_frame=lambda _:{"pose":{"ttl_ms":500}}
         app._event=Mock();app.submit=Mock(return_value=True)
         free=NS(lock=app.cv,mode="manual",rev="rev")
         server=NS(app=app,autonomy=free,mode_pin="3857")
@@ -53,17 +53,34 @@ class WalkingMode(TestCase):
             with self.assertRaises(ValueError):control.walking_mode(server,invalid)
         app.active="already-moving"
         with self.assertRaises(Unavailable):control.walking_mode(server,req)
-        app.active=None
+        app.active=None;app.state["face_busy"]=True
         code,reply=control.walking_mode(server,req);self.assertEqual(code,200)
+        app._free_body_idle.assert_not_called()
         ticket=reply["walk_ticket"];self.assertNotIn(ticket,str(app.state));app.submit.assert_not_called()
         for key in (None,"wrong"):
             with self.assertRaises(Unavailable):
                 app.submit_from_panel("session","left","a"*32,grip="b"*32,walk_ticket=key)
         app.submit_from_panel("session","left","c"*32,grip="d"*32,walk_ticket=ticket)
+        self.assertTrue(app.submit.call_args.kwargs["panel"])
         self.assertEqual(list(app.open_grips),["c"*32])
         with self.assertRaises(Unavailable):control.walking_mode(server,req)
         control.walking_mode(server,dict(req,walking_revision=1,mode="bounded"))
         self.assertIsNone(app.walk_ticket);self.assertFalse(app.open_grips)
+
+    def test_both_manual_modes_require_this_boot_center_even_for_first_press(self):
+        app=LiveExhibit.__new__(LiveExhibit);app.mode="dev";app.cv=Condition()
+        app.state=dict(session="s",halted=False,walking_revision=0,walking_mode="open",face_busy=False)
+        app.active=app.change=None;app.calibrating=False;app.seen={};app.walk_ticket=None
+        app.walk_stamp=app._walking_stamp({});app.open_grips=deque(maxlen=8)
+        app.arena_frame=lambda _:{"pose":None};app._available=lambda _:True
+        app.environment="development";app._start_round=Mock()
+        for mode in ("open","bounded"):
+            app.state["walking_mode"]=mode
+            with self.assertRaisesRegex(Unavailable,"标定"):
+                app.set_walking_mode("s",0,"open" if mode=="bounded" else "bounded")
+            with self.assertRaisesRegex(Unavailable,"标定"):
+                app.submit_from_panel("s","forward","a"*32,grip="b"*32)
+        app._start_round.assert_not_called()
 
     def test_current_peer_only_and_legacy_receiver(self):
         app=LiveExhibit.__new__(LiveExhibit);app.mode="real"
@@ -103,3 +120,29 @@ class WalkingMode(TestCase):
                     with self.assertRaises(ValueError):board.apply(dict(packet,autonomous=True),issued)
                     board.apply(packet,issued)
                     self.assertIs(load(boardroot/"requests"/rid/"decision.json")["manual_open_walk"],True)
+
+
+    def test_panel_hold_is_negotiated_without_granting_open_walk(self):
+        for capable in (False,True):
+            with self.subTest(capable=capable), TemporaryDirectory() as td:
+                sid,peer,rid=[uuid4().hex for _ in range(3)]
+                local=Path(td)/("robot-"+sid); remote=Path(td)/("robot-"+peer)
+                for root in (local,remote): (root/"requests").mkdir(parents=True)
+                reg=dict(mode="interactive",target="real",environment="production",transport="pc2-client",
+                         session_id=sid,run_id=local.name,simulation_only=False,graph_sha256=GRAPH)
+                atomic(local/"bridge_registration.json",reg)
+                atomic(remote/"link.json",dict(mode="real",session=peer,t=time.monotonic(),ready=True,reason=None,
+                      handset_generation=1,panel_turn_handoff=capable))
+                case=package(local,reg,rid,"left",peer,1)
+                atomic(case/"decision.json",dict(load(case/"decision.json"),panel_hold=True))
+                board=BoardRounds(remote,GRAPH); host=HostRounds(local)
+                issued=time.monotonic()
+                packet=host.step(dict(protocol=PROTOCOL,session=peer,nonce=uuid4().hex,**board.snapshot()))
+                for key in ("protocol","session","nonce"):packet.pop(key)
+                self.assertEqual("panel_hold" in packet,capable)
+                if capable:
+                    with self.assertRaises(ValueError):board.apply(dict(packet,autonomous=True),issued)
+                board.apply(packet,issued)
+                received=load(remote/"requests"/rid/"decision.json")
+                self.assertEqual("panel_hold" in received,capable)
+                self.assertNotIn("manual_open_walk",received)

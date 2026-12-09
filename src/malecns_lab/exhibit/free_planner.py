@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from .agent_provider import complete, ProviderError
 from .agent_policy import blocked, needs_staff
-from .world_tools import DESCRIPTIONS, WEATHER, NEWS
+from .world_tools import DESCRIPTIONS, read_schema, valid_args
 
 PROMPT = Path(__file__).with_name("prompts") / "free.zh-CN.txt"
 WAIT_SECONDS = (3, 8)
@@ -37,8 +37,7 @@ SPECS = {
     "expression": ("face", "停稳时只播放一个已登记头屏表情；等待播放结束再作下一次选择。"),
     "speak": ("style", "用本段事实线索说一句原创台词：explain 讲一个发现，wonder 提一个问题，analogy 打一个比方。只选择说法，不写台词。"),
     "narrate": ("text", "说一句以所给事实为依据的台词（最多160字符）。没有运动或读取传感器的能力。"),
-    WEATHER: (None, DESCRIPTIONS[WEATHER]+"查完再决定是否播报。"),
-    NEWS: (None, DESCRIPTIONS[NEWS]+"查完再决定是否播报。"),
+    **{name:(None, desc+"查完再决定是否播报。") for name,desc in DESCRIPTIONS.items()},
     "share": (None, "只播报本轮刚核实的带时间、来源的数据。不修改数字或标题，不动机身。"),
     "wait": ("seconds", "给刚发生的事留一个短暂停顿。不是等待设备回执，也不移动或开麦。"),
 }
@@ -47,6 +46,9 @@ SPECS = {
 def schemas(choices):
     result = []
     for name, values in choices.items():
+        if name in DESCRIPTIONS:
+            result.append(read_schema(name,autonomous=True))
+            continue
         arg, desc = SPECS[name]
         if name == "wait":
             props = {arg:{"type":"integer","minimum":WAIT_SECONDS[0],"maximum":WAIT_SECONDS[1],"description":"整数秒，3 至 8"}}
@@ -63,6 +65,9 @@ def decision(call, choices):
     if not isinstance(call, dict) or not isinstance(call.get("name"), str) or call["name"] not in choices:
         raise InvalidChoice("tool_not_offered")
     name, args = call["name"], call.get("args")
+    if name in DESCRIPTIONS:
+        if not valid_args(name,args,autonomous=True): raise InvalidChoice("argument_fields")
+        return name,args or None
     key = SPECS[name][0]
     expected = {key} if key else set()
     if type(args) is not dict or set(args) != expected:

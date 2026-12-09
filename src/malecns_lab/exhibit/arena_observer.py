@@ -27,7 +27,7 @@ def observe_boot(state):
             nonlocal reported
             before=feedback.stamps.get(ODOM)
             feedback._odom(msg)
-            if not feedback.profile_ok: return
+            if not feedback.profile_ok: monitor.unavailable(); return
             if before and stamp_ns(msg)<before:
                 monitor.discontinuity(profile.arena_identity);return
             if feedback.stamps.get(ODOM)==before:
@@ -39,10 +39,10 @@ def observe_boot(state):
             try: pose=(*xy,*chest_forward_xy(q))
             except ArenaBlocked:
                 monitor.unavailable(); return
-            monitor.observe(profile.arena_identity,profile.arena_startup,pose,feedback.stationary(),tic,source_stamp=stamp_ns(msg))
-            status=(monitor.key,monitor.fault or ("活动区就绪：前后各 2 米，左右各 3 米" if monitor.anchor else "正在记录开机原点"))
+            monitor.observe(profile.arena_identity,pose,feedback.stationary(),tic,source_stamp=stamp_ns(msg))
+            status=(monitor.key, monitor.epoch)
             if status!=reported:
-                print(status[1],flush=True)
+                print("已核验里程计；场地中心以管理员标定为准",flush=True)
                 reported=status
         qos=QoSProfile(depth=1,reliability=ReliabilityPolicy.BEST_EFFORT,durability=DurabilityPolicy.VOLATILE)
         node.create_subscription(Odometry,ODOM,sample,qos)

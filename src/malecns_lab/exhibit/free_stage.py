@@ -38,14 +38,18 @@ class FreeStage:
     def view(self):
         a = self.app
         with a.cv:
-            link = a._robot_frame() if a.mode == "real" else {}
+            real = a.mode == "real"
+            report = a._robot_report() if real else {}
+            link = a._motion_frame(report) if real else {}
+            observed = report.get("owner_observed", True) is True
+            # A fresh paired transport is independent of permission to dispatch.
             sid = a.state["session"]
-            stamp = (sid, link.get("handset_generation"), link.get("pc2_session"))
+            stamp = (sid, report.get("handset_generation") if observed else None, report.get("pc2_session"))
             pose = a.arena_frame(sid)["pose"]
-            live = bool(sid and not a.state["halted"] and not a.closing.is_set() and a.proc and a.proc.poll() is None
+            live = bool(sid and not a.closing.is_set() and a.proc and a.proc.poll() is None
                         and a.simroot and not (a.simroot/"shutdown").exists() and
-                        (bool(link and (link["ready"] or a.active)) if a.mode == "real" else a.state["sim"] == "ready"))
-            quiet = bool(live and a._available(link) and not (a.active or a.change or a.state.get("face_busy"))
+                        (bool(report) if real else a.state["sim"] in ("ready", "waiting")))
+            quiet = bool(live and not a.state["halted"] and observed and a._available(link) and not (a.active or a.change or a.state.get("face_busy"))
                          and a._free_body_idle(link))
             cur = a.state.get("current") or {}
             result = cur.get("result") or {}
@@ -55,7 +59,7 @@ class FreeStage:
                 for key in ("end","stopped","measured","forward_m","yaw_deg","operation_exit"):
                     if result.get(key) is not None: receipt[key] = result[key]
             allowed = {r["key"] for r in a.state["catalog"]}
-            return dict(stamp=stamp, live=live, pose=pose, idle=quiet, phase=cur.get("phase"),body_result=receipt,
+            return dict(stamp=stamp, live=live, owner_observed=observed, pose=pose, idle=quiet, phase=cur.get("phase"),body_result=receipt,
                         moves=sorted(k for k in DIRECTIONS & allowed if in_room(pose,k)),
                         gestures={k:r["label"] for k,r in PRESETS.items() if k in allowed and in_room(pose,k)
                                   and (a.mode!="real" or link.get("presets_ready") is True)}, faces=FACES)
@@ -64,7 +68,8 @@ class FreeStage:
         a = self.app
         with a.cv:
             v = self.view()
-            if not (v["idle"] and stamp == v["stamp"] and in_room(v["pose"],key)
+            if not (v["idle"] and stamp == v["stamp"]
+                    and (name == "expression" or in_room(v["pose"],key))
                     and key in v[{"move":"moves","gesture":"gestures","expression":"faces"}[name]]
                     and a._suggestion_key(key) == stamp):
                 raise Unavailable("场地或执行端状态已变，未执行")
@@ -75,19 +80,19 @@ class FreeStage:
         a._play_agent_face(key, stamp[0])
         return None
 
-    def touch_gate(self, stamp, owner, block):
-        a = self.app
-        return a.mode != "real" or a.media.request(stamp[0],"touch_gate",owner=owner,block=block) is True
-
-    def revoke(self, reason=None):
+    def stop_body(self, reason=None):
         a = self.app
         with a.cv:
             if a.active and a.active == getattr(a, "free_round", None):
                 cur = a.state.get("current") or {}
-                if cur.get("id")==a.active and reason in ("manual","reclaimed"):
+                if cur.get("id")==a.active and reason in ("manual","authority_lost"):
                     cur["operation_exit"] = reason
                 if a.grip: a._end_drive("expired")
                 a.stop_flag.set()
                 if a.case: (a.case/a.stop_marker).touch()
                 a.cv.notify_all()
-            a._forget_suggestion()
+
+    def revoke(self, reason=None):
+        with self.app.cv:
+            self.stop_body(reason)
+            self.app._forget_suggestion()

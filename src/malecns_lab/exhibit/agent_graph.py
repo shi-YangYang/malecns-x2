@@ -96,8 +96,8 @@ class GuideGraph:
         # Tool outputs are receipts and registered IDs; no arbitrary output becomes a command.
         if name in WORLD_READS:
             if DENIAL.search(c["q"]): return self._reject(c)
-            item = self.guide.world.lookup(name,lang)
-            return done(item,**({"source":item["url"]} if item["available"] else {}))
+            item = self.guide.world.lookup(name,lang,**args)
+            return done(item,**({"source":item["url"]} if item.get("url") and item["available"] else {}))
         if name=="find_neurons":
             found,n=find_cells(value)
             if n==1 and not re.search(r"查找|找找|搜索|\bfind |\bsearch ",c["q"]):

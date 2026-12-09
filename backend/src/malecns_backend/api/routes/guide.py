@@ -50,7 +50,7 @@ def follow(server, body, *, emit=None):
 
 def chat(server, body, *, emit=None, transient=False, voice_ticket=None, spoken=None, admitted_read_only=None, restrict_body=False):
     guard = getattr(server, "autonomy", None)
-    admission = (guard.admission(internal=True, visitor=True, priority=True, body_effect=not restrict_body)
+    admission = (guard.admission(internal=True, visitor=True, priority=True)
                  if guard and admitted_read_only is None else nullcontext(admitted_read_only))
     with admission as read_only:
         return _visitor_chat(server, body, emit=emit, transient=transient, voice_ticket=voice_ticket,

@@ -5,7 +5,7 @@ import unittest
 
 from malecns_lab.exhibit.joystick import DriveStick, HeldStick
 from malecns_lab.exhibit.pivot import HeldPivot
-from scripts.sim_base import held_sim_target
+from scripts.sim_base import EndGrip, held_sim_target
 
 
 def status(linear=(-1., .8), angular=(-1., 1.), mode=1):
@@ -63,6 +63,18 @@ class StickLimits(unittest.TestCase):
                     for a,b in zip(cmd,axis.vector(expected)):self.assertAlmostEqual(a,b)
                 core._active_reason=lambda now:"ownership_lost"
                 with self.assertRaises(RuntimeError):held_sim_target(core,s,(t,m),t,2.,2.)
+
+    def test_native_gait_refusal_only_ends_an_owned_healthy_input(self):
+        core=NS(state="FORWARD",mc=NS(mode="STAND_DEFAULT",action_status=200),odom=NS(received=1.))
+        for reason,ready,expected in (
+                ("startup_transition_timeout",None,EndGrip), ("mc_not_ready","mc_not_ready",EndGrip),
+                ("startup_transition_timeout","ownership_lost",RuntimeError),
+                ("startup_transition_timeout","odom_unavailable",RuntimeError),
+                ("mc_not_ready","not_upright",RuntimeError), ("intent_expired",None,RuntimeError)):
+            core._active_reason=lambda now:reason
+            core.ready_reason=lambda now:ready
+            with self.subTest(reason=reason,ready=ready), self.assertRaises(expected):
+                held_sim_target(core,None,(1.,status()),1.,0.,0.)
 
     def test_arc_axes_have_independent_bounds_and_a_stall_ends_both(self):
         for v,sv in (("forward",1),("backward",-1)):

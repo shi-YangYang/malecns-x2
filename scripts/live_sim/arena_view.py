@@ -12,7 +12,7 @@ def observe(root):
     sys.path.insert(0, "/")
     from exhibit.arena import ArenaBlocked, sim_pose
     from exhibit.arena_calibration import effective_origin
-    from exhibit.arena_view import BODY_TTL, SimulationSamples
+    from exhibit.arena_view import BODY_TTL, SimulationSamples, observation
     import rclpy
     from aimdk_msgs.msg import McCommonState
     from nav_msgs.msg import Odometry
@@ -49,21 +49,24 @@ def observe(root):
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
         quat = (q.x, q.y, q.z, q.w)
-        raw = None
-        try:
-            samples.origin = effective_origin(root/"arena-center.json", sid, boot)
-            pose = samples.measure(stamp, (p.x, p.y), quat, now, wall)
-            if pose: raw = sim_pose((p.x, p.y), quat)
-        except ArenaBlocked:
-            pose = None
+        # The reset seed identifies this simulation, not the visitor's field.
+        measured = samples.measure(stamp, (p.x, p.y), quat, now, wall)
+        raw = sim_pose((p.x, p.y), quat) if measured else None
+        pose = None
+        if raw is not None:
+            try:
+                center = effective_origin(root/"arena-center.json", sid, boot)
+                pose = observation(center, raw, wall)
+            except ArenaBlocked: pass
         twist = msg.twist.twist
         quiet = math.hypot(twist.linear.x, twist.linear.y) < .035 and abs(twist.angular.z) < .055
-        if pose and quiet and player and player[1] and 0 <= now-player[0] < .2:
+        if raw and quiet and player and player[1] and 0 <= now-player[0] < .2:
             if quiet_since is None: quiet_since=now
         else:
             quiet_since=None
         until = wall+BODY_TTL-(now-player[0]) if quiet_since is not None and now-quiet_since>=.5 else None
-        atomic(path, {"session": sid, "arena": pose, "body_idle_until": until, "boot_origin": boot, "raw_pose": raw})
+        atomic(path, {"session": sid, "arena": pose, "body_idle_until": until, "boot_origin": boot, "raw_pose": raw,
+                      "raw_until": wall+BODY_TTL if raw else None, "calibration_version": 2})
 
     try:
         node.create_subscription(Odometry, "/aima/hal/odom/state", sample, qos)

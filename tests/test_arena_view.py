@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from malecns_lab.exhibit.arena_calibration import board_path,save_center
 from malecns_lab.exhibit.arena_view import SimulationSamples, from_wire, layout, observation, to_wire
 from malecns_lab.exhibit.live import LiveExhibit, atomic, load
 from malecns_lab.exhibit.pc2_board import BoardRounds
@@ -43,17 +44,17 @@ class ArenaView(unittest.TestCase):
         self.assertEqual(measure(0, 5.2)["forward_m"], 1.)
 
     def test_physical_path_retains_control_readiness_without_a_map(self):
-        sid, peer, boot = "a"*32, "b"*32, ["verified-boot", "commissioned-writer"]
+        sid, peer, boot = "a"*32, "b"*32, ["12345678-abcd-4444-9999-012345678901", "commissioned-writer"]
         with TemporaryDirectory() as d:
             state = Path(d); board_root = state/"board"/("robot-"+peer); board_root.mkdir(parents=True)
             host_root = state/("robot-"+sid); host_root.mkdir()
             atomic(host_root/"bridge_registration.json", dict(session_id=sid,run_id=host_root.name,target="real",
                    environment="production",mode="interactive",simulation_only=False,transport="pc2-client"))
             atomic(board_root/"link.json", dict(mode="real",session=peer,t=100.,ready=True,reason=None,
-                   handset_generation=2,arena_identity=boot,presets_ready=True))
+                   handset_generation=2,arena_identity=boot,presets_ready=True,center_calibration=True))
             live=state/"live.json"
             def write_sample(identity, stamp):
-                live.write_text(json.dumps(dict(identity=identity,origin=[0,0,1,0],pose=[1,1.5,0,1],t=stamp)))
+                live.write_text(json.dumps(dict(identity=identity,epoch="f"*32,pose=[1,1.5,0,1],t=stamp)))
                 live.chmod(0o600)
             with patch("malecns_lab.exhibit.arena_store.run_directory",return_value=state), patch("time.monotonic",return_value=100.1):
                 board=BoardRounds(board_root, "c"*64)
@@ -69,6 +70,9 @@ class ArenaView(unittest.TestCase):
                     self.assertEqual(reply["op"],"poll")
                     self.assertTrue(load(host_root/"link.json")["ready"])
                     return app.arena_frame(sid)["pose"]
+                self.assertIsNone(poll())
+                path=board_path(state,boot);path.parent.mkdir()
+                save_center(path,boot,"f"*32,(0,0,1,0))
                 self.assertEqual(poll()["left_m"],1.5)
                 self.assertIsNone(app.arena_frame(peer)["pose"])
                 for identity,stamp in [(["different","boot"],100.),(boot,98.)]:
@@ -82,7 +86,7 @@ class ArenaView(unittest.TestCase):
             app=LiveExhibit.__new__(LiveExhibit);app.cv=RLock();app.state={"session":"current"}
             app.simroot=Path(d);app.proc=SimpleNamespace(poll=lambda:None);app.mode="dev";app.closing=Event()
             for session, stamp, live in [("current",50.,True),("previous",50.,False),("current",47.,False),("current",52.,False)]:
-                atomic(app.simroot/"arena-view.json",dict(session=session,arena=observation((0,0,1,0),(0,0,1,0),stamp)))
+                atomic(app.simroot/"arena-view.json",dict(session=session,calibration_version=2,arena=observation((0,0,1,0),(0,0,1,0),stamp)))
                 self.assertEqual(app.arena_frame("current")["pose"] is not None,live)
             (app.simroot/"shutdown").touch()
             self.assertIsNone(app.arena_frame("current")["pose"])

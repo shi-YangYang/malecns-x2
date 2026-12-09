@@ -1,11 +1,9 @@
 """Autonomous ownership, shared web observations and receiver constraints. No cloud, ROS or hardware."""
-from contextlib import ExitStack
 from datetime import datetime, timezone
 from email.utils import format_datetime
 from http.client import HTTPConnection
 import json
 import runpy
-import socket
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Thread
@@ -22,13 +20,14 @@ from malecns_lab.exhibit.arena import ArenaBoundary, check_motion
 from malecns_lab.exhibit.codec import symbols_for
 from malecns_lab.exhibit.contract import MENU, PRESETS
 from malecns_lab.exhibit.free_stage import FreeStage, in_room
-from malecns_lab.exhibit.live import Unavailable
-from malecns_lab.exhibit.media import VERSION, serve_media
+from malecns_lab.exhibit.live import LiveExhibit, Unavailable
 from malecns_lab.exhibit.media_ros import RosMedia
 from malecns_lab.exhibit.pc2_board import BoardRounds
-from malecns_lab.exhibit.pc2_wire import send, receive
+from malecns_lab.exhibit.pc2_host import HostRounds
+from malecns_lab.exhibit.pc2_wire import LINK_WINDOW, PROTOCOL
 from malecns_lab.exhibit.robot_session import RobotSession
-from malecns_lab.exhibit.world_tools import WorldTools, WEATHER, NEWS
+from malecns_lab.exhibit.world_tools import WorldTools, WEATHER, NEWS, FORECAST, intent
+from malecns_lab.exhibit.visitor_interactions import QUIZ, COMPARE
 from pip_provider_fixture import provider, tool, words
 
 POSE = dict(forward_m=0.,left_m=0.,yaw_deg=0.,ttl_ms=500)
@@ -41,8 +40,8 @@ class Stage:
         self.calls=[]
     def view(self): return self.data.copy()
     def start(self,*args): self.calls.append(args)
+    def stop_body(self,reason=None): pass
     def revoke(self,reason=None): pass
-    def touch_gate(self,*args): return True
 
 
 def fixture():
@@ -73,44 +72,72 @@ class Arbitration(unittest.TestCase):
         ticket=enable(self.free)
         self.assertNotIn("owner",self.free.state())
         with self.assertRaises(Unavailable),self.free.manual(old): pass
-        with self.assertRaises(Unavailable):self.free.lease({"revision":ticket["revision"],"owner":"wrong"})
-        self.free.lease({"revision":ticket["revision"],"owner":ticket["owner"]})
         self.free.switch(dict(revision=ticket["revision"],mode="manual"))
         for stale in (old,ticket["revision"],None):
             with self.assertRaises(Unavailable),self.free.manual(stale):pass
         with self.free.manual(self.free.rev): pass
 
-    def test_profile_handoff_keeps_open_walk_if_pose_changes_while_claiming(self):
+    def test_profile_handoff_keeps_open_walk_if_current_pose_is_outside(self):
         app = self.server.app
         app.state.update(session="sim", walking_mode="open", walking_revision=3)
         app.walk_ticket = "existing"
         request = dict(profile="autonomous", language="zh", revision=self.free.rev, session="sim",
                        walking_revision=3, confirmed=True)
-        gates = []
-        def gate(stamp, rev, block):
-            gates.append(block)
-            self.stage.data["pose"] = {**POSE, "forward_m":3.}
-            return True
-        self.stage.touch_gate = gate
+        self.stage.data["pose"] = {**POSE, "forward_m":3.}
         with self.assertRaisesRegex(Unavailable, "请先将机器人移回标定区"):
             self.free.select_profile(request)
-        self.assertEqual(gates, [True, False])
         self.assertEqual((self.free.rev, self.free.mode, app.state["walking_mode"], app.walk_ticket),
                          (request["revision"], "manual", "open", "existing"))
         self.assertFalse(self.stage.calls)
+
+    def test_no_page_or_head_screen_ack_is_needed_for_a_new_gesture(self):
+        f=self.free; rev=enable(f)["revision"]
+        self.now+=120
+        f.discovery_after=float("inf")
+        f.planner=lambda *_:("gesture","wave")
+        f.turn(rev)
+        self.assertEqual((f.mode,f.rev,self.stage.calls),("free",rev,[(f.stamp,"gesture","wave")]))
+
+    def test_monitor_read_error_then_outside_pose_does_not_change_authority(self):
+        f=self.free; rev=enable(f)["revision"]
+        self.stage.data["pose"]={**POSE,"left_m":4.}
+        self.stage.view=Mock(side_effect=[OSError("transient read"),self.stage.data.copy()])
+        stop=Mock();stop.wait.side_effect=[False,False,True]
+        with self.assertLogs("malecns_backend.free_mode",level="ERROR"):
+            FreeMode.watch(f,rev,stop)
+        self.assertEqual((f.mode,f.rev),("free",rev))
+        self.assertFalse(in_room(self.stage.data["pose"],"forward"))
+
+    def test_manual_settings_use_walking_result_not_chat_or_speech_state(self):
+        f=self.free; app=self.server.app
+        app.state.update(session="sim",walking_revision=0)
+        app.set_walking_mode=Mock(return_value={"walking_mode":"open"})
+        self.server.voice=Mock();self.server.voice.busy.return_value=True
+        req=dict(profile="manual_open",language="zh",session="sim",revision=f.rev,walking_revision=0,confirmed=True)
+        with f.admission(f.rev,visitor=True):
+            self.assertEqual(f.select_profile(req)["walking_mode"],"open")
+        app.set_walking_mode.assert_called_once_with("sim",0,"open",notify=True)
+        self.server.voice.busy.assert_not_called()
+        self.assertEqual(self.stage.calls,[])
+
+    def test_failed_open_handoff_keeps_free_authority(self):
+        ticket=enable(self.free);app=self.server.app
+        app.state.update(session="sim",walking_revision=0)
+        app.set_walking_mode=Mock(side_effect=Unavailable("active drive"))
+        req=dict(profile="manual_open",language="zh",session="sim",revision=ticket["revision"],walking_revision=0,confirmed=True)
+        with self.assertRaisesRegex(Unavailable,"active drive"):self.free.select_profile(req)
+        self.assertEqual((self.free.mode,self.free.rev),("free",ticket["revision"]))
 
     def test_stale_profile_and_stale_pose_are_not_an_outside_arena_error(self):
         app = self.server.app
         app.state.update(session="sim", walking_mode="open", walking_revision=3)
         request = dict(profile="autonomous", language="en", revision=self.free.rev, session="sim",
                        walking_revision=2, confirmed=True)
-        self.stage.touch_gate = Mock()
         with self.assertRaisesRegex(Unavailable, "重新进入设置"):
             self.free.select_profile(request)
         self.stage.data["pose"] = {**POSE, "ttl_ms":0}
         with self.assertRaisesRegex(Unavailable, "定位"):
             self.free.select_profile({**request,"walking_revision":3})
-        self.stage.touch_gate.assert_not_called()
 
     def test_completion_after_reclaim_is_never_applied(self):
         ticket=enable(self.free)
@@ -122,15 +149,203 @@ class Arbitration(unittest.TestCase):
         self.free.turn(ticket["revision"])
         self.assertEqual(self.stage.calls,[])
 
-    def test_old_stamp_stale_pose_and_lease_each_revoke_without_resume(self):
-        for change in ("stamp","pose","live","lease"):
-            self.stage.data.update(stamp=("sim",0,"pc2"),live=True,pose=POSE)
-            ticket=enable(self.free)
-            if change=="lease":self.now+=19.
-            else:self.stage.data[change]={"stamp":("sim",1,"pc2"),"pose":None,"live":False}[change]
-            self.assertIsNone(self.free.valid(ticket["revision"]))
-            self.assertEqual(self.free.mode,"manual")
-            self.assertEqual(self.stage.calls,[])
+    def test_authority_loss_returns_to_ordinary_manual_without_replaying(self):
+        f = self.free
+        for change,reason in (("stamp","owner"),("live","link")):
+            with self.subTest(reason=reason):
+                self.stage.data.update(stamp=("sim",0,"pc2"), live=True, pose=POSE)
+                rev=enable(f)["revision"]
+                self.stage.data[change]={"stamp":("sim",1,"pc2"),"live":False}[change]
+                self.assertIsNone(f.valid(rev))
+                self.assertEqual((f.mode,f.phase,f.reason),("manual","manual",reason))
+                with self.assertRaises(Unavailable), f.manual(rev): pass
+                with f.manual(f.rev): pass  # authority, not hardware readiness
+                with f.admission(f.rev,visitor=True) as read_only: self.assertFalse(read_only)
+                self.assertFalse(self.stage.calls)
+
+    def test_missing_pose_after_release_only_removes_body_tools(self):
+        f=self.free; rev=enable(f)["revision"]
+        self.stage.stop_body=Mock()
+        self.stage.data.update(phase="released",pose=None)
+        for _ in range(5):
+            self.now+=10
+            opts=f.choices(f.valid(rev))
+            self.assertFalse({"move","gesture"} & opts.keys())
+            self.assertIn("expression",opts)
+        self.stage.stop_body.assert_not_called()
+        f.discovery_after=float("inf"); f.planner=lambda *_:("expression","blink")
+        f.turn(rev)
+        self.assertEqual(self.stage.calls,[(f.stamp,"expression","blink")])
+        self.stage.data["pose"]=POSE
+        self.assertIn("move",f.choices(f.valid(rev))); self.assertEqual(f.rev,rev)
+        self.assertEqual(len(self.stage.calls),1)  # recovery does not issue a command
+
+    def test_old_motion_decision_cannot_cross_a_pose_gap(self):
+        f=self.free; rev=enable(f)["revision"]
+        def delayed(*_):
+            self.stage.data["pose"]={**POSE,"ttl_ms":0}; f.valid(rev)
+            self.stage.data["pose"]=POSE; f.valid(rev)
+            return "move","right"
+        f.planner=delayed; f.turn(rev)
+        self.assertEqual((f.mode,f.rev,self.stage.calls),("free",rev,[]))
+        f.planner=lambda *_:("move","left"); f.turn(rev)
+        self.assertEqual(self.stage.calls,[(f.stamp,"move","left")])
+
+    def test_late_physical_choice_does_not_cross_even_a_recovered_busy_gap(self):
+        f=self.free; rev=enable(f)["revision"]
+        for answer in (("move","right"),("gesture","wave"),("expression","blink")):
+            def delayed(*_):
+                self.stage.data["idle"]=False; f.valid(rev)
+                self.stage.data["idle"]=True; f.valid(rev)
+                return answer
+            f.planner=delayed; f.turn(rev)
+            self.assertEqual((f.mode,self.stage.calls),("free",[]))
+        f.planner=lambda *_:("move","left"); f.turn(rev)
+        self.assertEqual(self.stage.calls,[(f.stamp,"move","left")])
+
+    def test_worker_heartbeat_gap_is_not_handset_zero_or_permission_to_dispatch(self):
+        f=self.free
+        for outcome in ("same","changed","peer","expired","late_recovery"):
+            with self.subTest(outcome=outcome):
+                self.stage.data.update(stamp=("s",4,"p"),idle=True,owner_observed=True)
+                rev=enable(f)["revision"]
+                self.stage.data.update(stamp=("s",None,"p"),idle=False,owner_observed=False)
+                f.planner=Mock(); f.turn(rev)
+                f.planner.assert_not_called()
+                if outcome=="expired": self.now+=LINK_WINDOW+.01
+                elif outcome=="late_recovery":
+                    self.now+=LINK_WINDOW+.01
+                    self.stage.data.update(owner_observed=True,idle=True,stamp=("s",4,"p"))
+                elif outcome=="peer": self.stage.data["stamp"]=("s",None,"new")
+                else: self.stage.data.update(owner_observed=True,idle=True,stamp=("s",4 if outcome=="same" else 5,"p"))
+                f.valid(rev)
+                self.assertEqual((f.mode,f.reason),{"same":("free",""),"expired":("free",""),
+                                "peer":("manual","owner"),"changed":("manual","owner"),"late_recovery":("free","")}[outcome])
+                f.close()
+        self.assertEqual(self.stage.calls,[])
+
+    def test_wave_receipt_and_real_status_are_independent_across_board_and_host(self):
+        with TemporaryDirectory() as td:
+            root=Path(td); sid=uuid4().hex; peer=uuid4().hex
+            hw=root/("robot-"+peer); hw.mkdir()
+            pc=root/("robot-"+sid); pc.mkdir()
+            b=BoardRounds(hw,"f"*64)
+            (pc/"bridge_registration.json").write_text(json.dumps(dict(session_id=sid,run_id=pc.name,target="real",
+                    environment="production",mode="interactive",simulation_only=False,transport="pc2-client")))
+            host=HostRounds(pc)
+            a=LiveExhibit.__new__(LiveExhibit)
+            a.cv=Condition(); a.mode="real"; a.closing=Event(); a.proc=Mock(); a.proc.poll.return_value=None
+            a.simroot=pc; a.pc2_client=True; a.active=a.change=None; a.rearm_generation=0
+            a.state=dict(session=sid,halted=False,brain="ready",sim="ready",catalog=[])
+            a.arena_frame=lambda _:{"pose":POSE}; a.media=Mock(); a.media.request.return_value=True
+            a._event=Mock(); a._forget_suggestion=Mock()
+            f=self.free; f._stage=stage=FreeStage(a); f.server.app=a
+            def frame(ready,reason=None,gen=4,**extra):
+                (hw/"link.json").write_text(json.dumps(dict(mode="real",session=peer,t=time.monotonic(),
+                    ready=ready,reason=reason,handset_generation=gen,**extra)))
+                report=b.link()
+                self.assertEqual(host.step(dict(session=peer,nonce=uuid4().hex,protocol=PROTOCOL,link=report))["op"],"poll")
+                a.state["sim"]="ready" if ready else "waiting"
+            frame(True,free_body_idle=True); rev=enable(f)["revision"]
+            f.planner=Mock()
+            for active,why in (("wave","等待机器人结束当前动作"),(None,"等待机器人结束当前动作"),(None,"等待机器人持续站稳")):
+                a.active=active; frame(False,why); f.turn(rev)
+                self.assertEqual((f.mode,f.rev,stage.view()["idle"]),("free",rev,False))
+            frame(True,free_body_idle=False); f.turn(rev)
+            self.assertEqual(f.mode,"free"); f.planner.assert_not_called()
+            frame(True,free_body_idle=True); self.assertTrue(f.valid(rev)["idle"])
+            # Host motion freshness is stricter than the transport deadline.
+            path=pc/"link.json"; data=json.loads(path.read_bytes()); data["t"]=time.monotonic()-1.03
+            path.write_text(json.dumps(data)); self.assertFalse(f.valid(rev)["idle"])
+            self.assertEqual(f.mode,"free")
+            # Missing worker data does not create a fake physical-controller generation.
+            (hw/"link.json").unlink()
+            host.step(dict(session=peer,nonce=uuid4().hex,protocol=PROTOCOL,link=b.link()))
+            self.assertFalse(f.valid(rev)["owner_observed"])
+            frame(False,"等待机器人持续站稳",gen=5); self.assertIsNone(f.valid(rev))
+            self.assertEqual((f.mode,f.reason),("manual","owner"))
+            frame(True,gen=5,free_body_idle=True); rev=enable(f)["revision"]
+            for reason in ("X2 运控报告 SAFE","未知执行端故障"):
+                frame(False,reason,gen=5); f.turn(rev)
+                self.assertEqual((f.mode,f.rev,stage.view()["idle"]),("free",rev,False))
+                with self.assertRaises(Unavailable): stage.start(f.stamp,"move","left")
+            frame(True,gen=5,free_body_idle=True); self.assertTrue(f.valid(rev)["idle"])
+            path.unlink(); self.assertIsNone(f.valid(rev)); self.assertEqual(f.reason,"link")
+            f.planner.assert_not_called()
+
+    def test_face_does_not_require_odometry_but_body_still_does(self):
+        stage=FreeStage(Mock(cv=Condition()))
+        stamp=self.stage.data["stamp"]
+        stage.app._suggestion_key.return_value=stamp
+        stage.view=Mock(return_value={**self.stage.data,"pose":None})
+        stage.start(stamp,"expression","blink")
+        stage.app._play_agent_face.assert_called_once_with("blink",stamp[0])
+        for name,key in (("move","left"),("gesture","wave")):
+            with self.assertRaises(Unavailable): stage.start(stamp,name,key)
+        stage.app._begin_agent_move.assert_not_called()
+
+    def test_date_tools_use_local_day_and_reject_stale_or_inconsistent_records(self):
+        now=datetime(2026,12,7,20,tzinfo=timezone.utc).timestamp()
+        row=dict(time=["2026-12-09"],temperature_2m_min=[16],temperature_2m_max=[23],precipitation_probability_max=[35])
+        read=Mock(side_effect=lambda url:json.dumps(dict(timezone="Asia/Shanghai",daily=row)).encode())
+        with patch("malecns_lab.exhibit.world_tools.time.time",return_value=now):
+            w=WorldTools({},read=read)
+            self.assertIsNone(intent("深圳几点日落"))
+            self.assertEqual(intent("明天会下雨吗"),FORECAST)
+            item=w.lookup(FORECAST,date="2026-12-09")
+            self.assertTrue(item["available"])
+            self.assertIn("2026-12-09",w.describe(item,"en"))
+            row["time"]=["2026-12-07"]
+            self.assertFalse(WorldTools({},read=read).lookup(FORECAST,date="2026-12-09")["available"])
+            row["time"]=["2026-12-09"];row["precipitation_probability_max"][0]=150
+            self.assertFalse(WorldTools({},read=read).lookup(FORECAST,date="2026-12-09")["available"])
+
+    def test_discovery_reaches_both_sources_without_motor_planner_or_open_mic(self):
+        from malecns_backend.native_voice import NativeNarrator
+        self.server.voice=voice=NativeNarrator();voice.connected(True)
+        world=self.server.agent.world
+        world.coords=(22.54,114.06)
+        seen=[]
+        def lookup(kind,lang):
+            self.assertIsNotNone(voice.thinking_ticket())
+            self.assertEqual(self.free.phase,kind)
+            seen.append(kind)
+            return dict(kind=kind,available=True,time="2026-12-08T00:00:00+00:00",url="fixture",
+                        title="科学发现",source="中国科学院",celsius=22,precip_mm=0,venue="深圳")
+        world.lookup=lookup
+        def pick(agent,obs,menu):
+            if "discovery" in obs:
+                self.assertFalse({"move","expression","gesture"} & menu.keys())
+                name=(NEWS,WEATHER)[len(seen)]
+                self.assertIn(name,menu)
+                return name,None
+            self.assertEqual(set(menu),{"share","wait"})
+            return "share",None
+        f=self.free;f.planner=pick;rev=enable(f)["revision"]
+        # Exercise two public-source slots; the first default slot now invites the visitor.
+        f.source_after.update({QUIZ:float("inf"),COMPARE:float("inf")})
+        for seconds in (int(f.FIRST_DISCOVERY),int(f.DISCOVERY_INTERVAL)):
+            for step in range(seconds):
+                self.now+=1
+            f.turn(rev)
+            self.assertIsNone(voice.thinking_ticket())
+            self.assertEqual(f.phase,"share");self.assertTrue(voice.take_text())
+            voice.receipt(True,False)
+        self.assertEqual(seen,[NEWS,WEATHER])
+        self.assertFalse(self.stage.calls)
+
+    def test_source_failure_and_rejected_motion_do_not_freeze_or_replay(self):
+        f=self.free;rev=enable(f)["revision"];world=self.server.agent.world
+        world.lookup=Mock(return_value=dict(available=False,kind=NEWS))
+        f.planner=lambda *_:(NEWS,None)
+        self.assertEqual(f.turn(rev),1.);self.assertEqual(f.phase,"source_unavailable")
+        opts=f.choices(self.stage.data);self.assertNotIn(NEWS,opts);self.assertIn(WEATHER,opts)
+        self.stage.start=Mock(side_effect=Unavailable("fixture"))
+        f.planner=lambda *_:("move","right")
+        self.assertEqual(f.turn(rev),1.);self.assertEqual(f.phase,"stage_changed")
+        opts=f.choices(self.stage.data)
+        self.assertFalse({"move","gesture"}&opts.keys());self.assertIn("expression",opts)
+        self.stage.start.assert_called_once()
 
     def test_a_visitor_turn_invalidates_the_old_plan_even_after_the_answer_finishes(self):
         f=self.free; rev=enable(f)["revision"]
@@ -148,7 +363,7 @@ class Arbitration(unittest.TestCase):
         f.turn(rev)
         self.assertEqual(self.stage.calls,[(self.stage.data["stamp"],"move","right")])
 
-    def test_lease_watchdog_reclaims_while_provider_is_blocked(self):
+    def test_confirmed_handset_takeover_reclaims_while_provider_is_blocked(self):
         for mock in self.loops: mock.stop()
         entered,release=Event(),Event()
         def late(*args):
@@ -157,7 +372,7 @@ class Arbitration(unittest.TestCase):
         enable(self.free)
         try:
             self.assertTrue(entered.wait(1))
-            self.now+=20
+            self.stage.data["stamp"]=("sim",1,"pc2")
             until=time.monotonic()+1.
             while time.monotonic()<until and self.free.mode!="manual":time.sleep(.02)
             self.assertEqual(self.free.mode,"manual")
@@ -172,8 +387,9 @@ class Arbitration(unittest.TestCase):
         self.free.turn(ticket["revision"])
         self.free.planner.assert_called_once()
         self.free.close()
-        with self.assertRaises(Unavailable),self.free.manual(self.free.rev):pass
-        with self.free.manual(self.free.rev,body_effect=False):pass  # read/connect can recover
+        with self.assertRaises(Unavailable),self.free.manual(ticket["revision"]):pass
+        # A fresh manual press goes straight to the executor; its own busy check still applies.
+        with self.free.manual(self.free.rev):pass
         self.stage.data["idle"]=True
         with self.free.manual(self.free.rev):pass
 
@@ -186,7 +402,7 @@ class Arbitration(unittest.TestCase):
             self.assertEqual(self.stage.calls,[])
             self.assertIn("中国科学院",self.free.caption)
             names=lambda request:{t["function"]["name"] for t in request["tools"]}
-            self.assertEqual(names(requests[0]),{"focus","move","gesture","expression","wait",NEWS,WEATHER})
+            self.assertEqual(names(requests[0]),{"focus","move","gesture","expression","wait",NEWS,WEATHER,FORECAST,QUIZ,COMPARE})
             self.assertEqual(names(requests[1]),{"share","wait"})
             self.assertNotIn("一则核实过的新闻",str(self.free.recent))
             self.assertNotIn("chat",requests[0]["messages"][1]["content"])
@@ -226,12 +442,13 @@ class Arbitration(unittest.TestCase):
 
     def test_focus_cannot_rename_last_topic_and_turns_do_not_add_unsafe_directions(self):
         rev=enable(self.free)["revision"]
+        self.free.discovery_after=float("inf")  # Exercise the chapter path, not the separately tested news beat.
         for topic in ("视觉","平衡"):
             self.free.planner=Mock(return_value=("focus",topic))
             self.free.turn(rev)
             self.free.planner=Mock(return_value=("expression","blink"));self.free.turn(rev)
             for _ in range(3):
-                self.now+=9;self.free.lease({"revision":rev,"owner":self.free.owner})
+                self.now+=9
             self.free.turn(rev)  # a visible beat; the next theme is now eligible
         menu=self.free.choices(self.stage.data)
         self.assertNotIn("视觉",menu["focus"]);self.assertNotIn("平衡",menu["focus"])
@@ -253,7 +470,7 @@ class Arbitration(unittest.TestCase):
         f.planner=Mock(return_value=("move","left"));f.turn(rev)
         self.stage.data["body_result"]={"id":"r1","cue":"left","phase":"cancelled","end":"arena_boundary"}
         f.planner=Mock(side_effect=[("speak","explain"),("narrate","刚才讲的是熟香蕉。")]);f.turn(rev)
-        for _ in range(2):self.now+=10;f.lease({"revision":rev,"owner":ticket["owner"]})
+        for _ in range(2):self.now+=10
         self.assertNotIn("speak",f.choices(self.stage.data))
         f.planner=Mock(return_value=("expression","blink"));f.turn(rev)
         f.planner=Mock(return_value=("focus","味觉"));f.turn(rev)
@@ -410,8 +627,7 @@ class Arbitration(unittest.TestCase):
                 self.assertIn("free mode",ask("turn left","en"))
                 for p in ("press","cue","face","agent/accept"):
                     self.assertEqual(post(p,{},actual.chat_token if p.startswith("agent/") else actual.token,rev)[0],409)
-                self.assertEqual(post("agent/operation-lease",dict(revision=rev,owner="invalid"),actual.chat_token,rev)[0],409)
-                self.assertEqual(post("agent/operation-lease",dict(revision=rev,owner=ticket["owner"]),actual.chat_token,rev)[0],200)
+                self.assertNotIn("owner",ticket)
                 self.assertFalse(self.stage.calls)
                 reclaim={"mode":"manual","revision":ticket["revision"]}
                 for invalid in ({},{"pin":"0000"}):
@@ -435,7 +651,7 @@ class Receivers(unittest.TestCase):
     def test_free_terminal_keeps_stop_evidence_and_separates_an_expected_exit_from_failure(self):
         from malecns_lab.exhibit.live import LiveExhibit
         for reason,end,phase,expected in (("manual",None,"stopped","已交还人工"),
-            ("reclaimed","expired","cancelled","自主授权已收回"),(None,"arena_boundary","cancelled","已到活动区边界"),
+            ("authority_lost","expired","cancelled","自主授权已收回"),(None,"arena_boundary","cancelled","已到活动区边界"),
             ("manual","hardware_fault","failed","设备故障")):
             cur=dict(id="own",decoded="left",operation_exit=reason)
             obj=Obj(mode="dev",free_round="own",state=dict(current=cur),_event=Mock(),_message=Mock())
@@ -521,26 +737,13 @@ class Receivers(unittest.TestCase):
             finally:
                 a.proc=None;a.close()
 
-    def test_touch_gate_over_original_media_wire_and_automatic_expiry(self):
+    def test_head_touch_plays_face_and_line_without_mode_permission(self):
         ros=RosMedia(Event(),wireless=False)
-        ros._submit_face=Mock()
-        ros.speak=Mock()
-        owner=uuid4().hex
-        def exchange(block,who=owner):
-            with ExitStack() as stack:
-                x,y=socket.socketpair();stack.enter_context(x);stack.enter_context(y)
-                deadline=time.monotonic()+1
-                send(x,{"protocol":VERSION,"op":"touch_gate","owner":who,"block":block},deadline)
-                serve_media(y,ros)
-                return receive(x,deadline)["accepted"]
-        self.assertTrue(exchange(True))
-        self.assertFalse(exchange(False,uuid4().hex))
-        ros._head_touch();ros._submit_face.assert_not_called()
-        self.assertTrue(exchange(False))
-        self.assertTrue(exchange(True))
-        ros.touch_blocked_until=time.monotonic()-.1
-        ros._head_touch();ros._submit_face.assert_called_once_with("head_touch")
-        self.assertFalse(exchange(True))  # do not take over a touch response already playing
+        spoken=Event()
+        ros._submit_face=Mock(); ros.speak=lambda _:spoken.set()
+        ros._head_touch()
+        ros._submit_face.assert_called_once_with("head_touch")
+        self.assertTrue(spoken.wait(1))
 
     def test_old_pc2_idle_missing_or_busy_cannot_dispatch_and_new_board_tags_decision(self):
         graph="f"*64
@@ -597,7 +800,7 @@ class Observations(unittest.TestCase):
             agent.world.lookup.return_value={"available":False,"kind":NEWS}
             result=agent.reply({"text":"最近有什么新发现？","language":"zh"},{"catalog":MENU,"current":None})
             self.assertIn("暂时",result["text"])
-            self.assertEqual({t["function"]["name"] for t in seen[0]["tools"]},{WEATHER,NEWS})
+            self.assertEqual({t["function"]["name"] for t in seen[0]["tools"]},{WEATHER,NEWS,FORECAST,QUIZ,COMPARE})
             self.assertNotIn("suggest",result)
 
     def test_weather_timestamp_coords_and_downtime_are_not_fabricated(self):

@@ -143,9 +143,10 @@ const agentChat = !wall ? bindAgentChat({
 async function postPanelInput(route, payload) {
   const lift = pendingLift;
   if (lift && (route === 'cue' || route === 'face')) {
-    const reply = await lift.request;
+    const clickedAt = performance.now();
+    const reply = await lift;
     if (!reply.matched || document.hidden || !connected || state.halted || payload.session !== state.session ||
-        padOwner?.down || performance.now() - lift.start > 750) {
+        padOwner?.down || (route === 'cue' && performance.now() - clickedAt > 750)) {
       throw new Error('当前还不能执行，请查看控制页状态。');
     }
   }
@@ -156,7 +157,7 @@ const driveTransport = {
   release: ({ id, grip, cause }) => {
     const request = post('release', { id, grip, cause }, true);
     if (id !== padOwner?.id || !['key_up','pointer_up'].includes(cause)) return request;
-    const lift = pendingLift = { request, start: performance.now() };
+    const lift = pendingLift = request;
     return request.finally(() => { if (pendingLift === lift) pendingLift = null; });
   },
   renewMs: 150,
@@ -188,15 +189,14 @@ function adoptSnapshot(s) {
 function render() {
   if (!state) return;
   if(syncSpeechLanguage)syncSpeechLanguage(connected,state.session);
-  syncOperation(state.operation, connected, state.session, !!state.session && state.target_status==='ready' && !state.halted, state.walking_mode, state.walking_revision);
-  const free=state.operation?.mode==='free';
+  const controlsLocked=syncOperation(state.operation, connected, state.session, !!state.session && state.target_status==='ready' && !state.halted, state.walking_mode, state.walking_revision, state.arena_tracking);
   menu.sync(state);
   const cur = state.current,
     ready = state.target_status === 'ready' && state.brain === 'ready',
     pending = busy();
   const active = connected && !state.halted && interruptible.has(cur?.phase);
   if (submission && submission.session !== state.session) submission = null;
-  const unavailable = free || !connected || !ready || state.halted,
+  const unavailable = controlsLocked || !connected || !ready || state.halted,
     faceLocked = state.face_busy || cockpit?.pending,
     locked = !!submission || pending || faceLocked;
   if (padOwner && (unavailable || padOwner.session !== state.session)) {
@@ -208,7 +208,8 @@ function render() {
   for (const b of document.querySelectorAll('[data-cue]')) {
     const presetLocked = state.mode === 'real' && b.closest('#presetActions') && !state.real_presets_ready;
     const drive=b.closest('#baseActions');
-    setKeyLock(b, unavailable || !!presetLocked, drive ? (drivePad?.conflicts(b.dataset.cue) || (locks.drive && !steering)) : locks.preset);
+    // "waiting" is a map snapshot, not a denied press. The executor reads the current pose.
+    setKeyLock(b, unavailable || state.arena_tracking === "uncalibrated" || !!presetLocked, drive ? (drivePad?.conflicts(b.dataset.cue) || (locks.drive && !steering)) : locks.preset);
     const selected=nextCue ?? (active ? cur.cue : null);
     b.classList.toggle('chosen', selected === b.dataset.cue ||
       (drive && isArc(selected) && selected.split('_').includes(b.dataset.cue)));
@@ -217,9 +218,9 @@ function render() {
   document.body.dataset.phase = cur?.phase ?? 'idle';
   if ($('atlas'))
     document.body.toggleAttribute('data-atlas-idle', connected && state.brain === 'ready' && !pending);
-  cockpit?.sync(state, connected, locks.face||free);
+  cockpit?.sync(state, connected, locks.face||controlsLocked);
   connector?.sync(ready);
-  agentChat?.sync(connected, free);
+  agentChat?.sync(connected, controlsLocked);
   approval?.sync(state, !unavailable && !locked);
 }
 function apply(ev) {

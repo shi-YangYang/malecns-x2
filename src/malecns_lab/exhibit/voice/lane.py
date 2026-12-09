@@ -25,6 +25,8 @@ class SpeechFence:
     confirmed: bool = False
     play_start: float | None = None
     play_end: float | None = None
+    expressive: bool = False
+    visual_until: float = 0.
 
 
 def send_block(sock,head,data,due):
@@ -59,6 +61,9 @@ class BoardAudio:
         self.players={}
         self.thought=None;self.thought_seen=self.thought_due=self.face_until=0.
         self.muted_thought=None
+        self.thought_beat=self.speaking_beat=0
+        self.next_speaking_face=0.
+        self.reply_face_ok=False
 
     @contextmanager
     def lease(self):
@@ -100,10 +105,11 @@ class BoardAudio:
     def _muted(self, now):
         return now<max(self.mic_muted_until,self.speech_until) or any(t>now for t in self.players.values())
 
-    def begin_speech(self, seconds, *, wake):
+    def begin_speech(self, seconds, *, wake, expressive=False):
         with self.lock:
             now=self.clock()
             fence=SpeechFence(max(self.speech_until,now),not self._muted(now),wake)
+            fence.expressive=expressive
             self.speech=fence
             self.speech_until=fence.origin+seconds
             self.capture.clear(); self.total=0; self.gap=True
@@ -114,6 +120,7 @@ class BoardAudio:
             if self.speech is not fence: return
             self.speech_until=max(fence.origin,self.clock())+seconds
             fence.confirmed=matched
+            fence.visual_until=self.clock()+min(seconds,30.)
             self._finish_observed(fence)
 
     def _finish_observed(self, fence):
@@ -175,25 +182,41 @@ class BoardAudio:
         with self.lock:
             self.face_until=max(self.face_until,self.clock()+duration)
             self.muted_thought=self.thought
+            if self.speech:self.speech.expressive=False
+
+    def show_speaking_if_due(self, submit):
+        with self.lock:
+            f,now=self.speech,self.clock()
+            if not (self.active and self.reply_face_ok and now-self.thought_seen<=.55 and f and f.expressive and f.eligible
+                    and f.play_start is not None and f.play_end is None and now<f.visual_until
+                    and self.players.get("tts",0)>now and now>=max(self.face_until,self.next_speaking_face)):
+                return False
+            face=("curious","wink","joy")[self.speaking_beat%3]
+            self.speaking_beat+=1
+            self.next_speaking_face=now+3.
+            submit(face)
+            return True
 
     def show_thinking_if_due(self, submit):
         # Called by the ROS executor. Submission is async; never wait here for a service ACK.
         with self.lock:
             now=self.clock()
-            if (not self.active or self.thought is None or self.thought==self.muted_thought or
+            if (not self.active or self._muted(now) or self.current_capture() or self.thought is None or self.thought==self.muted_thought or
                 now-self.thought_seen>.55 or now<max(self.thought_due,self.face_until)):
                 return
             self.thought_due=now+1.5  # Exactly one short, silent film. No persistent robot-side loop.
-            submit()
+            self.thought_beat+=1
+            submit("focus" if self.thought_beat%3==0 else "thinking")
 
-    def step(self,token,data,thinking=None):
+    def step(self,token,data,thinking=None,*,reply_face=False):
         with self.lock:
             if not self.active:raise ValueError('inactive audio lease')
             now=self.clock()
             grant=self.current_capture()
+            self.reply_face_ok = reply_face is True
             if token is not None:thinking=None
             if thinking!=self.thought:
-                self.thought=thinking;self.thought_due=now+.30
+                self.thought=thinking;self.thought_due=now+.30;self.thought_beat=0
             self.thought_seen=now
             while self.capture and now-self.capture[0][0]>.55:
                 self.total-=len(self.capture.popleft()[1]);self.gap=True
@@ -233,7 +256,7 @@ def serve_audio(sock,board,stop,*,speak=None,set_language=None):
                     not 0<len(text)<=TEXT_LIMIT or not text.strip()):
                     raise ValueError('invalid native speech request')
                 accepted=speak(text)
-            reply,mic=board.step(token,buf,thinking if text is None else None)
+            reply,mic=board.step(token,buf,thinking if text is None else None,reply_face=msg.get("reply_face_ok") is True)
             if text is not None:reply['accepted']=accepted is True
             send_block(sock,dict(seq=seq,**reply),mic,due);seq+=1
 
@@ -279,7 +302,7 @@ class Speaker:
             return None,b''
 
 
-def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lambda:None,native=False,language=None):
+def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lambda:None,native=False,language=None,face_ok=lambda:False):
     # A second TCP connection is used for audio; camera and motion are independent.
     from ..media import VERSION
     send(sock,{'protocol':VERSION,'op':'audio_gated',**({'native_tts':True} if native else {})},time.monotonic()+1)
@@ -303,7 +326,9 @@ def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lam
                 text=speaker.take_text()
                 if text is not None:head['tts']=text
             thought=thinking_ticket()
-            if not token and thought is not None:head['thinking']=thought
+            quiet = face_ok() if (thought is not None or native and (text is not None or speaker.busy())) else False
+            if native and quiet:head['reply_face_ok']=True
+            if not token and thought is not None and (not native or quiet):head['thinking']=thought
             send_block(sock,head,pcm,due)
             reply,mic=read_block(sock,due,MAX_IN)
             if (type(reply.get('seq')) is not int or reply['seq']!=seq or reply.get('state') not in STATES or

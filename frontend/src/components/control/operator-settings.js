@@ -8,7 +8,7 @@ const hints = {
   autonomous:'点点在标定区内自主活动。访客可以提问，不能指挥动作。',
 };
 
-export function bindOperatorSettings(client, claim) {
+export function bindOperatorSettings(client) {
   const button=document.querySelector('#operationSwitch'), dialog=document.querySelector('#operationDialog');
   if (!button || !dialog) return () => {};
   const find=selector=>dialog.querySelector(selector);
@@ -20,7 +20,7 @@ export function bindOperatorSettings(client, claim) {
   const current=()=>state.op.mode==='free'?'autonomous':state.walking==='open'?'manual_open':'manual_bounded';
   const show=(node,text)=>{if(node.textContent!==t(text))node.textContent=t(text);};
   const arm=()=>{clearTimeout(timer);timer=setTimeout(close,120000);};
-  const focus=()=> (stage==='pin'?pin:stage==='center'?cancel:radios.find(r=>r.checked)).focus({preventScroll:true});
+  const focus=()=> (stage==='pin'?pin:stage==='center'?cancel:(radios.find(r=>r.checked && !r.disabled) || center || cancel)).focus({preventScroll:true});
   function paint() {
     button.disabled=!state?.online || !state.op || pending;
     if (!entry) return;
@@ -28,19 +28,19 @@ export function bindOperatorSettings(client, claim) {
     form.hidden=stage!=='pin';menu.hidden=stage!=='settings';
     const recenter=stage==='center', brief=find('[data-brief]'), status=find('[role=status]');
     brief.hidden=!recenter;
-    show(brief,'请将机器人放在场地中心并站稳。当前位置将成为 (0, 0)，朝向和活动范围不变。');
-    show(find('h2'),recenter?'重新标定行走原点？':'临时设置');
+    show(brief,'请让机器人在场地中心站稳，面朝场地正前方。确认后，当前位置为 (0, 0)，当前朝向为 0°。');
+    show(find('h2'),recenter?'标定场地中心和朝向？':'临时设置');
     show(cancel,recenter?'返回':'关闭');
     show(submit,stage==='pin'?'进入设置':recenter?'确认标定':'应用选择');
-    show(find('[data-profile-help]'),hints[choice]);
-    show(find('[data-center-help]'),current()==='autonomous'?'切回人工模式后可标定原点。':!state.ready?'定位就绪后可标定原点。':'将当前位置设为行走区域的中心。');
+    show(find('[data-profile-help]'),current()!=='autonomous' && state.tracking==='uncalibrated'?'本次开机尚未标定，暂不能行走。':hints[choice]);
+    show(find('[data-center-help]'),current()==='autonomous'?'切回人工模式后可标定原点。':!state.ready || state.tracking==='waiting'?'定位就绪后可标定原点。':'以当前位置和朝向标定场地。');
     status.hidden=!notice;show(status,notice);
     for(const item of dialog.querySelectorAll('button,input')) item.disabled=pending;
     for(const radio of radios) {
       radio.checked=radio.value===choice;
-      radio.disabled=pending || (radio.value!==current() && radio.value!=='manual_bounded' && !state.ready);
+      radio.disabled=pending || (radio.value!==current() && !(current()==='autonomous' && radio.value==='manual_bounded') && (!state.ready || state.tracking!=='calibrated'));
     }
-    center.disabled=pending || current()==='autonomous' || !state.ready || choice!==current();
+    center.disabled=pending || current()==='autonomous' || !state.ready || state.tracking==='waiting';
     submit.disabled=pending || (stage==='settings' && (choice===current() || radios.find(r=>r.checked).disabled));
   }
   function reset() {
@@ -64,12 +64,11 @@ export function bindOperatorSettings(client, claim) {
         await client.post('operator-settings',{pin:password});
         if(snapshot===entry){secret=password;stage='settings';}
       } else if(step==='settings') {
-        const {owner,revision}=await client.post('operation-mode',{profile:choice,pin:password,session:snapshot.session,
+        await client.post('operation-mode',{profile:choice,pin:password,session:snapshot.session,
           revision:snapshot.revision,walking_revision:snapshot.version,confirmed:true,language:getLocale()});
-        if(owner)claim(snapshot.revision,revision,owner);
         if(snapshot===entry)close();
       } else {
-        await client.post('arena/calibrate',{pin:password,revision:snapshot.revision,session:snapshot.session,confirmed:true});
+        await client.post('arena/calibrate',{alignment:'forward',pin:password,revision:snapshot.revision,session:snapshot.session,confirmed:true});
         if(snapshot===entry){stage='settings';notice='原点已标定';}
       }
     } catch(error) {
@@ -90,8 +89,8 @@ export function bindOperatorSettings(client, claim) {
   document.addEventListener('visibilitychange',()=>{if(document.hidden)close();});
   window.addEventListener('pagehide',close);
   window.addEventListener('exhibit:language',paint);
-  return (op,online,session,ready,walking,version)=>{
-    state={op,online,session,ready,walking,version};
+  return (op,online,session,ready,walking,version,tracking)=>{
+    state={op,online,session,ready,walking,version,tracking};
     if(entry && (!online || op?.revision!==entry.revision || session!==entry.session || version!==entry.version))close();
     paint();
   };

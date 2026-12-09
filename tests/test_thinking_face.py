@@ -77,6 +77,21 @@ class ThinkingTests(unittest.TestCase):
         self.assertEqual([c.args[0].video_path for c in client.call_async.call_args_list],
                          [f'{PC3_DIR}/{f}.mp4' for f in ('voice_listen',*FACES)])
 
+    def test_reply_eyes_follow_actual_tts_and_yield_to_selected_face(self):
+        now=[10.]; b=BoardAudio(clock=lambda:now[0]); shown=[]
+        def tick(t):
+            now[0]=t;b.step(None,b"",reply_face=True);b.show_speaking_if_due(shown.append)
+        with b.lease():
+            f=b.begin_speech(10.,wake=False,expressive=True)
+            b.confirm_speech(f,10.,True);tick(10.1);self.assertFalse(shown)
+            b.playback_state("tts",1);tick(10.2);tick(11.);tick(13.3)
+            self.assertEqual(shown,["curious","wink"])
+            b.playback_state("tts",2);tick(16.5);self.assertEqual(len(shown),2)
+            f=b.begin_speech(9.,wake=False,expressive=True);b.confirm_speech(f,9.,True)
+            b.playback_state("tts",1);b.suppress_thinking(3.);tick(20.)
+            self.assertEqual(len(shown),2)
+        self.assertIsNone(b.current_capture())
+
     def test_only_fresh_waits_request_silent_one_shots_touch_and_manual_face_win(self):
         now=[1.];board=BoardAudio(clock=lambda:now[0]);ros=RosMedia(Event())
         ros.audio=board

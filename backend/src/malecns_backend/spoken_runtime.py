@@ -22,6 +22,15 @@ class PairedAudio:
         self.thread=threading.Thread(target=self._run,daemon=True,name='pip-paired-audio')
         self.thread.start()
 
+    def face_ok(self, sid):
+        if not sid:return False
+        a=self.app
+        with a.cv:
+            if sid!=a.state["session"] or a.active or a.change or a.state.get("face_busy") or a.state["halted"]:
+                return False
+            link=a._robot_frame()
+            return bool(link and link.get("ready") and a._free_body_idle(link))
+
     def _run(self):
         while not self.stop.is_set():
             sid=self.app.audio_session()
@@ -30,7 +39,7 @@ class PairedAudio:
             try:
                 with self.app.media.connection(sid,time.monotonic()+1.2) as sock:
                     host_stream(sock,self.speaker,self.dialog,self.stop,lambda:self.app.audio_session()==sid,
-                                native=True, language=lambda:self.app.speech_language, thinking_ticket=self.speaker.thinking_ticket)
+                                native=True, face_ok=lambda:self.face_ok(sid), language=lambda:self.app.speech_language, thinking_ticket=self.speaker.thinking_ticket)
             except (OSError,EOFError,ValueError,KeyError):pass
             self.stop.wait(2.)
 

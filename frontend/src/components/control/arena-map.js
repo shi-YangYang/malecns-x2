@@ -1,6 +1,6 @@
 import {arenaFrame} from '../../api/media.js';
 
-// Fixed to the launch pose: top is boot-forward; a left turn is counter-clockwise.
+// Up is the forward axis confirmed by the operator.
 export function setupArenaMap(root) {
   if (!root) return {sync(){}, destroy(){}};
   const field=root.querySelector('.arena-field'), bounds=root.querySelector('#arenaBounds');
@@ -11,11 +11,11 @@ export function setupArenaMap(root) {
   function state(next) {
     if (next===root.dataset.state) return;
     root.dataset.state=next;
-    label.textContent={waiting:'等待定位',live:'实时定位',buffer:'缓冲区',outside:'已在界外'}[next];
+    label.textContent={waiting:'等待定位',uncalibrated:'请先标定中心',live:'实时定位',buffer:'缓冲区',outside:'已在界外'}[next];
   }
-  function clear() {
+  function clear(next='waiting') {
     clearTimeout(expiry);
-    marker.setAttribute('hidden',''); edge.setAttribute('hidden',''); state('waiting');
+    marker.setAttribute('hidden',''); edge.setAttribute('hidden',''); state(next);
   }
   function stop() {
     ++generation; channel=''; clearTimeout(timer); request?.abort(); clear();
@@ -67,7 +67,10 @@ export function setupArenaMap(root) {
     const deadline=setTimeout(()=>controller.abort(),1100);
     try {
       const frame=await arenaFrame(session,controller.signal);
-      if (ticket===generation) render(frame?.session===session?frame.pose:null,performance.now()-start);
+      if (ticket===generation) {
+        if(frame?.session===session && !frame.pose && frame.needs_center)clear('uncalibrated');
+        else render(frame?.session===session?frame.pose:null,performance.now()-start);
+      }
     } catch {
       // A missed poll never extends the last measured pose; its own expiry still runs.
     } finally {

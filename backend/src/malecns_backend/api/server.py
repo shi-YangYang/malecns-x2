@@ -169,14 +169,13 @@ class Handler(BaseHTTPRequestHandler):
             # Atomic admission spans asynchronous model work and effects, not just validation of the packet.
             free = self.server.autonomy
             mic = self.path == "/api/agent/voice"
-            passive = self.path in ("/api/speech-language", "/api/agent/speech-language", "/api/operator-settings", "/api/operation-mode", "/api/operation-lease", "/api/agent/operation-lease", "/api/agent/history",
+            passive = self.path in ("/api/speech-language", "/api/agent/speech-language", "/api/operator-settings", "/api/operation-mode", "/api/agent/history",
                                     "/api/agent/follow", "/api/stop", "/api/release") or (
                 mic and body.get("op") in ("status","cancel","stop"))
             guard = nullcontext() if passive else free.admission(
                 self.headers.get("X-Operation-Revision"),
                 visitor=chat or mic or self.path in ("/api/agent/reset", "/api/projection"),
-                priority=chat or (mic and body.get("op") == "prepare"),
-                body_effect=self.path in ("/api/arena/walking-mode","/api/arena/calibrate","/api/cue","/api/press","/api/renew","/api/face","/api/agent/accept","/api/agent/voice","/api/agent/chat"))
+                priority=chat or (mic and body.get("op") == "prepare"))
             with guard as read_only:
                 scope = {"admitted_read_only":read_only} if chat else {"read_only":True} if mic and read_only else {}
                 if (chat or self.path == "/api/agent/follow") and "application/x-ndjson" in self.headers.get("Accept", "").split(","):

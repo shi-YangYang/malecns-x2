@@ -25,6 +25,7 @@ class OperatorSettings(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name).resolve()
+        self.epoch=uuid4().hex
         self.boot=(0,0,0,1);self.pose=(1,1.5,1,0)
         self.sid,self.peer=uuid4().hex,uuid4().hex
         self.identity=[str(uuid4()),"verified-writer"]
@@ -39,13 +40,13 @@ class OperatorSettings(unittest.TestCase):
         server=NS(mode_pin="3857",app=Mock(),autonomy=NS(lock=threading.RLock(),mode='manual',rev='r'))
         for route in ('/api/operator-settings','/api/arena/calibrate'):
             self.assertFalse(COMMANDS[route].display_token)
-        body=dict(session=self.sid,revision='r',confirmed=True)
+        body=dict(session=self.sid,revision='r',confirmed=True,alignment='forward')
         for pin in (None,"0000",3857):
             self.assertEqual(control.settings_unlock(server,dict(pin=pin))[0],403)
             self.assertEqual(control.calibrate_origin(server,dict(body,pin=pin))[0],403)
         self.assertEqual(control.settings_unlock(server,{"pin":"3857"})[0],200)
         body["pin"]="3857"
-        for invalid in (dict(body,x=0),dict(body,confirmed=False)):
+        for invalid in (dict(body,x=0),dict(body,confirmed=False),{k:v for k,v in body.items() if k!="alignment"}):
             with self.assertRaises(ValueError):control.calibrate_origin(server,invalid)
         self.assertEqual(control.calibrate_origin(server,dict(body,revision="old"))[0],409)
         server.autonomy.mode="free";self.assertEqual(control.calibrate_origin(server,body)[0],409)
@@ -53,12 +54,12 @@ class OperatorSettings(unittest.TestCase):
         server.autonomy.mode="manual";self.assertEqual(control.calibrate_origin(server,body)[0],200)
         server.app.calibrate_origin.assert_called_once_with(self.sid)
 
-    def test_sim_requires_current_idle_session_then_changes_only_translation(self):
+    def test_sim_requires_current_idle_session_then_sets_both_position_and_heading(self):
         app=self.app;path=app.simroot/"arena-center.json"
         now=time.time()
         frame=dict(session=self.sid,boot_origin=self.boot,raw_pose=self.pose,
-                   body_idle_until=now+.45,arena=observation(self.boot,self.pose,now))
-        for change in ({"session":"old"},{"body_idle_until":0},{"arena":None},{"raw_pose":None}):
+                   body_idle_until=now+.45,raw_until=now+.45,calibration_version=2,arena=None)
+        for change in ({"session":"old"},{"body_idle_until":0},{"raw_until":0},{"raw_pose":None}):
             atomic(app.simroot/"arena-view.json",dict(frame,**change))
             with self.assertRaises(Unavailable):app.calibrate_origin(self.sid)
             self.assertFalse(path.exists())
@@ -68,12 +69,12 @@ class OperatorSettings(unittest.TestCase):
         app.active=None
         app.calibrate_origin(self.sid)
         origin=effective_origin(path,self.sid,self.boot)
-        self.assertEqual(relative(origin,self.pose),((0,0),(0,-1)))
+        self.assertEqual(relative(origin,self.pose),((0,0),(1,0)))
         self.assertEqual(HALF_EXTENTS,(2,3))
         with self.assertRaises(ArenaBlocked):effective_origin(path,"new",self.boot)
 
     def _live(self,stamp,**kw):
-        data=dict(identity=self.identity,origin=self.boot,pose=self.pose,still=True,t=stamp,speed=0,velocity_xy=(0,0))
+        data=dict(identity=self.identity,epoch=self.epoch,pose=self.pose,still=True,t=stamp,speed=0,velocity_xy=(0,0))
         path=self.root/"live.json";path.write_text(json.dumps(dict(data,**kw)));path.chmod(0o600)
 
     def test_stale_motion_new_boot_and_discontinuity_cannot_recenter(self):
@@ -81,10 +82,9 @@ class OperatorSettings(unittest.TestCase):
         with patch("malecns_lab.exhibit.arena_store.run_directory",return_value=self.root):
             for stamp,changes in ((10.,{}),(11.,{"still":False}),(11.,{"identity":[str(uuid4()),"other"]})):
                 self._live(stamp,**changes)
-                with self.assertRaises(ArenaBlocked):board_center(self.root,self.identity,11.01)
-            self._live(11.)
-            (self.root/"arena-origins"/(self.identity[0]+".blocked")).touch()
-            with self.assertRaises(ArenaBlocked):board_center(self.root,self.identity,11.01)
+                with self.assertRaises(ArenaBlocked):board_center(self.root,[*self.identity,self.epoch],11.01)
+            self._live(11.,epoch=uuid4().hex)
+            with self.assertRaises(ArenaBlocked):board_center(self.root,[*self.identity,self.epoch],11.01)
             self.assertFalse(board_path(self.root,self.identity).exists())
 
     def test_wireless_round_trip_same_origin_for_map_and_motion_no_move(self):
@@ -107,7 +107,8 @@ class OperatorSettings(unittest.TestCase):
             return reply
         with patch("malecns_lab.exhibit.arena_store.run_directory",return_value=root):
             exchange()
-            self.assertEqual(app.arena_frame(self.sid)["pose"]["forward_m"],1.5)
+            self.assertIsNone(app.arena_frame(self.sid)["pose"])
+            self.assertTrue(app.arena_frame(self.sid)["needs_center"])
             errors=[]
             def worker():
                 try:app.calibrate_origin(self.sid)
@@ -115,16 +116,16 @@ class OperatorSettings(unittest.TestCase):
             th=threading.Thread(target=worker);th.start();deadline=clock()+1
             while not (hostroot/"center-request.json").exists() and clock()<deadline:time.sleep(.003)
             board_link();self._live(clock())
-            command=exchange();self.assertEqual(command["op"],"set_center")
+            command=exchange();self.assertEqual(command["op"],"calibrate_frame")
             self.assertEqual(exchange()["op"],"poll")
             th.join(3);self.assertFalse(th.is_alive());self.assertFalse(errors,errors)
-            wire=app.arena_frame(self.sid)["pose"];self.assertEqual([wire[k] for k in ("forward_m","left_m","yaw_deg")],[0,0,-90])
+            wire=app.arena_frame(self.sid)["pose"];self.assertEqual([wire[k] for k in ("forward_m","left_m","yaw_deg")],[0,0,0])
             q=(0,-math.sqrt(.5),0,math.sqrt(.5))
             link=NS(profile_ok=True,wire_profile=NS(arena_identity=self.identity),
                     odom=(clock(),0.,0.,q,self.pose[:2],0.))
             origin,pose,*_=ArenaReader(root,root).sample(link)
             self.assertEqual(relative(origin,pose)[0],(0,0))
-            edge=(origin[0],origin[1]+2.16,0,1)
+            edge=(origin[0]+2.16,origin[1],1,0)
             with self.assertRaises(ArenaBlocked):check_motion(origin,edge,0,0,0,forward=.22)
             board.apply(command,clock()) # Replayed identity never translates a second time.
             self.assertFalse((boardroot/"next.json").exists())

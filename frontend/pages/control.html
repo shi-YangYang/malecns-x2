@@ -28,7 +28,7 @@
     <div class="direction-well">
       <div id="baseActions" class="base-grid" role="group" aria-label="移动方向" aria-description="可同时按住一个前后键和一个转向键，全部松开即停止。也支持键盘方向键。"></div>
     </div>
-    <div class="manual-mask" id="manualMask" role="status" hidden><strong>点点自主中，无法人工控制</strong></div>
+    <div class="manual-mask" id="manualMask" role="status" hidden><strong>自由模式中，无法人工控制</strong></div>
   </section>
   <section class="robot-card" aria-label="机器人画面">
     <div class="camera-stage">
@@ -102,8 +102,8 @@
         </g>
       </svg><svg class="camera-reticle" viewBox="0 0 100 80" aria-hidden="true" hidden><path d="M4 25V9h17m58 0h17v16m0 30v16H79m-58 0H4V55"/><circle cx="50" cy="40" r="14"/><circle cx="50" cy="40" r="4"/></svg><span id="cameraNote">等待画面</span></div>
 
-      <aside id="arenaMap" class="arena-map" data-state="waiting" aria-label="活动区俯视图" title="图上方为开机朝向">
-        <header><strong>活动区</strong><span class="arena-forward" title="图上方为开机朝向">↑ 前</span><span id="arenaSize">6 × 4 m</span></header>
+      <aside id="arenaMap" class="arena-map" data-state="waiting" aria-label="活动区俯视图" title="图上方为标定时的正前方">
+        <header><strong>活动区</strong><span class="arena-forward" title="图上方为标定时的正前方">↑ 前</span><span id="arenaSize">6 × 4 m</span></header>
         <svg class="arena-field" viewBox="-4.15 -2.90 8.3 5.8" aria-hidden="true" focusable="false">
           <defs><pattern id="arenaGrid" width="1" height="1" patternUnits="userSpaceOnUse">
             <path d="M0 1V0H1" fill="none" stroke="#527995" stroke-width=".036"/></pattern></defs>
@@ -147,7 +147,7 @@
       <label><input type="radio" name="profile" value="autonomous"><span>点点自主</span></label>
     </fieldset>
     <p data-profile-help></p>
-    <div class="arena-center-setting"><button data-center type="button">重新标定原点</button><span data-center-help></span></div>
+    <div class="arena-center-setting"><button data-center type="button">标定场地中心</button><span data-center-help></span></div>
   </div>
   <form id="operationForm" method="dialog" autocomplete="off">
     <label for="operationPin">模式密码</label>

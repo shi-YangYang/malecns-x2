@@ -8,12 +8,12 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 
-from .arena_view import pc2_sample
+from .arena_view import pc2_field
 from .arena_calibration import board_center, NOT_IDLE, NOT_READY
 from .agent_drive import fresh_arm
 from .contract import PRESETS, intent_for, qualified
 from .drive import DIRECTIONS, LEASE_SECONDS
-from .handoff import HANDSET_TAKEOVER
+from .handoff import HANDSET_TAKEOVER, free_wait
 from .live import atomic, load
 from .boot_identity import enrollment
 from .pc2_wire import ident, MAX_HOLD, ROUND, LINK_WINDOW, exchange, tx_lock
@@ -77,27 +77,24 @@ class BoardRounds:
         self.case=None;self.seq=0;self.until=0.;self.ended=False;self.hold=True;self.closed=False
         self.seen=set();self.release_ok=False;self.nominated=None;self.revoked=set()
 
-    def link(self, *, view=False):
+    def link(self, *, view=False, calibration=False):
         try:
             m=load(self.root/"link.json")
             if (m["mode"]=="real" and m["session"]==self.sid and 0<=time.monotonic()-m["t"]<.55 and
                     type(m["ready"]) is bool and type(m["handset_generation"]) is int and m["handset_generation"]>=0):
-                report = dict(ready=m["ready"],reason=m["reason"],handset_generation=m["handset_generation"],
+                report = dict(owner_observed=True,free_wait=free_wait(m),ready=m["ready"],reason=m["reason"],handset_generation=m["handset_generation"],
                             free_body_idle=m.get("free_body_idle") is True,
                             prepared_hold=m.get("prepared_hold") is True,
                             presets_ready=m["ready"] and m.get("presets_ready") is True,
                             direction_transfer=m.get("direction_transfer") is True,next_only=m.get("next_only"))
+                if m.get("panel_turn_handoff") is True: report["panel_turn_handoff"]=True
                 if m.get("manual_open_walk") is True: report["manual_open_walk"]=True
                 identity=m.get("arena_identity")
-                if m.get("center_calibration") is True and isinstance(identity,list) and len(identity)==2:
-                    report["center_frame"]=identity
-                if view:
-                    pose = pc2_sample(self.root.parent.parent, m.get("arena_identity"), time.monotonic())
-                    if pose is not None:
-                        report["arena"] = pose
+                if (view or calibration) and m.get("center_calibration") is True:
+                    report.update(pc2_field(self.root.parent.parent, identity, time.monotonic(), view=view))
                 return report
         except (OSError,KeyError,TypeError,ValueError): pass
-        return dict(ready=False,reason="等待 PC2 的运控反馈",handset_generation=0)
+        return dict(ready=False,reason="等待 PC2 的运控反馈",owner_observed=False,handset_generation=0)
 
     def end(self,why):
         # Always called under tx_lock; an end marker can never be retracted by renew.
@@ -157,10 +154,12 @@ class BoardRounds:
             (self.root/"heartbeat").touch()
             self.expire()
             op=msg.get("op")
-            fields={"set_center":{"id","generation","frame"},"poll":set(),"ack":{"id"},"release":{"id"},"stop":{"id"},"expired":{"id"},
+            fields={"calibrate_frame":{"id","generation","frame"},"poll":set(),"ack":{"id"},"release":{"id"},"stop":{"id"},"expired":{"id"},
                     "renew":{"id","seq","left_ms"},"neutral":{"id","next","left_ms"},
                     "preset":{"id","origin","preset","graph","generation","symbols","window_votes","age_ms"},
                     "start":{"id","seq","left_ms","origin","direction","graph","generation","symbols","window_votes","age_ms"}}
+            if op=="start" and msg.get("panel_hold") is True and "autonomous" not in msg:
+                fields[op].add("panel_hold")
             if op=="start" and msg.get("manual_open_walk") is True and "autonomous" not in msg:
                 fields[op].add("manual_open_walk")
             if op in ("start","preset") and msg.get("autonomous") is True:
@@ -170,12 +169,12 @@ class BoardRounds:
             if op=="renew" and msg.get("arm") is True and getattr(self,"prepare",False):
                 fields[op].add("arm")
             if op not in fields or set(msg)!=(fields[op]|{"op"}): raise ValueError("未知的无线动作字段")
-            if op=="set_center":
+            if op=="calibrate_frame":
                 rid=msg["id"]
                 if not ident(rid): raise ValueError("无效的请求编号")
                 if rid in self.seen: return
                 self.seen.add(rid)
-                report=self.link()
+                report=self.link(calibration=True)
                 error=None
                 if (late or not report.get("center_frame") or msg["frame"]!=report["center_frame"]
                         or type(msg["generation"]) is not int or msg["generation"]!=report.get("handset_generation")):
@@ -262,6 +261,7 @@ class BoardRounds:
             atomic(self.case/"decision.json",dict(schema="malecns.live-decision.v2",session=self.sid,request_id=rid,
                    graph_sha256=self.graph,handset_generation=gen,decoded=key,intent=intent_for(key),control="hold" if hold else None,
                    **({"autonomous":True} if m.get("autonomous") is True else {}),
+                   **({"panel_hold":True} if hold and m.get("panel_hold") is True and link.get("panel_turn_handoff") is True and "autonomous" not in m else {}),
                    **({"manual_open_walk":True} if m.get("manual_open_walk") is True else {}),
                    **({"agent_prepare":True} if self.prepare else {}),
                    symbols=m["symbols"],window_votes=m["window_votes"],created_mono=created))

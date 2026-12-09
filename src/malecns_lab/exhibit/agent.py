@@ -4,7 +4,9 @@ import re
 import threading
 from urllib import parse
 
-from .world_tools import WorldTools, intent as world_intent
+from .world_tools import WorldTools, FORECAST, WEATHER, intent as world_intent
+from .weather_question import bind as bind_weather
+from .visitor_interactions import interaction_call
 from .agent_activity import ActivityChat
 from .agent_scene import decision_prompt
 from .agent_receipts import asks_position, describe_event, related_event, receipt_note, system_rules
@@ -238,9 +240,21 @@ class VisitorAgent:
             return explain("Pose relative to the calibrated origin: "
                            f"forward={pose['forward_m']:.2f} m, left={pose['left_m']:.2f} m, "
                            f"heading={pose['yaw_deg']:.0f} degrees, positive to the left.")
-        if source := world_intent(q):
+        recent=(memory or {}).get("recent",[])
+        operation=state.get("operation") or {}
+        call = interaction_call(q,recent,operation.get("quiz_card") if read_only and operation.get("mode")=="free" else None)
+        source = world_intent(q)
+        weather=bind_weather(q,recent,world_intent,WEATHER,FORECAST) if not call else None
+        if weather:
+            kind,args=weather
+            if "reason" in args:
+                return explain({"kind":kind,**args,"guidance":"Ask for a city name or one valid date. Do not guess the location or give temperatures."})
+            call=weather
+        elif not call and source:
+            call=(source,{})
+        if call:
             if not online: return explain()
-            facts = self.engine.run(dict(raw=raw,q=q,lang=lang,state=state,local=(source,{}),online=False,read_only=read_only))
+            facts = self.engine.run(dict(raw=raw,q=q,lang=lang,state=state,local=call,online=False,read_only=read_only))
             return explain(facts.get("facts",{"lookup":"not_available"}), **({"source":facts["source"]} if "source" in facts else {}))
         if re.fullmatch(r".{0,12}(?:急停|立即停止|停下来|如何停止|怎么停|停下).{0,8}|(?:how (?:do|can) i )?(?:emergency stop|stop(?: the robot| it)?)(?: safely)?",q):
             return explain({"held_direction":"release to end input","bounded_moves":"end automatically",

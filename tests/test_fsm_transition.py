@@ -119,6 +119,44 @@ class RecordedDrive(unittest.TestCase):
                 self.assertEqual((result['end'],new[-1]),('release',(3980,0.,0.)))
                 self.doCleanups()
 
+    def test_manual_linear_to_turn_before_stand_is_a_new_bounded_yaw_only_grip(self):
+        for linear in ("forward","backward"):
+            for turn,sign in (("left",1),("right",-1)):
+                with self.subTest(linear=linear,turn=turn):
+                    link,session=self.prepare()
+                    session.drive(linear,{"created_mono":link.clock(),"panel_hold":True})
+                    i=len(link.writes); link.spin()
+                    self.assertEqual(link.writes[-1][1:],(0.,0.))
+                    # Use the recorded return frames, and release before any STAND frame.
+                    session.gate="panel_input";session.end=lambda:"release" if link.ms>=1780 else None
+                    out=session.drive(turn,{"created_mono":link.clock(),"panel_hold":True})
+                    samples=link.writes[i:]; rates=[sign*w for _,v,w in samples[:-1]]
+                    self.assertTrue(all(v==0 for _,v,_ in samples))
+                    self.assertEqual(rates[0],.25)
+                    self.assertAlmostEqual(max(rates),.60)
+                    self.assertTrue(all(0<=b-a<=.051 for a,b in zip(rates,rates[1:])))
+                    self.assertEqual((samples[-1],out["phase"],out["measured"]),((1780,0.,0.),"released",False))
+                    self.doCleanups()
+
+    def test_non_panel_grip_or_takeover_cannot_use_the_turn_handoff(self):
+        for first_panel,next_panel,takeover in ((False,True,False),(True,False,False),(True,True,True)):
+            with self.subTest(first=first_panel,next=next_panel,takeover=takeover):
+                l,s=self.prepare()
+                s.drive("forward",{"created_mono":l.clock(),"panel_hold":first_panel}); i=len(l.writes); l.spin()
+                s.gate="panel_input";s.end=lambda:"release" if l.ms>=1580 else None
+                rows=[r.copy() for r in FRAMES if r[0]>480]
+                if takeover:
+                    for r in rows:
+                        if r[0]>=1080:r[6]="rc"
+                l.rows=iter(rows)
+                if takeover:
+                    with self.assertRaises(HandsetTakeover):s.drive("right",{"created_mono":l.clock(),"panel_hold":next_panel})
+                    self.assertFalse(any(t>=1080 for t,v,w in l.writes[i:]))
+                else:
+                    s.drive("right",{"created_mono":l.clock(),"panel_hold":next_panel})
+                    self.assertEqual(max(abs(w) for _,_,w in l.writes[i:]),.25)
+                self.doCleanups()
+
     def test_new_grip_release_or_handset_during_return_cannot_run_later(self):
         for takeover in (False,True):
             with self.subTest(takeover=takeover):

@@ -16,6 +16,20 @@ WALK_ENTRY_WINDOW = .70       # Hard deadline for full MOVING confirmation, even
 ENTRY_FRAME_AGE = .15         # Native MC publishes at 10 Hz; don't bridge a missing entry frame.
 
 
+class RoutineWait(str):
+    """Readiness veto during normal execution, not a loss of operator authority."""
+
+
+PLAYER_BUSY = RoutineWait("等待机器人结束当前动作")
+BODY_SETTLING = RoutineWait("等待机器人持续站稳")
+
+
+def free_wait(report):
+    # Old receivers have no typed bit: recognize only these exact, known vetoes.
+    return (report["free_wait"] is True if "free_wait" in report else
+            report.get("reason") in (PLAYER_BUSY, BODY_SETTLING))
+
+
 def heading_delta(before, after):
     """World-vertical twist of q_now * inverse(q_start), independent of the fixed IMU mount."""
     x,y,z,w = after
@@ -284,7 +298,7 @@ class PhysicalFeedback:
         now = time.monotonic()
         if self.unique and not self.profile_ok:
             return getattr(self.wire_profile, "reason", "未匹配已核验的 X2 运控发布端，动作未开放")
-        if not self.unique or not self.mc or not self.odom or now-min(self.mc[0],self.odom[0]) > FRESH:
+        if not self.unique or not self.mc or not 0 <= now-self.mc[0] <= FRESH:
             return "等待单台 X2 的新鲜运控和腿部里程计反馈"
         m = self.mc[1]
         if gate == "await_owner": gate = "drive_start" if self.owns() else "standby"
@@ -293,11 +307,20 @@ class PhysicalFeedback:
         locomotion = not idle and (passive or gate == "drive") and self.owns()
         fsm = fsm_state(m)
         if fsm == SAFE: return f"X2 运控报告 SAFE（{SAFE}），动作未放行"
+        # A known native gait transition still vetoes the next command. Check
+        # handset/source interlocks before classifying it as an ordinary wait.
+        gait_wait = None
         if (m.body_status.value != 1 or not (m.action_info.status.value == 100 or (passive and m.action_info.status.value == 200))
                 or not (m.action_info.action_desc == "STAND_DEFAULT" or (locomotion and m.action_info.action_desc == "LOCOMOTION_DEFAULT"))):
-            return f"真机尚未确认站姿（姿态 {m.body_status.value}，模式 {m.action_info.action_desc}，状态 {m.action_info.status.value}）"
-        if not (fsm == STABLE or (fsm == MOVING and locomotion)):
-            return f"等待 X2 运控就绪（FSM={fsm}）"
+            gait_wait = f"真机尚未确认站姿（姿态 {m.body_status.value}，模式 {m.action_info.action_desc}，状态 {m.action_info.status.value}）"
+        elif not (fsm == STABLE or (fsm == MOVING and locomotion)):
+            gait_wait = f"等待 X2 运控就绪（FSM={fsm}）"
+        if gait_wait and not (
+                m.body_status.value == 1 and fsm in (STABLE,MOVING)
+                and gate in ("standby","panel_input","drive_settle") and self.owns()
+                and m.action_info.action_desc in ("LOCOMOTION_DEFAULT","STAND_DEFAULT")
+                and m.action_info.status.value in (100,200) and m.motion_status.player_state.value == 0):
+            return gait_wait
         src = m.input_source
         prior = src.name not in ("", "rc", self.source)
         if prior:
@@ -317,12 +340,15 @@ class PhysicalFeedback:
         # velocity, the factory player doesn't acquire the locomotion input source.
         if gate not in ("panel_input","standby","preset_playback","preset_settle") and not self.owns():
             return "预设需要本场已确认的控制源" if gate == "preset" else "本场未持有速度控制权"
-        if gate=="panel_input" and m.motion_status.player_state.value not in (0,1,2):
+        if (gate=="panel_input" or idle or gait_wait) and m.motion_status.player_state.value not in (0,1,2):
             return "播放器状态异常"
         if (idle or gate not in ("panel_input","preset","preset_playback")) and m.motion_status.player_state.value != 0:
-            return "等待机器人结束当前动作"
+            return PLAYER_BUSY if m.motion_status.player_state.value in (1,2) else "播放器状态异常"
+        if gait_wait: return RoutineWait(gait_wait)
         if gate == "drive" and not self.moving_confirmed():
             return "未收到行走运行确认，不续发速度"
+        if not self.odom or not 0 <= now-self.odom[0] <= FRESH:
+            return RoutineWait("等待新鲜的腿部里程计反馈")
         still_for = SOURCE_TIMEOUT_MS/1000. + .20 if prior else STILL_FOR
         # An accepted venue preset is observed, never re-sent. The chest IMU
         # can turn with the gesture. Require quiet base twist throughout, but
@@ -330,7 +356,7 @@ class PhysicalFeedback:
         if gate=="preset_playback" and not self.base_twist_quiet(): return "预设期间底盘未停稳"
         if (idle or (prior and gate not in ("preset_playback","preset_settle"))) and (not self.stationary() or self.still_since is None or self.stand_since is None
                      or min(self.mc[0]-self.stand_since, self.odom[0]-self.still_since) < still_for):
-            return "等待机器人持续站稳"
+            return BODY_SETTLING
         return None
 
     def can_brake(self):

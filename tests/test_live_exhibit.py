@@ -18,6 +18,7 @@ class InteractionGates(unittest.TestCase):
         self.app=app; self.addCleanup(app.journal.close)
         app.simroot=app.output/"test"; (app.simroot/"requests").mkdir(parents=True)
         app.state.update(brain="ready",sim="ready",session="test")
+        app.arena_frame=Mock(return_value={"pose":{"forward_m":0,"left_m":0,"yaw_deg":0,"ttl_ms":500}})
         app.proc=Mock(); app.proc.poll.return_value=None
         app.brain=Mock(); app.brain.graph_hash="test"
         app.decoder=Mock()
@@ -185,6 +186,19 @@ class InteractionGates(unittest.TestCase):
             for bad in (dict(final_stop=False),dict(sent_motion=False),
                         dict(drive_end=LINEAR_STALLED if key=="right" else TURN_STALLED)):
                 with self.assertRaises(RuntimeError):self.app._drive_result(self.rid,key,done,{**body,**bad})
+
+    def test_confirmed_sim_gait_refusal_is_not_a_connection_failure(self):
+        row=dict(skill="TURN_LEFT",forward_m=0.,lateral_m=0.,yaw_rad=0.,stopped=True)
+        body=dict(request_id=self.rid,drive_end="gait_transition_rejected",failure=None,
+                  final_stop=True,sent_motion=True,actions=[row])
+        done=dict(started=True,exit_code=0)
+        with patch.object(self.app,"_finish") as finish:
+            self.app._drive_result(self.rid,"left",done,body)
+            self.assertEqual(finish.call_args.args[1],"stopped")
+        for bad in (dict(final_stop=False),dict(failure="ownership_lost"),dict(request_id="stale"),
+                    dict(sent_motion=False),dict(actions=[{**row,"stopped":False}])):
+            with self.subTest(bad=bad),self.assertRaises(RuntimeError):
+                self.app._drive_result(self.rid,"left",done,{**body,**bad})
 
     def test_invalid_guard_is_never_a_recoverable_receipt(self):
         from malecns_lab.exhibit.drive import HEADING_GUARD

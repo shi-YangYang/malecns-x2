@@ -25,8 +25,6 @@ COMMANDS = {
     "/api/arena/walking-mode": Command(control.walking_mode),
     "/api/arena/calibrate": Command(control.calibrate_origin),
     "/api/operation-mode": Command(control.operation_mode),
-    "/api/operation-lease": Command(control.operation_lease),
-    "/api/agent/operation-lease": Command(control.operation_lease, display_token=True),
     "/api/projection": Command(projection.publish, display_token=True),
     "/api/connect": Command(control.connect),
     "/api/start": Command(control.connect),  # Existing clients.

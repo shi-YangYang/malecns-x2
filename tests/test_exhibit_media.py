@@ -138,8 +138,6 @@ class MediaTests(unittest.TestCase):
                                 self.assertEqual(http("GET",path)[0],200);self.assertIs(client.stream[2],sock)
                             self.assertEqual(http("GET",path+"0")[0],503)
                             b={"face":"hearts","session":sid}
-                            self.assertEqual(http("POST","/api/face",b)[0],409)
-                            app.state["sim"]="ready"
                             self.assertEqual(http("POST","/api/face",b,authorize=False)[0],403)
                             self.assertEqual(http("POST","/api/face",{**b,"face":"../other.mp4"})[0],400)
                             self.assertEqual(json.loads(http("POST","/api/face",b)[2]),{"status":"accepted","speech_accepted":True})
@@ -220,9 +218,7 @@ class MediaTests(unittest.TestCase):
                 app._event.assert_called_with("system",halted=False)
                 self.assertEqual(face("old")[0],409)
                 app.state["sim"]="waiting"
-                self.assertEqual(face(sid),(409,{"error":"机器人尚未就绪，表情没有发送。"}))
                 media.request.assert_not_called()
-                app.state["sim"]="ready"
                 for receipt in (False,None,True,{"accepted":True,"speech_accepted":False},{"accepted":True,"speech_accepted":True}):
                     with app.cv, patch("time.monotonic",return_value=float("inf")):app._expire_face()
                     media.request.reset_mock(); media.request.return_value=receipt

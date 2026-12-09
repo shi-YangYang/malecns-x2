@@ -8,7 +8,7 @@ from .arena_calibration import NOT_READY
 from .agent_drive import fresh_arm
 from .contract import read_robot_decision
 from .drive import DIRECTIONS, DrivePermit, switch_ticket
-from .handoff import HANDSET_TAKEOVER
+from .handoff import HANDSET_TAKEOVER, free_wait
 from .live import atomic, load
 from .pc2_wire import ident, paired, PROTOCOL, receive, ROUND, LINK_WINDOW, send, tls
 from .robot_session import registration
@@ -45,12 +45,16 @@ class HostRounds:
         if type(gen) is not int or gen<0 or type(link["ready"]) is not bool: raise ValueError("无效 PC2 状态")
         now=time.monotonic()
         # PC2 and the host have independent clocks. A full round is a conservative transit bound.
-        arena=from_wire(link.get("arena"),now,now-self.last_round)
+        ref=link.get("center_frame")
+        calibrated_protocol=isinstance(ref,list) and len(ref)==3 and ident(ref[2])
+        arena=from_wire(link.get("arena"),now,now-self.last_round) if calibrated_protocol else None
         self.last_round=now
         atomic(self.root/"link.json",dict(mode="real",session=self.sid,pc2_session=peer,t=now,
                **({"arena": arena} if arena else {}),
                manual_open_walk=link.get("manual_open_walk") is True,
-               center_frame=link.get("center_frame"),free_body_idle=link.get("free_body_idle") is True,
+               center_frame=ref if calibrated_protocol else None, needs_center=calibrated_protocol and link.get("needs_center") is True,
+               owner_observed=link.get("owner_observed",link["ready"] or "direction_transfer" in link) is True,
+               free_wait=free_wait(link),free_body_idle=link.get("free_body_idle") is True,
                ready=link["ready"],reason=link["reason"],handset_generation=gen,presets_ready=link.get("presets_ready") is True,
                next_only=link.get("next_only")))
         # Never retry a calibration if a receipt was lost. No browser-supplied coordinates.
@@ -67,11 +71,11 @@ class HostRounds:
             req=load(inbox)
             inbox.unlink()
             rid=req["id"]
-            if (op=={"op":"poll"} and not self.case and req["peer"]==peer and req["session"]==self.sid
+            if (calibrated_protocol and op=={"op":"poll"} and not self.case and req["peer"]==peer and req["session"]==self.sid
                     and req["generation"]==gen and req["frame"] and req["frame"]==link.get("center_frame")
                     and link.get("ready") and link.get("free_body_idle") and now < req["until"]):
                 self.center_pending=rid
-                op=dict(op="set_center",id=rid,generation=gen,frame=req["frame"])
+                op=dict(op="calibrate_frame",id=rid,generation=gen,frame=req["frame"])
             else:
                 atomic(self.root/"center-reply.json",dict(id=rid,ok=False,error=NOT_READY))
         return dict(protocol=PROTOCOL,session=peer,nonce=nonce,**op)
@@ -128,6 +132,8 @@ class HostRounds:
                                      message="接收器不支持自由行走"))
                     return {"op":"poll"}
                 proof["manual_open_walk"]=True
+            if self.permit and d.get("panel_hold") is True and not d.get("autonomous") and m["link"].get("panel_turn_handoff") is True:
+                proof["panel_hold"]=True
             if d.get("autonomous") is True: proof["autonomous"]=True
             if self.prepare: proof["agent_prepare"]=True
             if not self.permit:
