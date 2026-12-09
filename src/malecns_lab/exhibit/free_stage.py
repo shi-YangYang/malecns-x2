@@ -45,7 +45,8 @@ class FreeStage:
             # A fresh paired transport is independent of permission to dispatch.
             sid = a.state["session"]
             stamp = (sid, report.get("handset_generation") if observed else None, report.get("pc2_session"))
-            pose = a.arena_frame(sid)["pose"]
+            tracking = a.arena_frame(sid)
+            pose = tracking["pose"]
             live = bool(sid and not a.closing.is_set() and a.proc and a.proc.poll() is None
                         and a.simroot and not (a.simroot/"shutdown").exists() and
                         (bool(report) if real else a.state["sim"] in ("ready", "waiting")))
@@ -59,7 +60,9 @@ class FreeStage:
                 for key in ("end","stopped","measured","forward_m","yaw_deg","operation_exit"):
                     if result.get(key) is not None: receipt[key] = result[key]
             allowed = {r["key"] for r in a.state["catalog"]}
-            return dict(stamp=stamp, live=live, owner_observed=observed, pose=pose, idle=quiet, phase=cur.get("phase"),body_result=receipt,
+            return dict(stamp=stamp, live=live, owner_observed=observed, needs_center=tracking.get("needs_center") is True, pose=pose, idle=quiet, phase=cur.get("phase"),body_result=receipt,
+                        playing_gesture=(cur.get("id") if cur.get("id")==a.active and cur.get("id")==getattr(a,"free_round",None)
+                            and (cur.get("feedback") or {}).get("preset_playing") is True else None),
                         moves=sorted(k for k in DIRECTIONS & allowed if in_room(pose,k)),
                         gestures={k:r["label"] for k,r in PRESETS.items() if k in allowed and in_room(pose,k)
                                   and (a.mode!="real" or link.get("presets_ready") is True)}, faces=FACES)

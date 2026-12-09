@@ -82,6 +82,22 @@ await scenario('one utterance dismisses the overlay without cancelling the answe
     {state:body.op==='start'?'listening':body.op==='renew'?singleStates.shift():'idle'};
 }});
 
+await scenario('fresh starters on reset, stable while typing', async f => {
+  const buttons = [...document.querySelectorAll('.starter-prompt')];
+  const pair = () => buttons.map(b => b.textContent.trim());
+  const seen = new Set();
+  for (let round = 0; round < 4; round++) {
+    const before = pair();
+    check(before.every(q => q && !seen.has(q)), 'a recent starter was reused');
+    check(new Set(buttons.map(b => b.querySelector('use').getAttribute('href'))).size === 2, 'same topic twice');
+    before.forEach(q => seen.add(q));
+    f.edit('草稿'); f.client.sync(true);
+    check(before.join() === pair().join(), 'a status update changed the questions');
+    if (round < 3) f.reset.click();
+  }
+  check(seen.size === 8, 'expected eight distinct suggestions');
+});
+
 await scenario('starters with focus, draft and IME', async f => {
   f.input.focus();
   check(!f.starter.disabled, 'focused field disabled starters');

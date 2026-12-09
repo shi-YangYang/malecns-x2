@@ -67,20 +67,23 @@ class WalkingMode(TestCase):
         control.walking_mode(server,dict(req,walking_revision=1,mode="bounded"))
         self.assertIsNone(app.walk_ticket);self.assertFalse(app.open_grips)
 
-    def test_both_manual_modes_require_this_boot_center_even_for_first_press(self):
+    def test_only_panel_open_walk_can_start_before_the_first_calibration(self):
         app=LiveExhibit.__new__(LiveExhibit);app.mode="dev";app.cv=Condition()
         app.state=dict(session="s",halted=False,walking_revision=0,walking_mode="open",face_busy=False)
         app.active=app.change=None;app.calibrating=False;app.seen={};app.walk_ticket=None
         app.walk_stamp=app._walking_stamp({});app.open_grips=deque(maxlen=8)
         app.arena_frame=lambda _:{"pose":None};app._available=lambda _:True
         app.environment="development";app._start_round=Mock()
-        for mode in ("open","bounded"):
-            app.state["walking_mode"]=mode
-            with self.assertRaisesRegex(Unavailable,"标定"):
-                app.set_walking_mode("s",0,"open" if mode=="bounded" else "bounded")
-            with self.assertRaisesRegex(Unavailable,"标定"):
-                app.submit_from_panel("s","forward","a"*32,grip="b"*32)
-        app._start_round.assert_not_called()
+        self.assertTrue(app.submit_from_panel("s","forward","a"*32,grip="b"*32))
+        app._start_round.assert_called_once()
+        with self.assertRaisesRegex(Unavailable,"标定"): app.set_walking_mode("s",0,"bounded")
+        with self.assertRaisesRegex(Unavailable,"标定"): app.submit("forward","c"*32,grip="d"*32)
+        app.state["walking_mode"]="bounded"
+        with self.assertRaisesRegex(Unavailable,"标定"): app.submit_from_panel("s","forward","e"*32,grip="f"*32)
+        self.assertEqual(app._start_round.call_count,1)
+        self.assertEqual(check_motion(None,(1,2,1,0),0,0,.05,forward=.1,walking_mode="open"),(.1,0))
+        for restriction in ({"autonomous":True},{"extended":True}):
+            with self.assertRaises(ArenaBlocked): check_motion(None,(1,2,1,0),0,0,.05,forward=.1,walking_mode="open",**restriction)
 
     def test_current_peer_only_and_legacy_receiver(self):
         app=LiveExhibit.__new__(LiveExhibit);app.mode="real"

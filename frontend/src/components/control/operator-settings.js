@@ -1,5 +1,6 @@
 // The PIN and the uncommitted choice belong to this dialog, never to the shared screen state.
 import {bindTouchKeyboard} from '../display/touch-keyboard.js';
+import {message} from '../shared/message.js';
 import {getLocale, t} from '../../shared/locale.js';
 
 const hints = {
@@ -32,13 +33,13 @@ export function bindOperatorSettings(client) {
     show(find('h2'),recenter?'标定场地中心和朝向？':'临时设置');
     show(cancel,recenter?'返回':'关闭');
     show(submit,stage==='pin'?'进入设置':recenter?'确认标定':'应用选择');
-    show(find('[data-profile-help]'),current()!=='autonomous' && state.tracking==='uncalibrated'?'本次开机尚未标定，暂不能行走。':hints[choice]);
+    show(find('[data-profile-help]'),hints[choice]);
     show(find('[data-center-help]'),current()==='autonomous'?'切回人工模式后可标定原点。':!state.ready || state.tracking==='waiting'?'定位就绪后可标定原点。':'以当前位置和朝向标定场地。');
     status.hidden=!notice;show(status,notice);
     for(const item of dialog.querySelectorAll('button,input')) item.disabled=pending;
     for(const radio of radios) {
       radio.checked=radio.value===choice;
-      radio.disabled=pending || (radio.value!==current() && !(current()==='autonomous' && radio.value==='manual_bounded') && (!state.ready || state.tracking!=='calibrated'));
+      radio.disabled=pending || (!state.ready && state.tracking!=='uncalibrated' && radio.value!==current());
     }
     center.disabled=pending || current()==='autonomous' || !state.ready || state.tracking==='waiting';
     submit.disabled=pending || (stage==='settings' && (choice===current() || radios.find(r=>r.checked).disabled));
@@ -72,7 +73,7 @@ export function bindOperatorSettings(client) {
         if(snapshot===entry){stage='settings';notice='原点已标定';}
       }
     } catch(error) {
-      if(snapshot===entry)notice=error.message;
+      if(snapshot===entry){notice=error.message; if(step==='settings')message.error(notice,{key:'profile'});}
     } finally {
       pending=false;paint();
       if(snapshot===entry){arm();focus();}
@@ -81,7 +82,12 @@ export function bindOperatorSettings(client) {
   button.addEventListener('click',start);
   form.addEventListener('submit',e=>{e.preventDefault();execute();});
   submit.addEventListener('click',()=>{if(stage==='pin')form.requestSubmit();else execute();});
-  for(const radio of radios)radio.addEventListener('change',()=>{choice=radio.value;notice='';paint();arm();});
+  for(const radio of radios)radio.addEventListener('change',()=>{
+    if(radio.value!=='manual_open' && state.tracking==='uncalibrated'){
+      choice=current();message.info('请先在设置中标定场地中心和正前方',{key:'profile'});
+    }else choice=radio.value;
+    notice='';paint();arm();
+  });
   center.addEventListener('click',()=>{stage='center';notice='';paint();arm();focus();});
   cancel.addEventListener('click',()=>{if(stage==='center'){stage='settings';notice='';paint();arm();focus();}else close();});
   find('[data-close]').addEventListener('click',close);

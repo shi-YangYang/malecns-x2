@@ -238,6 +238,9 @@ class LocalNarrator:
         finally:
             finish()
 
+    def available(self):
+        with self.cv: return self.synthesis_available and not self.closed
+
     def busy(self):
         with self.cv:
             return self.playing is not None or self.pending is not None or self.processing == self.generation

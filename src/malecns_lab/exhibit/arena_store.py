@@ -124,7 +124,7 @@ class ArenaReader:
         self.directory=Path(root)/"arena-origins"
         self.runtime=Path(runtime) if runtime is not None else run_directory(root)
 
-    def sample(self, link):
+    def sample(self, link, *, require_center=True):
         now=time.monotonic()
         ident=getattr(link.wire_profile,"arena_identity",None)
         if not hasattr(link.wire_profile,"arena_identity"):
@@ -150,7 +150,7 @@ class ArenaReader:
             if vector is not None and (len(vector)!=2 or not all(type(v) in (int,float) and math.isfinite(v) for v in vector)
                                        or not math.isclose(math.hypot(*vector),measured,abs_tol=1e-5)):
                 raise ArenaBlocked(LOST)
-            origin = effective_origin(board_path(self.directory.parent, ident), list(ident), data["epoch"])
+            origin = effective_origin(board_path(self.directory.parent, ident), list(ident), data["epoch"]) if require_center else None
             return origin,pose,max(speed,measured),max(abs(angular),abs(heading_rate)),now-tic,vector
         except ArenaBlocked: raise
         except (TypeError,ValueError,KeyError,OverflowError): raise ArenaBlocked(LOST) from None

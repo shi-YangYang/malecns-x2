@@ -155,6 +155,9 @@ def execute(root, rid):
                         atomic(case/"free-player.json",dict(request_id=rid,t=min(player[0],odom[0]),idle=idle))
                         if idle: (case/"authorize-set").touch(exist_ok=True)
                         last_player_notice=now
+                    if ack and playing_at is not None and player[1]==2 and (last_sample is None or now-last_sample>=.1):
+                        last_sample=now
+                        atomic(case/"feedback.json",dict(request_id=rid,t=now,measured=True,preset_playing=True,player=2))
                     if (ack and playing_at is not None and idle_after_play is not None
                             and player[1]==0):
                         outcome="played"; break

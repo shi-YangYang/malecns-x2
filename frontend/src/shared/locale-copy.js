@@ -1,4 +1,6 @@
 // Visitor-facing exhibit copy; identifiers, data, visitor input and agent replies are not translated.
+import { starterTranslations } from './starter-prompts.js';
+
 const copy = new Map(Object.entries({
   '当前为人工模式，切换到自由模式':'Manual mode. Switch to free mode.', '自由模式':'Free mode','切回人工':'Take control','点点自主中':'Pip is in control',
   '正在查天气预报':'Checking the weather forecast','正在出脑区谜题':'Preparing a brain quiz','正在比较细胞':'Comparing cell types',
@@ -61,12 +63,11 @@ const copy = new Map(Object.entries({
   '请立即联系现场工作人员。':'Please contact a staff member immediately.',
   '没有收到可显示的提问，请再点一次麦克风。':'No question came through. Tap the microphone to try again.',
   '点这里，输入你的问题…':'Tap to type your question…',
-  '试试这样问':'Try asking','你的触角能闻到什么？':'What can your antennae smell?','带我看看左视叶':'Show me the left optic lobe',
+  '试试这样问':'Try asking', ...starterTranslations,
   '你和小果蝇点点的对话':'Your conversation with Pip','和点点聊天':'Chat with Pip','向点点提问':'Ask Pip','输入你的问题…':'Ask a question…','发送':'Send',
   '语音提问':'Talk to Pip','聆听中':'Listening','回答中':'Speaking','语音未连接':'Voice offline','语音使用中':'Voice in use','正在唤醒':'Waking up',
   '等点点应声后再说话':'Wait for Pip’s greeting, then speak.','说完稍停，麦克风会自动关闭':'Pause when you’re done. The microphone will close.','取消收音':'Cancel listening',
   '正在聆听':'Listening','点点在想':'Pip is thinking','点点在说':'Pip is speaking','结束语音':'End voice chat',
-  '问题由大模型回答，请勿输入个人信息':'AI-generated replies. Please keep personal details private.',
   '你':'You','果蝇':'Fruit fly','点点':'Pip','果蝇 · 点点':'Fruit fly · Pip','思考中':'Thinking','正在确认':'Checking','等待回应':'Waiting','动作旁白':'Action notes',
   '关闭图鉴':'Close finder','图鉴分类':'Browse by','神经元':'Neurons','神经连接':'Connections','按类型或编号搜索':'Search by type or ID','搜类型或编号':'Search by type or ID',
   '可选目标':'Results','上一页':'Previous','下一页':'Next','关闭讲解':'Close guide','关于作品':'About this exhibit','关闭':'Close',

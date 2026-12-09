@@ -6,9 +6,9 @@ COMPARE = "compare_cell_types"
 # A visitor can name the answer in either language, independent of display language.
 _REGIONS = {"optic":("视叶","optic lobe"), "central":("中央脑","central brain"), "vnc":("腹神经索","ventral nerve cord")}
 _CARDS = {
-    "vision": ("optic","复眼送来的视觉信号，最先会在哪个脑区处理？","Which region first processes visual input from my compound eyes?"),
-    "heading": ("central","哪一处有帮助我追踪朝向的环状活动？","Which region contains ring activity that tracks my heading?"),
-    "legs": ("vnc","哪个部位参与协调我的六条腿？","Which region helps coordinate my six legs?"),
+    "vision": ("optic","复眼视觉输入的早期处理","early processing of visual input from compound eyes"),
+    "heading": ("central","与朝向相关的环状神经活动","ring-shaped neural activity associated with heading"),
+    "legs": ("vnc","六条腿的运动协调","coordination of the six legs"),
 }
 CELL = r"[a-zA-Z0-9_][a-zA-Z0-9_./+\-]{0,39}"
 PARAMS = {
@@ -17,32 +17,29 @@ PARAMS = {
 }
 
 
+def quiz_topics(lang):
+    """Topic IDs and clues, never solutions or a script for the host."""
+    return {card:row[2 if lang=="en" else 1] for card,row in _CARDS.items()}
+
+
 def activity(name, args, lang):
     en = lang=="en"
     if name==QUIZ:
         card, choice = args["card"], args["choice"]
         key, zh, english = _CARDS[card]
-        question = english if en else zh
-        options = [_REGIONS[k][en] for k in _REGIONS]
-        item = dict(kind=name,available=True,key=card,card=card,question=question,options=options,source="展台脑图")
+        item = dict(kind=name,available=True,key=card,card=card,clue=english if en else zh,
+                    options=[labels[en] for labels in _REGIONS.values()],source="展台脑图")
         if choice=="ask":
-            return {**item,"guidance":"Ask the clue and offer the three choices. Wait for the visitor; do not give the answer."}
-        return {**item,"correct":choice==key,"solution":_REGIONS[key][en]}
+            return {**item,"round":"ask"}
+        return {**item,"round":"grade","correct":choice==key,"solution":_REGIONS[key][en]}
     from .agent_tools import find_cells
     def sample(name):
         cells, count = find_cells(name)
         return {"type":name,"count":count,"example_ids":[c["id"] for c in cells[:2]]}
     return dict(kind=COMPARE,available=True,key=":".join(args[k].casefold() for k in ("first","second")),
                 first=sample(args["first"]),second=sample(args["second"]),source="展台图谱样本",
-                scope="Loaded exhibit sample only, not whole-brain totals; zero means not in this sample.")
-
-
-def describe(item, en):
-    if item["kind"]==QUIZ:
-        return item["question"]+" "+(" / ".join(item["options"]))+("?" if en else "？")
-    a,b=item["first"],item["second"]
-    return (f"In the exhibit sample I found {a['count']} {a['type']} and {b['count']} {b['type']} cells." if en else
-            f"我在展台图谱样本里找到 {a['count']} 个 {a['type']}、{b['count']} 个 {b['type']} 细胞。")
+                scope="loaded_atlas_index", count_unit="indexed cells of the named type",
+                zero_means="not found in the displayed dataset")
 
 
 def _question_card(q):

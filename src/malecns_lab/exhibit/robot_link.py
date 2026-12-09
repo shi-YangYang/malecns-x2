@@ -111,18 +111,22 @@ class RobotLink(PhysicalFeedback):
 
     def registration(self, op):
         if op in (self.Op.INPUTACTION_ADD,self.Op.INPUTACTION_ENABLE):
-            self.arena.sample(self)  # Do not offer a sender without a trusted play area.
+            if self._open_panel_walk(): self.arena.sample(self, require_center=False)
+            else: self.arena.sample(self)
         r = self.Register.Request()
         r.request.header.stamp = self.node.get_clock().now().to_msg()
         r.action.value = op
         self._source(r.input_source)
         return self.reg.call_async(r)
 
+    def _open_panel_walk(self):
+        return getattr(self,"walking_mode","bounded")=="open" and not getattr(self,"autonomous",False)
+
     def velocity(self, forward, turn):
         if forward != 0 or turn != 0:
-            sample=self.arena.sample(self)
             extended=(time.monotonic()<self.preset_until or not self.mc or
                       self.mc[1].motion_status.player_state.value!=0)
+            sample=(self.arena.sample(self, require_center=False) if self._open_panel_walk() and not extended else self.arena.sample(self))
             forward,turn=check_motion(*sample, forward=forward, turn=turn, extended=extended,
                                       autonomous=getattr(self,"autonomous",False), walking_mode=getattr(self,"walking_mode","bounded"))
         m = self.Velocity()

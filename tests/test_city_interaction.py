@@ -33,7 +33,7 @@ class Cities(unittest.TestCase):
             w=WorldTools({},read=read)
             a=w.lookup(FORECAST,city="上海",date="明天");b=w.lookup(FORECAST,"en",city="New York",date="tomorrow")
             self.assertEqual((a["time"],b["time"]),("2026-12-09","2026-12-08"))
-            self.assertIn("New York",w.describe(b,"en"));self.assertIn("上海",w.describe(a,"zh"))
+            self.assertEqual(b["city_en"],"New York");self.assertEqual(a["venue"],"上海")
             self.assertEqual(w.lookup(FORECAST,city="上海市",date="2026-12-09"),a)
             self.assertEqual(w.lookup(FORECAST,city="New York",date="tomorrow"),b)
             forecast_calls=[v for v in calls if "latitude" in v]
@@ -41,7 +41,7 @@ class Cities(unittest.TestCase):
             for city,reason in (("泡泡城","city_not_found"),("York","city_not_found"),("Port","ambiguous_city")):
                 failed=w.lookup(WEATHER,city=city)
                 self.assertFalse(failed["available"]);self.assertEqual(failed["reason"],reason)
-                self.assertIn(city,w.describe(failed,"zh"))
+                self.assertEqual(city,failed["requested_city"]);self.assertNotIn("guidance",failed)
             self.assertEqual(len([v for v in calls if "latitude" in v]),2)
         failed=WorldTools({},read=Mock(side_effect=TimeoutError)).lookup(WEATHER,city="杭州")
         self.assertEqual(failed["reason"],"city_lookup_unavailable")
@@ -65,12 +65,12 @@ class Cities(unittest.TestCase):
             rev=enable(f)["revision"]
         self.addCleanup(f.close)
         now[0]+=8
-        f.planner=Mock(return_value=(QUIZ,{"card":"heading","choice":"ask"}))
+        f.planner=Mock(side_effect=[(QUIZ,{"card":"heading","choice":"ask"}),("share","追踪朝向的环状活动藏在哪？")])
         with f.admission(rev,visitor=True,priority=True):
             f.turn(rev);f.planner.assert_not_called()
         stage.data["idle"]=False;f.turn(rev);f.planner.assert_not_called()
         stage.data["idle"]=True;f.turn(rev)
-        self.assertEqual(f.planner.call_count,1)
+        self.assertEqual(f.planner.call_count,2)
         self.assertIn("朝向",f.caption);self.assertEqual(f.state()["quiz_card"],"heading")
         self.assertEqual(f.discovery_after-now[0],22)
         self.assertFalse(stage.calls)

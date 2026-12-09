@@ -1,10 +1,20 @@
 import { bindTouchKeyboard } from './touch-keyboard.js';
 import { bindChatVoice } from './chat-voice.js';
+import { drawStarterPair } from '../../shared/starter-prompts.js';
 import { $ } from '../../shared/dom.js';
 
 export function bindChatComposer(form, {state, ask, voiceRequest, voiceTurns}) {
   const input = $('agentPrompt'), send = $('agentSend'), reset = $('agentReset');
   const welcome = $('chatWelcome'), starters = [...welcome.querySelectorAll('.starter-prompt')];
+  function refreshStarters() {
+    const pair = drawStarterPair();
+    starters.forEach((button, i) => {
+      button.querySelector('use').setAttribute('href', '#fx-' + pair[i].icon);
+      button.querySelector('span').textContent = pair[i].text;
+      button.hidden = false;
+    });
+  }
+  refreshStarters();
   let composing = false, edits = 0;
   const mic = bindChatVoice($('agentVoice'),voiceRequest,sync,voiceTurns);
   const keyboard = bindTouchKeyboard(input, sync);
@@ -47,6 +57,6 @@ export function bindChatComposer(form, {state, ask, voiceRequest, voiceTurns}) {
     e.preventDefault();
     if (!e.repeat && !send.disabled) form.requestSubmit(send);
   });
-  return {sync, setDraft, checkPlayback: queued => mic?.checkPlayback(queued), stopVoice() { mic?.stop(); }, clear() { composing = false; setDraft(''); },
+  return {sync, setDraft, checkPlayback: queued => mic?.checkPlayback(queued), stopVoice() { mic?.stop(); }, clear() { composing = false; setDraft(''); refreshStarters(); },
     draft: () => input.value, revision: () => edits};
 }

@@ -294,7 +294,7 @@ class Arbitration(unittest.TestCase):
             self.assertEqual(intent("明天会下雨吗"),FORECAST)
             item=w.lookup(FORECAST,date="2026-12-09")
             self.assertTrue(item["available"])
-            self.assertIn("2026-12-09",w.describe(item,"en"))
+            self.assertEqual("2026-12-09",item["time"])
             row["time"]=["2026-12-07"]
             self.assertFalse(WorldTools({},read=read).lookup(FORECAST,date="2026-12-09")["available"])
             row["time"]=["2026-12-09"];row["precipitation_probability_max"][0]=150
@@ -320,7 +320,7 @@ class Arbitration(unittest.TestCase):
                 self.assertIn(name,menu)
                 return name,None
             self.assertEqual(set(menu),{"share","wait"})
-            return "share",None
+            return "share","深圳天气" if seen[-1]==WEATHER else "一则新闻"
         f=self.free;f.planner=pick;rev=enable(f)["revision"]
         # Exercise two public-source slots; the first default slot now invites the visitor.
         f.source_after.update({QUIZ:float("inf"),COMPARE:float("inf")})
@@ -333,6 +333,112 @@ class Arbitration(unittest.TestCase):
             voice.receipt(True,False)
         self.assertEqual(seen,[NEWS,WEATHER])
         self.assertFalse(self.stage.calls)
+
+    def test_model_can_pair_news_and_weather_before_reading_the_source(self):
+        from malecns_backend.native_voice import NativeNarrator
+        for kind in (NEWS, WEATHER):
+            with self.subTest(kind=kind), provider([tool(kind,gesture="wave"),tool("share",text="中国科学院报道了这项发现。" if kind==NEWS else "深圳气温是二十二度。")]) as (agent,requests):
+                self.server.agent=agent
+                self.server.voice=voice=NativeNarrator();voice.connected(True)
+                agent.world=Mock(wraps=WorldTools({}))
+                agent.world.lookup.return_value=dict(kind=kind,available=True,time="2026-12-08T00:00:00+00:00",
+                    title="科学发现",source="中国科学院",celsius=22,precip_mm=0,venue="深圳")
+                f=self.free;rev=enable(f)["revision"];self.now+=f.FIRST_DISCOVERY
+                self.stage.start=Mock(return_value="round-1")
+                self.assertEqual(f.turn(rev),.1)
+                agent.world.lookup.assert_called_once_with(kind,"zh")
+                self.assertIsNone(voice.take_text())
+                self.stage.start.assert_called_once_with(f.stamp,"gesture","wave")
+                schema={t["function"]["name"]:t["function"]["parameters"] for t in requests[0]["tools"]}
+                self.assertNotIn("gesture",schema)  # source selection does not offer an independent motor tool
+                self.assertCountEqual(schema[kind]["properties"]["gesture"]["enum"],["none","wave"])
+                self.assertNotIn("gesture",schema[kind]["required"])
+                share={t["function"]["name"]:t["function"]["parameters"] for t in requests[1]["tools"]}
+                self.assertEqual(set(share),{"share","wait"})
+                self.assertNotIn("gesture",share["share"]["properties"])
+                self.stage.data["playing_gesture"]="round-1"
+                f.turn(rev)
+                self.assertEqual(f.phase,"share");self.assertEqual(voice.take_text(),f.caption)
+                self.assertIn("中国科学院" if kind==NEWS else "深圳",f.caption)
+                self.assertEqual(len(f.published),1)
+                self.stage.data.pop("playing_gesture");f.close();voice.close()
+
+    def test_comparisons_reach_writer_with_facts_and_only_spoken_same_kind_history(self):
+        f=self.free; rev=enable(f)["revision"]
+        f.planner=Mock(side_effect=[(COMPARE,dict(first="L2",second="PFL2")),("share","样本里的 L2 更多。"),
+                                    (COMPARE,dict(first="L1",second="L2")),("share","这对类型哪一个更常见？")])
+        for _ in range(2):
+            self.now+=50; f.turn(rev)
+        first,second=(f.planner.call_args_list[n].args for n in (1,3))
+        for expected,(_,obs,menu) in zip(("L2","L1"),(first,second)):
+            self.assertEqual(set(menu),{"share","wait"})
+            facts=obs["public_observation"]
+            self.assertEqual((facts["first"]["type"],facts["scope"]),(expected,"loaded_atlas_index"))
+            self.assertIn("count",facts["second"])
+        self.assertEqual(first[1]["recent_same_kind_lines"],[])
+        self.assertEqual(second[1]["recent_same_kind_lines"],["样本里的 L2 更多。"])
+        self.assertEqual(f.caption,"这对类型哪一个更常见？")
+        self.assertFalse(self.stage.calls)
+
+    def test_quiz_history_narrows_normal_and_discovery_menus_before_lookup(self):
+        from malecns_lab.exhibit.visitor_interactions import quiz_topics
+        cards=quiz_topics("zh"); f=self.free;rev=enable(f)["revision"]
+        asked=[];mode=["discovery"]
+        world=self.server.agent.world; world.lookup=Mock(wraps=world.lookup)
+        def pick(agent,obs,menu):
+            if "share" in menu:
+                facts=obs["public_observation"]
+                self.assertTrue({"options","solution","question"}.isdisjoint(facts))
+                self.assertEqual(facts["clue"],cards[asked[-1]])
+                return "share",facts["clue"]+"在哪儿？"
+            self.assertEqual("discovery" in obs,mode[0]=="discovery")
+            self.assertEqual(obs["asked_quiz_topics"],{k:cards[k] for k in asked})
+            expected=cards.keys()-set(asked)
+            if not expected:
+                self.assertNotIn(QUIZ,menu)
+                return "wait",3
+            spec=next(t["function"] for t in free_planner.schemas(menu) if t["function"]["name"]==QUIZ)
+            prop=spec["parameters"]["properties"]["card"]
+            self.assertEqual(set(prop["enum"]),expected)
+            for k in asked:
+                with self.assertRaises(free_planner.InvalidChoice):
+                    free_planner.decision({"name":QUIZ,"args":{"card":k,"choice":"ask"}},menu)
+            k=next(k for k in cards if k in expected)
+            self.assertIn(cards[k],prop["description"]);asked.append(k)
+            return free_planner.decision({"name":QUIZ,"args":{"card":k,"choice":"ask"}},menu)
+        f.planner=pick
+        for step in range(len(cards)+1):
+            self.now+=60
+            if step==1:
+                mode[0]="normal";f.discovery_after=float("inf")
+                f.pace.visible(self.now,"expression")  # Normal planning, not an overdue visible beat.
+            else:
+                mode[0]="discovery";f.discovery_after=self.now
+            f.turn(rev)
+        self.assertCountEqual(asked,cards); self.assertEqual(world.lookup.call_count,len(cards))
+        self.assertEqual(f.state()["quiz_card"],asked[-1]);self.assertTrue(f.sources(self.now))
+        self.assertNotIn(QUIZ,f.sources(self.now))
+        self.now+=f.QUIZ_REVISIT
+        self.assertEqual(set(f.sources(self.now)[QUIZ]),set(cards))
+        self.assertEqual(f.asked_quiz_topics(self.now),{})
+
+    def test_no_stock_quiz_on_no_model_line(self):
+        f=self.free;rev=enable(f)["revision"]
+        with provider([tool(QUIZ,card="legs",choice="ask"),tool("share"),tool("wait",seconds=4)]) as (agent,_):
+            self.server.agent=agent;self.now+=8;f.turn(rev)
+        self.assertEqual(f.phase,"waiting")
+        self.assertIsNone(f.shared_quiz);self.assertFalse(f.report_lines);self.assertFalse(self.stage.calls)
+        self.assertFalse(f.asked_quiz_topics(self.now))
+
+    def test_public_delivery_choice_cannot_change_tool_arguments_or_add_gait(self):
+        menu={FORECAST:None,"gesture":{"wave":"挥手"}}
+        for cue in ("wave","none","right","bogus"):
+            call=dict(name=FORECAST,args=dict(date="tomorrow",city="深圳",gesture=cue))
+            if cue in ("wave","none"):
+                self.assertEqual(free_planner.decision(call,menu),(FORECAST,({"date":"tomorrow","city":"深圳"},cue)))
+            else:
+                with self.assertRaises(free_planner.InvalidChoice):free_planner.decision(call,menu)
+        self.assertNotIn("gesture",free_planner.schemas({NEWS:None})[0]["function"]["parameters"]["properties"])
 
     def test_source_failure_and_rejected_motion_do_not_freeze_or_replay(self):
         f=self.free;rev=enable(f)["revision"];world=self.server.agent.world
@@ -394,7 +500,7 @@ class Arbitration(unittest.TestCase):
         with self.free.manual(self.free.rev):pass
 
     def test_real_planner_protocol_with_only_grounded_share_after_lookup(self):
-        with provider([tool(NEWS),tool("share")]) as (agent,requests):
+        with provider([tool(NEWS),tool("share",text="这是来自中国科学院的发现。")]) as (agent,requests):
             self.server.agent=agent
             agent.world=Mock(wraps=WorldTools({}))
             agent.world.lookup.return_value=dict(kind=NEWS,time="2026-12-04",title="一则核实过的新闻",available=True,source="中国科学院")
@@ -402,7 +508,7 @@ class Arbitration(unittest.TestCase):
             self.assertEqual(self.stage.calls,[])
             self.assertIn("中国科学院",self.free.caption)
             names=lambda request:{t["function"]["name"] for t in request["tools"]}
-            self.assertEqual(names(requests[0]),{"focus","move","gesture","expression","wait",NEWS,WEATHER,FORECAST,QUIZ,COMPARE})
+            self.assertEqual(names(requests[0]),{"focus","speak","move","gesture","expression","wait",NEWS,WEATHER,FORECAST,QUIZ,COMPARE})
             self.assertEqual(names(requests[1]),{"share","wait"})
             self.assertNotIn("一则核实过的新闻",str(self.free.recent))
             self.assertNotIn("chat",requests[0]["messages"][1]["content"])
@@ -484,18 +590,58 @@ class Arbitration(unittest.TestCase):
         f.pace.themes.extend(["方向感","视觉"])  # Silent focus changes cannot recycle the same words.
         self.assertNotIn("气味",f.pace.topics());self.assertNotIn("味觉",f.pace.topics())
 
-    def test_short_line_invites_a_visible_reply_but_can_be_declined(self):
+    def test_after_speech_the_next_beat_is_not_a_script(self):
         f=self.free;rev=enable(f)["revision"]
         f.planner=Mock(side_effect=[("focus","平衡"),("speak","wonder"),("narrate","我如何辨认转动？")])
         self.assertEqual(f.turn(rev),0)  # no stage delay for invisible preparation
         f.turn(rev)
-        self.assertEqual(set(f.choices(self.stage.data)),{"move","gesture","expression","wait"})
+        self.assertTrue({"focus","move","gesture","expression","wait"} <= set(f.choices(self.stage.data)))
         voice=self.server.voice=Mock();voice.busy.return_value=True
         f.turn(rev);self.assertEqual(f.planner.call_count,3)
         voice.busy.return_value=False
         self.assertIn("focus",f.choices(dict(self.stage.data,moves=[],gestures={},faces={})))
         f.planner=Mock(return_value=("wait",3));f.turn(rev)
         self.assertIn("focus",f.choices(self.stage.data));self.assertFalse(self.stage.calls)
+
+    def test_speech_starts_on_its_own_gesture_not_on_enqueue_or_an_old_receipt(self):
+        from malecns_backend.native_voice import NativeNarrator
+        f=self.free; self.server.voice=voice=NativeNarrator(); voice.connected(True)
+        rev=enable(f)["revision"]; f.theme="气味"
+        self.stage.start=Mock(return_value="wave-round")
+        f.planner=Mock(side_effect=[("speak",("wonder","wave")),("narrate","熟水果的香味从哪来？")])
+        self.assertEqual(f.turn(rev),.1)
+        self.stage.start.assert_called_once_with(f.stamp,"gesture","wave"); self.assertIsNone(voice.take_text())
+        self.stage.data.update(idle=False,playing_gesture="other"); f.turn(rev); self.assertIsNone(voice.take_text())
+        self.stage.data["playing_gesture"]="wave-round"; f.turn(rev)
+        self.assertEqual(voice.take_text(),"熟水果的香味从哪来？")
+        f.turn(rev);self.stage.start.assert_called_once();self.assertIsNone(voice.take_text())
+
+    def test_unscripted_opening_and_read_only_correction(self):
+        from malecns_backend.native_voice import NativeNarrator
+        f=self.free;self.server.voice=voice=NativeNarrator();voice.connected(True)
+        rev=enable(f)["revision"]
+        f.planner=Mock(side_effect=[free_planner.InvalidChoice("tool_not_offered"),
+                                    ("speak","wonder"),("narrate","今天我想把小小的好奇说出来。")])
+        f.turn(rev)
+        self.assertEqual(voice.take_text(),"今天我想把小小的好奇说出来。")
+        self.assertIsNone(f.planner.call_args.args[1]["topic_fact"]);self.assertFalse(self.stage.calls)
+
+    def test_no_stock_line_or_repeated_line_when_authorship_fails(self):
+        f=self.free; rev=enable(f)["revision"]; f.theme="视觉"; f.last_lines["视觉"]="你好"
+        for outcome in (free_planner.InvalidChoice("text_not_suitable"),("narrate","你好")):
+            with self.subTest(outcome=outcome):
+                f.pace.lines=0
+                f.planner=Mock(side_effect=[("speak","explain"),outcome])
+                f.turn(rev);self.assertEqual(f.caption,"");self.assertFalse(self.stage.calls)
+                self.assertIn("focus",f.choices(self.stage.data))
+
+    def test_speech_companion_cannot_be_a_direction_or_an_unoffered_gesture(self):
+        offered={"speak":("wonder",),"gesture":{"wave":"Wave"}}
+        for cue in ("wave","none","left","preset_1002_1"):
+            call={"name":"speak","args":{"style":"wonder","gesture":cue}}
+            if cue in ("wave","none"): self.assertEqual(free_planner.decision(call,offered),("speak",("wonder",cue)))
+            else:
+                with self.assertRaises(free_planner.InvalidChoice): free_planner.decision(call,offered)
 
     def test_variety_recommends_only_currently_available_public_tools(self):
         f=self.free;rev=enable(f)["revision"]
@@ -529,7 +675,7 @@ class Arbitration(unittest.TestCase):
             self.free.turn(rev)
             self.assertEqual([x[1:] for x in self.stage.calls],[("expression","blink")])
             repair={t["function"]["name"] for t in requests[1]["tools"]}
-            self.assertEqual(repair,{"expression","wait"})
+            self.assertEqual(repair,{"expression","speak","wait"})
             self.assertEqual(json.loads(requests[1]["messages"][1]["content"])["correction"],"value_not_offered")
         self.free.close();self.stage.calls.clear()
         with provider([tool("wait",seconds=63),tool("wait",seconds=-1)]) as (agent,requests):
@@ -538,7 +684,7 @@ class Arbitration(unittest.TestCase):
             self.assertEqual((len(requests),self.free.phase,self.stage.calls),(2,"waiting",[]))
 
     def test_grounded_correction_and_revocation_do_not_expand_authority(self):
-        with provider([tool(NEWS),tool("wait",seconds=12),tool("share")]) as (agent,requests):
+        with provider([tool(NEWS),tool("wait",seconds=12),tool("share",text="中国科学院发布了一则新消息。")]) as (agent,requests):
             self.server.agent=agent;agent.world=Mock(wraps=WorldTools({}))
             agent.world.lookup.return_value=dict(kind=NEWS,time="2026-12-05",title="外部标题",available=True,source="中国科学院")
             agent.read_position=Mock(side_effect=[dict(forward_m=x,left_m=0,yaw_deg=30) for x in (.1,.2,.3)])
@@ -689,8 +835,10 @@ class Receivers(unittest.TestCase):
                 state,name=next(samples)
                 player=Obj(player_state=Obj(value=state),motion=name,type=Obj(value=1),control_area=Obj(value=row["area"]))
                 obj.link.mc=(now[0],Obj(motion_status=player))
-            obj.tick=tick
-            return RobotSession.observe_free_preset(obj,row)
+            obj.tick=tick; obj.feedback=Mock()
+            result=RobotSession.observe_free_preset(obj,row)
+            obj.feedback.assert_called_once_with(True,preset_playing=True)
+            return result
         result=observe([(0,""),(1,row["asset"]),(2,row["asset"]),(0,"")])
         self.assertEqual((result["phase"],result["end"],result["stopped"]),("completed","preset_played",False))
         with self.assertRaisesRegex(RuntimeError,"其他动作"):
@@ -773,7 +921,7 @@ class Receivers(unittest.TestCase):
     def test_invalid_tools_multiple_actions_and_arbitrary_distances_never_admitted(self):
         for call in ({"name":"move","args":{"cue":"right","degrees":360}},
                      {"name":"move","args":{"cue":"forward_left"}},{"name":"raw_sdk","args":{}},
-                     {"name":"share","args":{"text":"go"}},{"name":"wait","args":{"seconds":True}}):
+                     {"name":"share","args":{"text":"go","cue":"forward"}},{"name":"wait","args":{"seconds":True}}):
             with self.assertRaises(ValueError):
                 free_planner.decision(call,{"move":["right","forward"],"wait":None,"share":None})
 
@@ -807,7 +955,7 @@ class Observations(unittest.TestCase):
         now=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
         cfg={"X2_VENUE_LATITUDE":"32","X2_VENUE_LONGITUDE":"119","X2_VENUE_NAME":"Test"}
         ok=WorldTools(cfg,read=lambda u:json.dumps({"current":{"time":now,"temperature_2m":18,"precipitation":0}}).encode())
-        self.assertIn("18",ok.describe(ok.lookup(WEATHER),"en"))
+        self.assertEqual(18,ok.lookup(WEATHER)["celsius"])
         for read in (lambda u:b"{}",lambda u:b'{"current":{"time":"2020-01-01T00:00","temperature_2m":20,"precipitation":0}}',
                      Mock(side_effect=TimeoutError)):
             self.assertFalse(WorldTools(cfg,read=read).lookup(WEATHER)["available"])

@@ -33,19 +33,23 @@ _PARAMS = {**games.PARAMS, WEATHER:{"city":cities.CITY_FIELD},
            FORECAST:{"date":{"type":"string","maxLength":40},"city":cities.CITY_FIELD}}
 
 
-def read_schema(name, *, autonomous=False):
+def read_schema(name, *, autonomous=False, quiz_cards=None):
     props=dict(_PARAMS.get(name, {})); desc=DESCRIPTIONS[name]
     if name==FORECAST:
         start=dates.today()
         desc+=f" 所选城市当天起可查 {dates.HORIZON} 天；展馆今天是 {start}。"
     if autonomous and name==games.QUIZ:
         props["choice"]={"type":"string","enum":["ask"]}
+        if quiz_cards is not None:
+            cards=[c for c in props["card"]["enum"] if c in quiz_cards]
+            props["card"]={**props["card"],"enum":cards,
+                           "description":"可选的新线索："+ "；".join(f"{c}: {quiz_cards[c]}" for c in cards)}
     return {"type":"function","function":{"name":name,"description":desc,"parameters":{
         "type":"object","properties":props,"required":[k for k in props if k!="city"],"additionalProperties":False}}}
 
 
-def valid_args(name, args, *, autonomous=False):
-    schema=read_schema(name,autonomous=autonomous)["function"]["parameters"]
+def valid_args(name, args, *, autonomous=False, quiz_cards=None):
+    schema=read_schema(name,autonomous=autonomous,quiz_cards=quiz_cards)["function"]["parameters"]
     props=schema["properties"]
     if not isinstance(args,dict) or not set(schema["required"])<=args.keys()<=props.keys(): return False
     for k,v in args.items():
@@ -105,7 +109,7 @@ class WorldTools:
                     entry=cities.locate(raw,self.read)
                     self.remember(self.locations,key,entry,86400 if entry[0] else 120)
                 city,error=entry
-                if error:return {"available":False,"kind":name,**error,"guidance":"Report the lookup result or ask to disambiguate. Do not provide another city's weather."}
+                if error:return {"available":False,"kind":name,**error}
             day=None
             if name==FORECAST:
                 start=dates.today() if city.zone==dates.ZONE else dates.today(city.zone)
@@ -192,25 +196,3 @@ class WorldTools:
                 continue
             return dict(available=True, kind=NEWS, title=title, url=link, source="NASA", time=stamp.isoformat())
         raise ValueError("No recent eligible story")
-
-    @staticmethod
-    def describe(item, lang):
-        en = lang == "en"
-        if not item["available"]:
-            if item["kind"] in (WEATHER,FORECAST):
-                place=item.get("requested_city") or item.get("venue") or ("the venue" if en else "展馆")
-                if item.get("reason")=="ambiguous_city":
-                    return (f"Which {place} did you mean? " if en else f"你指的是哪个{place}？")+ " / ".join(item["candidates"])
-                return f"I couldn’t verify the weather for {place}." if en else f"我查不到{place}的可靠天气数据。"
-            return "I couldn’t verify a recent science headline." if en else "我暂时没查到能核实日期的科学新闻。"
-        if item["kind"] in games.PARAMS:
-            return games.describe(item,en)
-        stamp = item["time"][:16].replace("T", " ")
-        place=item.get("city_en" if en else "venue") or item.get("venue")
-        if item["kind"] == FORECAST:
-            return (f"{place}, {stamp}: {item['min_c']} to {item['max_c']} °C, with a peak rain chance of {item['rain_pct']}% (Open-Meteo)." if en else
-                    f"按 Open-Meteo 的预报，{place} {stamp} 预计 {item['min_c']} 到 {item['max_c']} 度，最高降雨概率 {item['rain_pct']}%。")
-        if item["kind"] == WEATHER:
-            return (f"Open-Meteo, {stamp} UTC: {place}, {item['celsius']} °C; precipitation {item['precip_mm']} mm." if en else
-                    f"Open-Meteo 在 {stamp} UTC 的数据：{item['venue']}气温 {item['celsius']}°C，降水量 {item['precip_mm']} 毫米。")
-        return (f"NASA · {stamp[:10]}: {item['title']}" if en else f"{item['source']}，{stamp[:10]}：{item['title']}。")

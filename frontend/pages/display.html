@@ -57,15 +57,15 @@
         </div>
         <div class="welcome-prompts" role="group" aria-label="试试这样问">
           <span class="prompt-caption" aria-hidden="true">试试这样问</span>
-          <button type="button" class="starter-prompt" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a2.5 2.5 0 1 0-2.5-2.5M5.5 17H12a2 2 0 1 1-2 2"/></svg><span>你的触角能闻到什么？</span></button>
-          <button type="button" class="starter-prompt" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></svg><span>带我看看左视叶</span></button>
+          <button type="button" class="starter-prompt" disabled hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use></use></svg><span></span></button>
+          <button type="button" class="starter-prompt" disabled hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use></use></svg><span></span></button>
         </div>
       </div>
       <div id="chat" role="log" aria-label="你和小果蝇点点的对话" aria-live="polite" aria-relevant="additions" aria-atomic="false"></div>
     </div>
     <form id="agentForm" class="agent-form" aria-label="和点点聊天">
       <div class="agent-composer">
-        <textarea id="agentPrompt" inputmode="text" virtualkeyboardpolicy="auto" aria-label="向点点提问" aria-describedby="cloudNote" rows="2" autocomplete="off" enterkeyhint="send" placeholder="点这里，输入你的问题…" disabled></textarea>
+        <textarea id="agentPrompt" inputmode="text" virtualkeyboardpolicy="auto" aria-label="向点点提问" rows="2" autocomplete="off" enterkeyhint="send" placeholder="点这里，输入你的问题…" disabled></textarea>
         <button id="agentVoice" aria-haspopup="dialog" aria-controls="voiceCapture" class="composer-voice" type="button" aria-label="语音提问" aria-pressed="false" hidden disabled>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3m-3 0h6"/></svg>
           <span aria-live="polite">语音提问</span>
@@ -74,7 +74,6 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-forward"></use></svg>
         </button>
       </div>
-      <p id="cloudNote" hidden>问题由大模型回答，请勿输入个人信息</p>
     </form>
   </section>
 </main>

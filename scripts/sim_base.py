@@ -91,12 +91,14 @@ def main():
         from exhibit.contract import BASE, read_decision
         from exhibit.drive import CHORDS, DIRECTIONS, HEADING_GUARD, SWITCH_WINDOW, RenewedVelocity, SimPermit, stall_reason, straight_steering, switch_ticket
         from exhibit.joystick import BodyTravel, DriveStick, speed_bounds
-        launch_origin=effective_origin(session/"arena-center.json", registration["session_id"], sim_origin(startup))
         marker=session/"arena-preset.json"
         preset_until=json.loads(marker.read_text())["until"] if marker.exists() else 0.
         decision, root = read_decision(session, args.request)
         if decision["decoded"] in DIRECTIONS:
             permit = SimPermit(root, args.request)
+        open_panel=bool(permit and decision.get("manual_open_walk") is True and not decision.get("autonomous"))
+        def center(): return effective_origin(session/"arena-center.json",registration["session_id"],sim_origin(startup))
+        launch_origin=None if open_panel else center()
         skill = BASE[decision["decoded"]]["skill"]
         actions = [skill]
     else:
@@ -146,11 +148,10 @@ def main():
             o=core.odom
             try:
                 if not o or value[1]!=0: raise ArenaBlocked("没有可用的活动区定位")
-                v,w=check_motion(launch_origin,sim_pose(o.position,o.quaternion),math.hypot(*o.linear[:2]),
+                extended=(time.monotonic()<preset_until or not speed_frame or speed_frame[1].motion_status.player_state.value!=0)
+                v,w=check_motion(center() if open_panel and extended else launch_origin,sim_pose(o.position,o.quaternion),math.hypot(*o.linear[:2]),
                                  o.angular[2],time.monotonic()-o.received,velocity_xy,forward=value[0],turn=value[2],autonomous=decision.get("autonomous") is True,
-                                 walking_mode="open" if permit and decision.get("manual_open_walk") is True else "bounded",
-                                 extended=(time.monotonic()<preset_until or not speed_frame or
-                                           speed_frame[1].motion_status.player_state.value!=0))
+                                 walking_mode="open" if open_panel else "bounded", extended=extended)
                 value=(v,0.,w)
             except ArenaBlocked as exc:
                 # The SDK classifies exceptions from its publisher as transport failures.

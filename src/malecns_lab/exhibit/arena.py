@@ -89,7 +89,11 @@ class PlanarVelocity:
 
 def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forward=0., turn=0., preset=None, extended=False, autonomous=False, walking_mode="bounded"):
     """Return the effective stick. Reserve a lost SDK lease and braking before the bounded outer edge."""
-    pos, heading = relative(origin, pose)
+    checked_pose(pose)
+    open_stick = walking_mode == "open" and not (autonomous or extended or preset is not None)
+    if not open_stick:
+        if origin is None: raise ArenaBlocked("请先在设置中标定场地中心和正前方")
+        pos, heading = relative(origin, pose)
     if (not all(type(v) in (float,int) and math.isfinite(v) for v in (speed,yaw_rate,age,forward,turn))
             or speed < 0. or not 0. <= age <= POSE_AGE):
         raise ArenaBlocked("活动区定位已失效，本次未放行")
@@ -99,8 +103,9 @@ def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forwar
                 or not all(type(v) in (float,int) and math.isfinite(v) for v in velocity_xy)):
             raise ArenaBlocked("活动区速度观测无效")
         vx,vy=velocity_xy
-        fx,fy=origin[2:]
-        normal=(vx*fx+vy*fy,-vx*fy+vy*fx)
+        if not open_stick:
+            fx,fy=origin[2:]
+            normal=(vx*fx+vy*fy,-vx*fy+vy*fx)
         ground=math.hypot(vx,vy)
         # Do not discard a larger native speed or infer no drift from noisy differences.
         uncertainty=max(0.,speed-ground)+.06
@@ -119,7 +124,7 @@ def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forwar
 
     # An open walk is an operator-held drive, not a general exception for every actuator.
     # Pose, odometry freshness, leased input and physical speed protections still apply.
-    if walking_mode == "open" and not autonomous and not extended:
+    if open_stick:
         return forward, turn
 
     faces=[]

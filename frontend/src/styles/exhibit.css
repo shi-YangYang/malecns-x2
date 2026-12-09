@@ -629,7 +629,6 @@ body[data-camera-kind=real] .standby-specimen{display:none}
 @media(forced-colors:active) {
   .agent-composer:focus-within { outline:2px solid Highlight; }
 }
-#cloudNote { margin:0; color:#adbecc; font-size:clamp(.72rem,.81vw,.9rem); line-height:1.5; text-align:center; }
 @media(max-width:800px),(max-height:620px){
   .chat-empty { gap:.4rem; padding:0 var(--rail-pad) .35rem; }
   .welcome-intro { flex-direction:row; gap:.85rem; text-align:start; padding:.65rem 0; }

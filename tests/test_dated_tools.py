@@ -30,7 +30,7 @@ class DatedTools(unittest.TestCase):
                              ("December 20","2026-12-20"),("三天后","2026-12-11"),("后天","2026-12-10"),("2026-12-23","2026-12-23")):
                 self.assertEqual(world_dates.resolve(text),day)
                 item=w.lookup(FORECAST,"en",date=day)
-                self.assertTrue(item["available"]);self.assertIn(day,w.describe(item,"zh"))
+                self.assertTrue(item["available"]);self.assertEqual(item["time"],day)
             self.assertEqual(fetch.call_count,5)
             for bad in ("2026-12-07","2026-12-24","2026-02-30"):
                 self.assertFalse(w.lookup(FORECAST,date=bad)["available"])
@@ -47,7 +47,8 @@ class DatedTools(unittest.TestCase):
                 return json.loads(requests[-1]["messages"][1]["content"])["observation"]
             start="来玩猜脑区"
             quiz=ask(start)
-            self.assertEqual(quiz["kind"],QUIZ);self.assertNotIn("solution",quiz)
+            self.assertEqual((quiz["kind"],quiz["round"]),(QUIZ,"ask"));self.assertTrue(quiz["clue"])
+            self.assertTrue({"solution","question","guidance"}.isdisjoint(quiz))
             self.assertFalse(ask("是视叶",memory(start))["correct"])
             self.assertTrue(ask("腹神经索",memory(start))["correct"])
             self.assertTrue(ask("central brain",None,dict(mode="free",quiz_card="heading"))["correct"])

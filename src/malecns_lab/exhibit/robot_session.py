@@ -450,7 +450,9 @@ class RobotSession:
             if m.player_state.value in (1,2):
                 if (m.control_area.value!=row["area"] or m.type.value!=1 or Path(m.motion).name not in names):
                     raise RuntimeError("运控正在播放其他动作")
-                if m.player_state.value==2: playing=mc[0]
+                if m.player_state.value==2:
+                    playing=mc[0]
+                    self.feedback(True,preset_playing=True)
             elif m.player_state.value==0:
                 if playing is not None and mc[0]>playing:
                     return dict(phase="completed",message="本次动作已播放完毕。",end="preset_played",stopped=False)

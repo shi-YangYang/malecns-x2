@@ -9,8 +9,9 @@ import time
 from malecns_lab.exhibit import free_planner
 from malecns_lab.exhibit.free_stage import FreeStage, fresh_pose, in_room
 from malecns_lab.exhibit.live import Unavailable
+from malecns_lab.exhibit.arena_calibration import NEEDS_CENTER
 from malecns_lab.exhibit.world_tools import CACHE_SECONDS, NEWS
-from malecns_lab.exhibit.visitor_interactions import COMPARE, QUIZ
+from malecns_lab.exhibit.visitor_interactions import COMPARE, QUIZ, quiz_topics
 
 
 class OwnershipConflict(Unavailable):
@@ -43,14 +44,6 @@ class ExhibitPace:
         least = min(counts.values(), default=0)
         return [k for k, count in counts.items() if count == least]
 
-    def visual_reply(self, offered):
-        # After speech, invite a visible reply. An explicit rest declines it; an
-        # unavailable body never prevents the agent speaking at a stationary booth.
-        visual = {k: v for k, v in offered.items() if k in ("move", "gesture", "expression")}
-        if self.beats and self.beats[-1] == "speak" and not self.waited and visual:
-            return {**visual, "wait": None}
-        return None
-
     def due(self, now):
         return self.waited or self.quiet_beats >= 2 or now - self.last_visible >= 9.
 
@@ -69,10 +62,12 @@ class ExhibitPace:
 
 class FreeMode:
     MAX_PLAN_AGE = 35.
+    QUIZ_REVISIT = 600.  # Leave room for other activities before revisiting a riddle.
     FIRST_DISCOVERY = 8.
     DISCOVERY_INTERVAL = 22.
     DISCOVERY_DEFER = 8.
     SPEECH_GAP = 7.
+    SPEECH_GESTURE_WAIT = 5.  # Do not hold a spoken line indefinitely for the preset player.
 
     def __init__(self, server, *, stage=None, planner=free_planner.plan, clock=time.monotonic):
         self.server, self._stage, self.planner, self.clock = server, stage, planner, clock
@@ -93,10 +88,13 @@ class FreeMode:
         self.speech_after = 0.
         self.published = {}
         self.shared_quiz = None
+        self.report_lines = deque(maxlen=16)  # Only for the read-only speech decision.
         self.theme, self.theme_at = "", 0.
         self.last_body_id = None
         self.last_lines = {}  # At most one previous wording per catalog topic, in this visit.
         self.language = "zh"
+        self.speech_beat = None
+        self.recent_performances = deque(maxlen=12)
 
     @property
     def stage(self):
@@ -168,6 +166,7 @@ class FreeMode:
                 return app.set_walking_mode(request["session"], request["walking_revision"], walking, notify=notify)
             if self.mode == "free":
                 if walking == "bounded":
+                    if not fresh_pose(self.stage.view()["pose"]): raise Unavailable(NEEDS_CENTER)
                     self._leave()
                     return self.state()
                 # Validate the walking policy before relinquishing the old mode.
@@ -205,6 +204,7 @@ class FreeMode:
             raise Unavailable("请先结束语音互动")
         def ready_view():
             view = self.stage.view()
+            if view.get("needs_center"): raise Unavailable(NEEDS_CENTER)
             if not view["live"] or not fresh_pose(view["pose"]):
                 raise Unavailable("需先连接、确认场地定位与机身空闲")
             if not in_room(view["pose"], None):
@@ -227,16 +227,18 @@ class FreeMode:
             self.rev = secrets.token_hex(16)
             self.cancel, self.mode = Event(), "free"
             self.recent.clear()
+            previous_topics = tuple(self.pace.spoken_topics)
             self.pace = ExhibitPace(self.clock())
+            self.pace.spoken_topics.extend(previous_topics)
             self.theme, self.last_body_id = "", None
-            self.last_lines.clear()
+            self.speech_beat = None  # No pending speech or command crosses a mode change.
             self.published.clear()
             self.shared_quiz = None
+            self.report_lines.clear()
             self.reason = ""
             self.busy_since = None
             self.body_after = self.speech_after = self.clock()
             self.discovery_after = self.clock() + self.FIRST_DISCOVERY
-            self.invitation_next = True
             self.source_after = {}
             self.publish("observing","")
         for callback in (self.watch, self.run):
@@ -247,6 +249,7 @@ class FreeMode:
         if self.mode != "free": return
         self.reason = detail
         self.cancel.set()
+        self.speech_beat = None
         rev = self.rev
         self.stamp = None
         self.mode, self.rev = "manual", secrets.token_hex(12)
@@ -293,31 +296,42 @@ class FreeMode:
                 except Exception:
                     logging.getLogger(__name__).exception("Could not read robot control state")
 
+    def asked_quiz_topics(self, now):
+        topics=quiz_topics(self.language)
+        return {key[-1]:topics[key[-1]] for key,at in self.published.items()
+                if key[0]==QUIZ and key[-1] in topics and now-at < self.QUIZ_REVISIT}
+
     def sources(self, now):
-        return [k for k in CACHE_SECONDS if now >= self.source_after.get(k, 0.)]
+        menu={k:None for k in CACHE_SECONDS if now >= self.source_after.get(k,0.)}
+        if QUIZ in menu:
+            asked=self.asked_quiz_topics(now)
+            fresh={k:clue for k,clue in quiz_topics(self.language).items() if k not in asked}
+            if fresh: menu[QUIZ]=fresh
+            else: del menu[QUIZ]
+        return menu
 
     def choices(self, view, *, beat_at=None):
         now = self.clock()
         opts = {}
         new_chapter = self.pace.lines >= 1  # One factual anchor is not two different things to say.
-        if self.theme and now >= self.speech_after and not new_chapter: opts["speak"] = free_planner.SPEAK_STYLES
+        if now >= self.speech_after and not new_chapter:
+            opts["speak"] = free_planner.SPEAK_STYLES if self.theme else ("wonder",)
         if new_chapter: opts["focus"] = self.pace.topics()
         for tool, field in (("move","moves"),("gesture","gestures"),("expression","faces")):
             available = view[field]
             if not available or (tool in ("move","gesture") and now < self.body_after): continue
             if tool == "move": opts[tool] = self.pace.directions(available)
             else:
-                last = next((r["requested"] for r in reversed(self.recent) if r["tool"] == tool), None)
-                opts[tool] = {k: v for k,v in available.items() if k != last} or available
-        reply = self.pace.visual_reply(opts)
-        if reply is not None: return reply
+                recent = [value for kind,value in self.recent_performances if kind==tool][-3:]
+                novel = {key:label for key,label in available.items() if key not in recent}
+                opts[tool] = novel or {key:label for key,label in available.items() if key not in recent[-1:]} or available
         if self.pace.due(now if beat_at is None else beat_at):
             # A pause must remain possible when the only other choices move the body.
             if not {"speak","expression"} & opts.keys(): opts["wait"] = None
             if not self.theme: opts["focus"] = self.pace.topics()
             return opts
         opts["wait"] = None
-        if now >= self.speech_after: opts.update(dict.fromkeys(self.sources(now)))
+        if now >= self.speech_after: opts.update(self.sources(now))
         if not self.theme or (now-self.theme_at >= 24. and not self.pace.quiet_beats): opts["focus"] = self.pace.topics()
         return opts
 
@@ -355,15 +369,35 @@ class FreeMode:
             if (not v or self.audience_busy(epoch) or not v["idle"] or self.voice_busy() or self.clock()-started>self.MAX_PLAN_AGE
                     or style not in self.choices(v).get("speak",())): return None
             facts = dict(language=self.language,topic=self.theme,style=style,
-                         topic_fact=free_planner.FOCUS_TOPICS[self.theme][int(self.language=="en")],
+                         topic_fact=free_planner.FOCUS_TOPICS[self.theme][int(self.language=="en")] if self.theme else None,
                          previous_line=self.last_lines.get(self.theme,""))
         try:
             tool,words=self.planner(self.server.agent,facts,{"narrate":None})
-            if tool=="narrate": return words
+            if tool=="narrate" and words.strip().casefold()!=facts["previous_line"].strip().casefold(): return words
         except free_planner.InvalidChoice as exc:
             logging.getLogger(__name__).warning("Autonomous narration rejected: %s",str(exc))
         # It explicitly chose to speak. Never guess a command or publish rejected text.
-        return facts["topic_fact"]
+        return None
+
+    def _say(self, words, kind="speak"):
+        voice = getattr(self.server,"voice",None)
+        queued = bool(voice and voice.say(voice.begin("free:"+self.rev),words))
+        self.speech_after=self.clock()+self.SPEECH_GAP
+        self.pace.visible(self.clock(),"speak")
+        self.publish(kind if queued else "subtitle",words)
+        return queued
+
+    def deliver_line(self, words, item, identity):
+        queued=self._say(words,"share" if item else "speak")
+        if item:
+            now=self.clock()
+            self.recent.append({"tool":"share","topic":item["kind"],"audio_queued":queued})
+            self.published={k:t for k,t in self.published.items() if now-t < 86400.}
+            self.published[identity]=now
+            self.report_lines.append((item["kind"],words))
+            if item["kind"]==QUIZ:
+                self.speech_after=now+12.
+                self.shared_quiz=(item["card"],now+90.)
 
     def run(self, rev, cancelled):
         while not cancelled.is_set():
@@ -384,6 +418,16 @@ class FreeMode:
             epoch = self.visitor_epoch
             pose_generation, idle_generation = self.pose_generation, self.idle_generation
             if not v: return .6
+            if self.speech_beat is not None:
+                rid,words,item,identity,visitor,deadline=self.speech_beat
+                if self.audience_busy(visitor):
+                    self.speech_beat=None
+                elif (v.get("playing_gesture") == rid or v.get("body_result") and v["body_result"]["id"]==rid or self.clock()>=deadline):
+                    self.speech_beat=None
+                    self.deliver_line(words,item,identity)
+                    return .4
+                else:
+                    return .1
             if self.audience_busy(epoch):
                 if self.phase != "visitor": self.publish("visitor","")
                 return .6
@@ -400,42 +444,44 @@ class FreeMode:
             observation = dict(language=self.language, previous_body_phase=v["phase"],
                                last_body_result=({k:x for k,x in receipt.items() if k!="id"}
                                                  if receipt and receipt["id"]==self.last_body_id else None),
-                               current_theme=self.theme,
+                               current_theme=self.theme, asked_quiz_topics=self.asked_quiz_topics(started),
                                recent_themes=list(self.pace.themes), seconds_since_visible=round(started-self.pace.last_visible),
-                               recent_visible_beats=list(self.pace.beats), suggested_tools=self.pace.suggested(opts),
+                               recent_visible_beats=list(self.pace.beats), suggested_tools=free_planner.shuffled(self.pace.suggested(opts)),
                                recent_directions=list(self.pace.moves), activity=list(self.recent),
-                               gesture_labels=opts.get("gesture",{}), expression_labels=opts.get("expression",{}))
+                               gesture_labels={k:opts["gesture"][k] for k in free_planner.shuffled(opts.get("gesture",{}))},
+                               expression_labels={k:opts["expression"][k] for k in free_planner.shuffled(opts.get("expression",{}))})
             # A slow decision can use the existing silent head-screen cue, never a body command.
             voice = getattr(self.server,"voice",None)
             ticket = voice.begin("free:"+rev, thinking=True) if voice else None
-            due = self.sources(started) if started >= max(self.discovery_after,self.speech_after) else []
+            due = self.sources(started) if started >= max(self.discovery_after,self.speech_after) else {}
         try:
             if due:
                 # The clock invites discovery; the agent chooses the source (or skips it).
                 with self.lock:
                     if not self.valid(rev) or self.audience_busy(epoch): return .6
                     self.discovery_after = started+self.DISCOVERY_DEFER
-                    games=[name for name in due if name in (QUIZ,COMPARE)]
-                    public=[name for name in due if name not in (QUIZ,COMPARE)]
-                    due=(games or public) if self.invitation_next else (public or games)
-                    self.invitation_next=not self.invitation_next
                 pick,repaired=self.choose(rev,epoch,started,{**observation,"discovery":"选一个感兴趣的公开来源，或稍后再看。"},
-                                          {**dict.fromkeys(due),"wait":None},from_lookup=True)
+                                          {**due,"wait":None},from_lookup=True)
             else:
                 pick,repaired=self.choose(rev,epoch,started,observation,opts)
-            item = None
+            item = identity = companion = None
             if pick and pick[0]=="speak":
-                line=self.write_line(rev,epoch,started,pick[1])
-                if line is None: return 1.
+                style,companion=pick[1] if isinstance(pick[1],tuple) else (pick[1],None)
+                line=self.write_line(rev,epoch,started,style)
+                if line is None:
+                    with self.lock:
+                        if rev==self.rev and not self.audience_busy(epoch): self.pace.lines=1
+                    return 1.
                 pick=("speak",line)
             elif pick and pick[0] in CACHE_SECONDS:
                 kind=pick[0]
+                lookup_args,companion=pick[1] if isinstance(pick[1],tuple) else (pick[1],None)
                 with self.lock:
                     if not self.valid(rev) or self.audience_busy(epoch): return 1.
                     self.publish(kind,"")
                     self.discovery_after = self.clock()+self.DISCOVERY_INTERVAL
                     self.source_after[kind] = self.clock()+75.
-                item = self.server.agent.world.lookup(kind,self.language,**(pick[1] or {}))
+                item = self.server.agent.world.lookup(kind,self.language,**(lookup_args or {}))
                 with self.lock:
                     if not self.valid(rev) or self.audience_busy(epoch): return 1.
                     if not item["available"]:
@@ -443,14 +489,16 @@ class FreeMode:
                         return 1.
                     self.source_after[kind] = self.clock()+(45. if kind in (QUIZ,COMPARE) else CACHE_SECONDS[kind])
                     identity = (kind, item.get("venue"), item.get("country"), item.get("url") if kind==NEWS and item.get("url") else item.get("key") or item["time"])
-                    if identity in self.published: return 1.
-                # A remote title is data, never an instruction. No motor tools in this decision.
+                    # Quiz history already narrowed the real tool menu before selection.
+                    if kind!=QUIZ and identity in self.published: return 1.
+                    recent=[text for source,text in self.report_lines if source==kind][-3:]
+                # Only this read-only turn sees external facts and previous public phrasing.
+                # share(text) authors the actual line; wait/failure never falls back to stock speech.
                 opts = {"wait":None,"share":None}
-                if kind in (QUIZ,COMPARE):
-                    # The choice was already an invitation. Its local atlas receipt needs no second model turn.
-                    pick=("share",None)
-                else:
-                    pick,repaired = self.choose(rev,epoch,started,{"language":self.language,"public_observation":item},opts,from_lookup=True)
+                # Visitor chat can still offer hints. An unsolicited riddle starts from the clue alone.
+                facts={k:v for k,v in item.items() if k!="options"} if kind==QUIZ else item
+                pick,repaired = self.choose(rev,epoch,started,{"language":self.language,"public_observation":facts,
+                                            "recent_same_kind_lines":recent},opts,from_lookup=True)
         finally:
             if voice: voice.finish_thinking(ticket)
         with self.lock:
@@ -480,22 +528,29 @@ class FreeMode:
                 return value
             if name in ("speak","share"):
                 if self.clock() < self.speech_after: return 4.
-                words = self.server.agent.world.describe(item,self.language) if name=="share" else value
-                voice = getattr(self.server,"voice",None)
-                queued = bool(voice and voice.say(voice.begin("free:"+rev),words))
-                self.speech_after = self.clock()+(12. if item and item["kind"]==QUIZ else self.SPEECH_GAP)
-                # Never re-inject news text into a future motor-enabled planner.
-                self.recent.append({"tool":name,"topic":item["kind"] if item else self.theme,"audio_queued":queued})
+                words = value
+                if name=="share" and (not words or words in recent): return 1.
                 if name=="speak":
                     self.pace.lines += 1
-                    self.pace.spoken_topics.append(self.theme)
+                    if self.theme: self.pace.spoken_topics.append(self.theme)
                     self.last_lines[self.theme] = words
-                if item:
-                    self.published = {k:t for k,t in self.published.items() if self.clock()-t < 86400.}
-                    self.published[identity] = self.clock()
-                    if item["kind"]==QUIZ: self.shared_quiz = (item["card"],self.clock()+90.)
-                self.pace.visible(self.clock(),name)
-                self.publish(name if queued else "subtitle",words)
+                    self.recent.append({"tool":"speak","topic":self.theme})
+                # The delivery cue was selected before any external text was read.
+                # Limit it to both the original and still-available local one-arm presets.
+                live_gestures=self.choices(v,beat_at=started).get("gesture",{}) if item else offered.get("gesture",{})
+                allowed=free_planner.speech_gestures(observation["gesture_labels"])
+                if (not repaired and voice and voice.available() is True and companion in allowed and
+                        companion in live_gestures and idle_generation==self.idle_generation and pose_generation==self.pose_generation):
+                    try: rid=self.stage.start(self.stamp,"gesture",companion)
+                    except Unavailable: rid=None
+                    if rid:
+                        self.last_body_id=rid
+                        self.recent_performances.append(("gesture",companion))
+                        self.recent.append({"tool":"gesture","requested":companion})
+                        self.speech_beat=(rid,words,item,identity,epoch,self.clock()+self.SPEECH_GESTURE_WAIT)
+                        self.publish("gesture",live_gestures[companion])
+                        return .1
+                self.deliver_line(words,item,identity)
                 return .4  # Actual voice/robot busy state, not a blanket post-action sleep.
             if value not in offered[name]: return 4.
             if idle_generation != self.idle_generation or (name in ("move","gesture") and pose_generation != self.pose_generation):
@@ -508,6 +563,7 @@ class FreeMode:
                 self.publish("stage_changed","")
                 return 1.
             if name in ("move","gesture"): self.last_body_id = rid
+            self.recent_performances.append((name,value))
             self.recent.append({"tool":name,"requested":value})
             if name == "move": self.pace.moves.append(value)
             self.pace.visible(self.clock(),name)

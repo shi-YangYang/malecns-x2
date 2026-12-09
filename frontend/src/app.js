@@ -209,7 +209,7 @@ function render() {
     const presetLocked = state.mode === 'real' && b.closest('#presetActions') && !state.real_presets_ready;
     const drive=b.closest('#baseActions');
     // "waiting" is a map snapshot, not a denied press. The executor reads the current pose.
-    setKeyLock(b, unavailable || state.arena_tracking === "uncalibrated" || !!presetLocked, drive ? (drivePad?.conflicts(b.dataset.cue) || (locks.drive && !steering)) : locks.preset);
+    setKeyLock(b, unavailable || (state.arena_tracking === "uncalibrated" && !(drive && state.walking_mode === "open")) || !!presetLocked, drive ? (drivePad?.conflicts(b.dataset.cue) || (locks.drive && !steering)) : locks.preset);
     const selected=nextCue ?? (active ? cur.cue : null);
     b.classList.toggle('chosen', selected === b.dataset.cue ||
       (drive && isArc(selected) && selected.split('_').includes(b.dataset.cue)));
@@ -369,7 +369,6 @@ function reportLinkLoss() {
 async function main() {
   const s = await client.snapshot(wall?'wall':!!$('agentForm'));
   if (startup.leaving) return;
-  show('cloudNote', !!s.cloud_chat);
   adoptSnapshot(s);
   render();
   let firstUpdate;

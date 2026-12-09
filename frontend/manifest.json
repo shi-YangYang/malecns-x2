@@ -42,6 +42,7 @@
     "shared/kiosk-gestures.js",
     "shared/locale-copy.js",
     "shared/locale.js",
+    "shared/starter-prompts.js",
     "shared/screen-transition.js",
     "vendor/pinyin-lexicon.js",
     "vendor/pinyin-syllables.js"

@@ -85,6 +85,9 @@ class NativeNarrator:
                     LOG.warning("未收到 X2 原厂朗读确认；本轮不重播")
                 self.sent = None
 
+    def available(self):
+        with self.lock: return self.live
+
     def busy(self):
         with self.lock:
             return bool(self.playing or self.sent is not None or self.parts)

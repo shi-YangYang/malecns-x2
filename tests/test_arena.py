@@ -156,6 +156,10 @@ class BootArena(unittest.TestCase):
         self.seed();self.pose()
         with patch("time.monotonic",return_value=101.01),self.assertRaisesRegex(ArenaBlocked,"标定"):
             self.read.sample(self.link)
+        with patch("time.monotonic",return_value=101.01):
+            self.assertIsNone(self.read.sample(self.link,require_center=False)[0])
+        with patch("time.monotonic",return_value=103.),self.assertRaises(ArenaBlocked):
+            self.read.sample(self.link,require_center=False)
         self.assertFalse(board_path(self.root,ID).exists())
         self.confirm()
         with patch("time.monotonic",return_value=101.01):

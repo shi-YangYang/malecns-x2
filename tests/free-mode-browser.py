@@ -30,7 +30,8 @@ def check(calibration_only=False):
         app.simroot=Path(tmp)/"sim";(app.simroot/"requests").mkdir(parents=True)
         app.proc=Mock();app.proc.poll.return_value=None;app.brain=Mock(graph_hash="fixture");app.gesture_ack=Event()
         sid=uuid4().hex
-        app.state.update(brain="ready",sim="ready",session=sid,walking_mode="bounded",arena_tracking="uncalibrated")
+        app.state.update(brain="ready",sim="ready",session=sid,arena_tracking="uncalibrated")
+        assert app.state["walking_mode"]=="open";app.walk_stamp=app._walking_stamp({})
         location={"forward_m":0,"left_m":0,"yaw_deg":0,"ttl_ms":580}
         original_calibrate=app.calibrate_origin
         def calibrate(stamp):
@@ -86,8 +87,10 @@ def check(calibration_only=False):
                 import time
                 from malecns_lab.exhibit.live import atomic
                 from malecns_lab.exhibit.arena_view import observation
-                assert p("operationDialog.querySelector('input[value=manual_open]').disabled && operationDialog.querySelector('input[value=autonomous]').disabled")
-                assert p("[...baseActions.querySelectorAll('button')].every(b=>b.disabled)")
+                for value in ("manual_bounded","autonomous"):
+                    p(f"operationDialog.querySelector('input[value={value}]').click()")
+                    assert p("operationDialog.querySelector('input[value=manual_open]').checked && operationDialog.innerText.includes('请先在设置中标定场地中心和正前方')")
+                assert p("[...baseActions.querySelectorAll('button')].every(b=>!b.disabled)")
                 p("operationDialog.querySelector('[data-center]').click()")
                 assert p("operationTitle.textContent==='标定场地中心和朝向？'") and not (app.simroot/"arena-center.json").exists()
                 boot, pose, now=(0,0,1,0),(1,1.5,0,1),time.time()
@@ -99,14 +102,17 @@ def check(calibration_only=False):
                 if calibration_only:
                     assert json.loads(center_bytes)["origin"]==list(pose)
                     assert p("!operationDialog.querySelector('input[value=manual_open]').disabled")
-                    print("Chrome: uncalibrated blocks walking; settings PIN + forward confirmation -> position and heading saved; walking profiles available.")
+                    print("Chrome: open panel available before calibration; bounded and autonomous show a message; settings PIN + forward confirmation -> position and heading saved; walking profiles available.")
                     return
                 def unlock():
                     p("operationSwitch.click();operationPin.value='3857';operationForm.requestSubmit()")
                     until(lambda:p("operationDialog.open && !operationDialog.querySelector('[data-settings]').hidden"),"settings locked")
                 def choose(profile):
                     p(f"operationDialog.querySelector('input[value={profile}]').click();operationDialog.querySelector('[data-enable]').click()")
-                assert p("operationDialog.querySelector('input[value=manual_bounded]').checked")
+                assert p("operationDialog.querySelector('input[value=manual_open]').checked")
+                choose("manual_bounded")
+                until(lambda:app.state["walking_mode"]=="bounded" and p("!operationDialog.open"),"bounded manual profile not applied")
+                unlock()
                 choose("manual_open")
                 until(lambda:app.state["walking_mode"]=="open" and p("!operationDialog.open && arenaBounds.style.display==='none'"),"manual-open not applied")
                 previous=app.walk_ticket

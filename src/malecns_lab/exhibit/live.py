@@ -95,7 +95,7 @@ class LiveExhibit:
         self.calibrating = False
         self.walk_ticket = self.walk_stamp = None
         self.open_grips = deque(maxlen=8)
-        self.state.update(arena_tracking="waiting",walking_mode="open" if mode=="dev" or self.pc2_client else "bounded",walking_revision=0)
+        self.state.update(arena_tracking="waiting",walking_mode="open",walking_revision=0)
         self.agent_drive = None
         self.spoken_round = None
         self.agent_turns = deque(maxlen=512)  # Only opaque IDs; never retain visitor text.
@@ -606,8 +606,9 @@ class LiveExhibit:
             version=self.state.get("walking_revision",0)
             def permit_press():
                 if cue not in DIRECTIONS: return
-                if previous is not None: self._require_center(session)
-                if self.state.get("walking_mode")!="open": return
+                if self.state.get("walking_mode")!="open":
+                    if previous is not None: self._require_center(session)
+                    return
                 # Startup is a panel policy; a later explicit unlock is per panel.
                 if self.walk_ticket is not None and walk_ticket!=self.walk_ticket:
                     raise Unavailable("请先在本控制页解锁临时设置")
@@ -660,7 +661,7 @@ class LiveExhibit:
                 raise Unavailable("不在展台动作目录")
             if self.mode=="real" and cue in PRESETS and not self._robot_status(link)[2]:
                 raise Unavailable("机器人尚未准备好播放肢体动作")
-            if cue in DIRECTIONS or cue in PRESETS:
+            if cue in PRESETS or (cue in DIRECTIONS and not (panel and rid in self.open_grips and self.state.get("walking_mode")=="open")):
                 self._require_center(self.state["session"])
             self._start_round(cue,rid,Grip(grip,time.monotonic()+LEASE_SECONDS,panel=panel) if grip is not None else None,link)
             return True
@@ -1199,8 +1200,8 @@ class LiveExhibit:
             if mode not in ("open","bounded"): raise ValueError("无效行走模式")
             if self.calibrating or self.active or self.change:
                 raise Unavailable("请等待当前互动结束")
-            self._require_center(session)
             if mode=="bounded":
+                self._require_center(session)
                 self._restore_boundary()
                 return {"walking_mode":"bounded"}
             link=self._robot_frame() if self.mode=="real" else {}
