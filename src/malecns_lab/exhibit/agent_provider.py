@@ -1,5 +1,6 @@
 """OpenAI-compatible Chat Completions transport for Pip; no retries or response-token budget."""
 import json
+import logging
 import re
 from http.client import HTTPException
 from urllib import error, request
@@ -98,7 +99,29 @@ def _assemble(response, offered, on_text):
     raise ProviderError("incomplete_stream")
 
 
+_last_delivery = None
+
+
+def _delivery(status):
+    # Observe real requests only. Never log prompts, credentials or provider bodies.
+    global _last_delivery
+    if status != _last_delivery:
+        logging.getLogger(__name__).log(logging.INFO if status == "ready" and _last_delivery is None
+                                        else logging.WARNING, "cloud conversation: %s", status)
+        _last_delivery = status
+
+
 def complete(url, model, key, prompt, context, *, tools=None, trail=(), on_text=None):
+    try:
+        answer = _request(url, model, key, prompt, context, tools=tools, trail=trail, on_text=on_text)
+    except ProviderError as exc:
+        _delivery(f"HTTP {exc.status}" if exc.status else exc.code)
+        raise
+    _delivery("ready")
+    return answer
+
+
+def _request(url, model, key, prompt, context, *, tools, trail, on_text):
     messages = [{"role": "system", "content": prompt},
                 {"role": "user", "content": json.dumps(context, ensure_ascii=False)}, *trail]
     payload = {"model": model, "messages": messages, "stream": True, "reasoning_effort": "low"}
