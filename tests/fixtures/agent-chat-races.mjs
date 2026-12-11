@@ -163,7 +163,7 @@ await scenario('only the matching physical receipt carries a status', async f =>
   const done = {time:1,text:'收到反馈。',robot_event:{kind:'movement',end_position:{forward_m:.8,left_m:0,yaw_deg:2}}};
   f.feed.appendNarration('walk', done, true);
   f.feed.appendNarration('walk', done, true);  // Live + reconnect snapshot, not a second movement.
-  check(row('walk').includes('移动 ·') && (row('walk').match(/0.80/g)||[]).length === 1, 'wrong or duplicated walk status');
+  check(row('walk') === '移动 · 收到反馈。', 'movement receipt was duplicated or gained a telemetry footer');
   f.feed.beginTurn('wave', '挥手'); f.feed.appendNarration('wave', {time:2,text:'已接单。',robot_event:{kind:'gesture'}}, true);
   check(row('wave') === '动作 · 已接单。', 'gesture included position or implied completion');
   f.feed.beginTurn('noop', '前进'); f.feed.appendNarration('noop',{time:3,text:'没有起步。'},true);

@@ -51,7 +51,7 @@ SPECS = {
     "gesture": ("cue", "在已证实停稳且手臂扫过范围足够时，执行一个原厂动作。等待回执和身体空闲，不中断当前动作。"),
     "expression": ("face", "停稳时只播放一个已登记头屏表情；等待播放结束再作下一次选择。"),
     "speak": ("style", "用本段事实线索说一句原创台词：explain 讲一个发现，wonder 提一个问题，analogy 打一个比方。没有主题也可即兴发问。有可用手势时可指定 gesture，none 表示只说话；台词由写作步骤生成。"),
-    "narrate": ("text", "说一句以所给事实为依据的台词（最多160字符）。没有运动或读取传感器的能力。"),
+    "narrate": ("text", "说一句以所给事实为依据的台词。没有运动或读取传感器的能力。"),
     **{name:(None, desc+"查完再决定是否播报。") for name,desc in DESCRIPTIONS.items()},
     "share": ("text", "把刚查到的事实组织成一句给现场观众听的话。text 就是最终播报，不是标题、计划或手势指令。"),
     "wait": ("seconds", "给刚发生的事留一个短暂停顿。不是等待设备回执，也不移动或开麦。"),
@@ -78,7 +78,7 @@ def schemas(choices, delivery_gestures=None):
         if name == "wait":
             props = {arg:{"type":"integer","minimum":WAIT_SECONDS[0],"maximum":WAIT_SECONDS[1],"description":"整数秒，3 至 8"}}
         elif name in ("narrate","share"):
-            props = {arg:{"type":"string","minLength":1,"maxLength":160}}
+            props = {arg:{"type":"string","minLength":1}}
         else:
             props = {arg:{"type":"string","enum":shuffled(values),"description":"原样使用枚举中的值，不翻译或自造编号。"}} if arg else {}
         required=list(props)
@@ -116,7 +116,7 @@ def decision(call, choices, delivery_gestures=None):
     if name == "wait":
         if type(value) is not int or not WAIT_SECONDS[0] <= value <= WAIT_SECONDS[1]: raise InvalidChoice("wait_range")
     elif name in ("narrate","share"):
-        if not isinstance(value,str) or not 1 <= len(value.strip()) <= 160: raise InvalidChoice("text_length")
+        if not isinstance(value,str) or not value.strip(): raise InvalidChoice("text_length")
         if blocked(value) or needs_staff(value): raise InvalidChoice("text_not_suitable")
         value = value.strip()
     elif key and (not isinstance(value, str) or value not in choices[name]):

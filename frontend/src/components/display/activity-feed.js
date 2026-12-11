@@ -7,12 +7,7 @@ export function narrationText(part, language) {
   const event = part.robot_event;
   if (event?.kind === 'gesture') return (en ? 'Gesture · ' : '动作 · ') + text;
   if (event?.kind !== 'movement') return text;
-  const line = (en ? 'Movement · ' : '移动 · ') + text;
-  const pose = event.end_position;
-  if (!pose || ![pose.forward_m, pose.left_m, pose.yaw_deg].every(Number.isFinite)) return line;
-  const [f,l,h] = [pose.forward_m.toFixed(2), pose.left_m.toFixed(2), pose.yaw_deg.toFixed(0)];
-  return line + (en ? `\nEnd position: forward ${f} m, left ${l} m, heading ${h}°.`
-                    : `\n结束位置：前向 ${f} 米，左向 ${l} 米，朝向 ${h}°。`);
+  return (en ? 'Movement · ' : '移动 · ') + text;
 }
 
 // A turn owns one response slot: the wait indicator, streamed text and final
