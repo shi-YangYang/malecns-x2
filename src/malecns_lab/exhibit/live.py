@@ -287,7 +287,12 @@ class LiveExhibit:
 
     def _sim_status(self, status, reason=None, *, presets_ready=False, wireless_connected=False):
         if status in ("off","starting","sleeping","error") and not self._awaiting_walk_link():
-            self._restore_boundary()
+            if self._pc2_cold_start():
+                # A booting receiver may restart before the first interaction.
+                # Rebind from fresh evidence, never carry a stamp to another worker.
+                self.walk_stamp=None
+            else:
+                self._restore_boundary()
         if self.mode=="dev" and status=="ready" and self._awaiting_walk_link() and self.state["session"]:
             self.walk_stamp=self._walking_stamp({})
         self._forget_suggestion()
@@ -304,8 +309,14 @@ class LiveExhibit:
         self._event("system",target_status=status,target_error=reason,sim=status,sim_error=reason,
                     session=self.state["session"],halted=self.state["halted"],**extra)
 
+    def _pc2_cold_start(self):
+        # Only the untouched startup profile, never an operator's temporary grant.
+        return (self.pc2_client is not None and self.state.get("walking_mode")=="open"
+                and self.state.get("walking_revision")==0 and self.walk_ticket is None and not self.seen)
+
     def _retry_seconds(self):
-        return (5,10,20,30)[min(max(self.connect_attempts-1,0),3)]
+        delays=(2,3,5,5) if self._pc2_cold_start() else (5,10,20,30)
+        return delays[min(max(self.connect_attempts-1,0),3)]
 
     def ensure_target(self):
         """A visible control screen can open a link, never a round. All tabs share the cooldown."""
@@ -424,7 +435,8 @@ class LiveExhibit:
 
     def _motion_frame(self,report):
         # Keep the original, stricter freshness and takeover fence for every motion check.
-        return report if (report and 0<=time.monotonic()-report["t"]<1
+        return report if (report and report.get("owner_observed",True) is True
+                          and 0<=time.monotonic()-report["t"]<1
                           and report["handset_generation"]>=self.rearm_generation and
                           (not report.get("next_only") or report["next_only"] in
                            (self.active,self.change.rid if self.change else None,
@@ -443,9 +455,13 @@ class LiveExhibit:
                     self.walk_stamp=self._walking_stamp(link)
                 else:
                     self._restore_boundary()
-        elif self.state.get("walking_mode")=="open" and (not report.get("manual_open_walk") or
-                self.walk_stamp!=self._walking_stamp(report)):
-            self._restore_boundary()
+        elif self.state.get("walking_mode")=="open":
+            # PC2 sends a placeholder (owner_observed=False, generation=0)
+            # while waiting for telemetry. It is not a change of controller.
+            pending = self._pc2_cold_start() and (not report or
+                (report.get("owner_observed") is False and report.get("pc2_session")==self.walk_stamp[1]))
+            if not pending and (not report.get("manual_open_walk") or self.walk_stamp!=self._walking_stamp(report)):
+                self._restore_boundary()
         if self.change and not self._same_link(self.change.session,self.change.generation,self.change.peer,link):
             self._drop_change()
         status,reason,presets=self._robot_status(link)

@@ -52,7 +52,7 @@ function connectionBadge(s, online) {
   if (s.target_status === 'ready' && s.brain === 'ready')
     return ['connected', '已连接', s.mode === 'real' ? '已连接机器人' : '已连接仿真'];
   if (s.target_status === 'waiting' && s.wireless_connected === true)
-    return ['connected', '已连接', s.target_error || '已连接机器人，正在等待动作就绪'];
+    return ['connecting', '连接中', s.target_error || '已连接机器人，正在等待动作就绪'];
   if (s.target_status === 'error' && s.environment !== 'production')
     return ['offline', '未连接', s.target_error || '仿真未连接'];
   return ['connecting', '连接中', s.target_error || '正在等待连接就绪'];

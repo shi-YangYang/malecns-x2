@@ -36,6 +36,8 @@ def events(handler, query):
     handler.end_headers()
     handler.close_connection = True
     dev_screen = app.mode == "dev" and query.get("view") == ["control"]
+    real_panel = synced and app.mode == "real" and query.get("view") == ["control"]
+    reconcile = False
     if dev_screen:
         app.dev_screen(True)
     try:
@@ -48,7 +50,17 @@ def events(handler, query):
         handler.wfile.flush()
         while not app.closing.is_set():
             rows = app.events_after(cursor)
+            # A missed final link event leaves no later sequence gap for the panel
+            # to detect. Replace just the next idle heartbeat with a full snapshot.
+            if not rows and reconcile:
+                state = screen_snapshot(handler.server)
+                if state["seq"] == cursor:  # Never advance past a concurrently published input.
+                    rows = [{"kind": "snapshot", "seq": cursor, "data": state}]
+                    reconcile = False
             for row in rows:
+                if real_panel and row["kind"] == "system" and (
+                        "target_status" in row["data"] or "arena_tracking" in row["data"]):
+                    reconcile = True
                 cursor = row["seq"]
                 payload = json.dumps(row, ensure_ascii=False)
                 handler.wfile.write(f"id: {cursor}\ndata: {payload}\n\n".encode())

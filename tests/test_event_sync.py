@@ -28,6 +28,26 @@ class EventSync(TestCase):
         self.assertEqual(handler.wfile.getvalue().count(b"id: 50\n"),1)
         app.events_after.assert_called_once_with(50)
 
+    def test_real_panel_reconciles_the_whole_deck_once_after_a_link_transition(self):
+        app=Mock(mode="real", closing=Event())
+        waiting=dict(instance="host", seq=9, target_status="waiting", wireless_connected=False)
+        ready=dict(target_status="ready", session="new", wireless_connected=True, real_presets_ready=True)
+        app.snapshot.side_effect=[waiting, {**waiting, **ready, "seq":10, "arena_tracking":"calibrated"}]
+        guard=SimpleNamespace(lock=Condition(),state=lambda:{"mode":"manual","revision":"r1"})
+        handler=Mock(headers={}, wfile=BytesIO(), server=SimpleNamespace(app=app,autonomy=guard))
+        def tick(cursor):
+            if cursor==9:
+                return [{"kind":"system","instance":"host","seq":10,"data":ready}]
+            if app.events_after.call_count==3:
+                app.closing.set()
+            return []
+        app.events_after.side_effect=tick
+        events(handler,{"sync":["1"],"view":["control"]})
+        rows=[json.loads(line[6:]) for line in handler.wfile.getvalue().splitlines() if line.startswith(b"data: ")]
+        self.assertEqual([row["kind"] for row in rows],["snapshot","system","snapshot","heartbeat"])
+        self.assertEqual(rows[2]["seq"],10)
+        self.assertEqual(rows[2]["data"],{**waiting,**ready,"seq":10,"arena_tracking":"calibrated","operation":guard.state()})
+
     def test_overrun_during_wait_requires_snapshot_not_partial_deltas(self):
         app=object.__new__(LiveExhibit)
         app.cv=Condition();app.closing=Event();app.history=deque(maxlen=2);app.seq=0

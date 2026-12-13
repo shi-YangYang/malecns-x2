@@ -50,12 +50,13 @@ class VenueHandoff(unittest.TestCase):
         self.addCleanup(a.journal.close);self.assertFalse(a.auto_start);self.spawn.assert_not_called()
         a.brain=Mock(graph_hash="graph");a.decoder=Mock();a.state["brain"]="ready";a.start_target()
         self.addCleanup(a.stream.close);self.spawn.return_value.poll.return_value=None
-        a.state["sim"]="ready";self.link=self.app.simroot/"link.json"
+        self.link=a.simroot/"link.json"
         self.update(11)
+        with a.cv: a._refresh_robot_status()
 
     def update(self,gen):
         atomic(self.link,dict(mode="real",session=self.app.state["session"],t=time.monotonic(),
-                              ready=True,presets_ready=True,handset_generation=gen,center_frame=["boot","writer","f"*32],
+                              ready=True,presets_ready=True,manual_open_walk=True,handset_generation=gen,center_frame=["boot","writer","f"*32],
                               arena=dict(forward_m=0,left_m=0,yaw_deg=0,until=time.monotonic()+.9)))
 
     def press(self):
@@ -217,6 +218,63 @@ class VenueHandoff(unittest.TestCase):
         self.assertEqual(launch.call_count,5)
         self.assertTrue(a.state["halted"]);self.assertIsNone(a.active)
         self.assertFalse((a.simroot/"next.json").exists())
+
+    def test_pc2_powered_on_late_does_not_lose_the_unused_startup_profile(self):
+        a=self.app
+        a.pc2_client=Path("site.json")
+        a.walk_stamp=None  # First wireless report, not the wired fixture's stamp.
+        a.state.update(sim="waiting",arena_tracking="uncalibrated")
+        ready=dict(load(self.link),pc2_session="1"*32,manual_open_walk=True,owner_observed=True,
+                   arena=None,needs_center=True)
+        def refresh(**changes):
+            atomic(self.link,dict(ready,t=time.monotonic(),**changes))
+            a._refresh_robot_status()
+        with a.cv:
+            refresh()
+            stamp=a.walk_stamp
+            self.assertIsNotNone(stamp)
+            refresh(ready=False,owner_observed=False,handset_generation=0,manual_open_walk=False)
+            self.assertEqual(a.state["sim"],"waiting")
+            self.assertFalse(a._available())
+            self.link.unlink()
+            a._refresh_robot_status()
+            refresh()
+            self.assertEqual((a.state["sim"],a.state["walking_mode"],a.state["walking_revision"]),
+                             ("ready","open",0))
+            self.assertEqual(a.walk_stamp,stamp)
+            self.assertIsNone(a.active)
+            self.assertFalse((a.simroot/"next.json").exists())
+            with self.assertRaises(Unavailable):
+                a.submit_from_panel(a.state["session"],"wave","c"*32)
+            refresh(handset_generation=12)
+            self.assertEqual(a.state["walking_mode"],"bounded")
+
+    def test_pc2_startup_retries_rebind_only_before_first_input(self):
+        a=self.app
+        a.pc2_client=Path("site.json")
+        with a.cv, patch("time.monotonic",return_value=100.) as clock:
+            old_session=a.state["session"]
+            a.walk_stamp=a._walking_stamp(dict(pc2_session="1"*32,handset_generation=1))
+            a.stream.close();a.proc=None
+            a.connect_attempts=4
+            a._sim_status("error","offline")
+            self.assertIsNone(a.walk_stamp)
+            self.assertEqual(a.state["walking_mode"],"open")
+            self.assertEqual(a.ensure_target()["retry_after_ms"],5000)
+            self.assertEqual(self.spawn.call_count,1)
+            clock.return_value+=5
+            sid=a.ensure_target()["session"]
+            self.addCleanup(a.stream.close)
+            self.assertNotEqual(sid,old_session)
+            self.assertIsNone(a.walk_stamp)
+            atomic(a.simroot/"link.json",dict(load(self.link),session=sid,t=clock.return_value,
+                   pc2_session="2"*32,manual_open_walk=True))
+            a._refresh_robot_status()
+            self.assertEqual(a.walk_stamp,(sid,"2"*32,11))
+            self.assertTrue(a.submit_from_panel(a.state["session"],"forward","a"*32,grip="b"*32))
+            a._sim_status("error","link lost")
+            self.assertIsNone(a.walk_stamp)
+            self.assertEqual(a.state["walking_mode"],"bounded")
 
     def test_unknown_wireless_round_seals_old_session_without_pausing_next_visitor(self):
         from malecns_lab.exhibit.codec import symbols_for
