@@ -11,7 +11,7 @@ export function setupArenaMap(root) {
   function state(next) {
     if (next===root.dataset.state) return;
     root.dataset.state=next;
-    label.textContent={waiting:'等待定位',uncalibrated:'请先标定中心',live:'实时定位',buffer:'缓冲区',outside:'已在界外'}[next];
+    label.textContent={waiting:'等待定位',uncalibrated:'未标定',live:'实时定位',buffer:'缓冲区',outside:'已在界外'}[next];
   }
   function clear(next='waiting') {
     clearTimeout(expiry);

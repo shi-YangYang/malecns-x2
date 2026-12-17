@@ -8,6 +8,7 @@ import time
 from .arena import ArenaBlocked, chest_forward_xy
 from .agent_drive import PREPARE_SECONDS, RightTurnServo, auto_right, fresh_arm, quarter_turn_rate, right_turn_result
 from .contract import PRESETS, read_robot_decision
+from .dances import DANCES, perform
 from .drive import DIRECTIONS, DrivePermit, SWITCH_WINDOW, heading_tripped, stall_reason, switch_ticket
 from .live import atomic, load
 from .handoff import RoutineWait, ACK_WINDOW, FRESH, HANDSET_TAKEOVER, STILL_FOR, WALK_ENTRY_WINDOW, heading_delta
@@ -108,6 +109,8 @@ class RobotSession:
         gen=self.link.rc.handset_generation
         if now-self.last_status >= .18 or (self.reported_ready and gen!=self.reported_generation):
             panel_idle=self.case is None and self.panel_input()
+            player = getattr(self.link, "dance_player", None)
+            dances = player.poll(now) if self.venue and player else []
             why = self.link.reason(idle=self.case is None and not panel_idle,
                                    gate="panel_input" if panel_idle else self.gate)
             standing_ready=self.case is None and not why
@@ -121,7 +124,7 @@ class RobotSession:
             atomic(self.root/"link.json",dict(mode="real",session=self.sid,t=now,ready=not why,
                    reason=why,free_wait=isinstance(why,RoutineWait),handset_generation=gen,
                    free_body_idle=standing_ready and not why and self.free_body_idle(now),
-                   prepared_hold=True, panel_turn_handoff=True, center_calibration=True, manual_open_walk=True,
+                   dances=dances, prepared_hold=True, panel_turn_handoff=True, center_calibration=True, manual_open_walk=True, manual_open_action=True,
                    arena_identity=(getattr(getattr(self.link,"wire_profile",None),"arena_identity",None)
                                    if getattr(self.link,"profile_ok",False) else None),
                    next_only=next_only, direction_transfer=True,
@@ -548,10 +551,13 @@ class RobotSession:
         key=d["decoded"]
         self.link.walking_mode = "open" if (key in DIRECTIONS and not self.link.autonomous
                                             and d.get("manual_open_walk") is True) else "bounded"
+        self.link.manual_open_action = d.get("manual_open_action") is True
         if key not in DIRECTIONS: self.last_release=None
         self.permit=DrivePermit(case,rid) if key in DIRECTIONS else None
         self.gate="preset" if key in PRESETS and not self.venue else "standby"
         self.warm_start=bool(self.permit and self._warm_allowed() and self.walk_ticket[0]==rid)
+        if key in DANCES:
+            self.panel_epoch = None  # A warm turn/gesture handoff cannot admit a dance.
         if self.panel_input(): self.gate="panel_input"
         if self.warm_start: self.gate="drive_start"
         else: self.walk_ticket=None
@@ -565,6 +571,8 @@ class RobotSession:
             if key=="idle": return result("completed","真机保持静止。")
             if not (self.warm_start or (self.panel_input() and self.link.registered and self.link.owns())):
                 self.register(d)
+            if key in DANCES:
+                return perform(self,key,d)
             return self.drive(key,d) if key in DIRECTIONS else self.gesture(key,d)
         except ArenaBlocked as exc:
             return result("not_started",str(exc),end="arena_boundary")
@@ -575,6 +583,7 @@ class RobotSession:
             return result("cancelled","本次没有发出动作。",end=self.end())
         finally:
             self.link.autonomous = False
+            self.link.manual_open_action = False
             self.link.walking_mode = "bounded"
             self.case=self.permit=None;self.warm_start=False
             self.gate="standby"; self.epoch=self.press_generation=None

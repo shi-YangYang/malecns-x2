@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import time
 
+from .dances import DANCES, MIMIC
 from .drive import CHORDS, DIRECTIONS
 from .codec import IDLE_NORM_LIMIT, symbols_for
 
@@ -24,12 +25,14 @@ MENU = [dict(key=k, label=v["label"], group=v.get("group", "基础动作"))
 def intent_for(key):
     if key in BASE:
         return BASE[key]["intent"]
+    if key in DANCES:
+        return ["dance", MIMIC, DANCES[key].tag]
     p = PRESETS[key]
     return ["preset", p["motion"], p["area"]]
 
 
 def qualified(key, evidence):
-    if key not in ACTIONS:
+    if key not in ACTIONS and key not in DANCES:
         return False
     word = list(symbols_for(key))
     if evidence.get("symbols") != word or evidence.get("window_votes") != [[s, s] for s in word]:
@@ -62,12 +65,22 @@ def _decision(root, rid, mode):
         raise ValueError("Wrong execution target or session")
     case = root / "requests" / rid
     d = json.loads((case / "decision.json").read_text())
+    if "manual_open_action" in d and (
+            d["manual_open_action"] is not True or "autonomous" in d or "manual_open_walk" in d
+            or d.get("decoded") not in (*PRESETS, *DANCES)
+            or not sim and (reg.get("environment") != "production" or reg.get("transport") not in ("pc2-local", "pc2-client"))):
+        raise ValueError("未标定动作仅限人工控制页")
+    if d.get("decoded") in DANCES and (
+            sim or reg.get("environment") != "production" or
+            reg.get("transport") not in ("pc2-local", "pc2-client") or
+            "autonomous" in d):
+        raise ValueError("原厂舞蹈仅限人工控制页")
     if not sim:
         if reg.get("environment") not in ("production","commissioning"):
             raise ValueError("未知实机环境，不发送动作")
         gen=d.get("handset_generation")
         if type(gen) is not int or gen<0: raise ValueError("实机请求缺少按下时的手柄状态")
-        if reg.get("environment")=="production" and d.get("decoded") not in (*DIRECTIONS,*PRESETS):
+        if reg.get("environment")=="production" and d.get("decoded") not in (*DIRECTIONS,*PRESETS,*DANCES):
             raise ValueError("不在展台动作目录")
     if (case.resolve().parent != root / "requests" or d.get("schema") != "malecns.live-decision.v2"
             or d.get("session") != reg["session_id"] or d.get("request_id") != rid

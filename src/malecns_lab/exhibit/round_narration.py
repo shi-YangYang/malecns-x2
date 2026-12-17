@@ -5,6 +5,7 @@ from .drive import DIRECTIONS, HEADING_GUARD, LINEAR_STALLED, TURN_STALLED
 
 def result_line(mode, phase, key, message, metrics, *, halted):
     end = metrics.get("end")
+    if end == "dance_played": return message
     if end in ("turn_target_reached","turn_target_missed","turn_unverified"):
         return message
     if end == "link_lost":

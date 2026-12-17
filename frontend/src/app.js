@@ -11,7 +11,7 @@ import { useSpeechLanguage } from './hooks/use-speech-language.js';
 import { usePanelConnection } from './hooks/use-panel-connection.js';
 import { bindDrivePad } from './components/control/drive-pad.js';
 import { bindConfirmation } from './components/control/agent-confirm.js';
-import { createActionMenu } from './components/control/action-menu.js';
+import { bindPresetActions, createActionMenu } from './components/control/action-menu.js';
 import { bindAgentChat } from './components/display/agent-chat.js';
 import { createActivityFeed } from './components/display/activity-feed.js';
 import { mountIcons } from './components/shared/icons.js';
@@ -22,6 +22,7 @@ mountKioskGestures();
 const wall=location.pathname==='/wall';
 document.documentElement.toggleAttribute('data-wall',wall);
 if(wall){
+  document.querySelector('.voice-card').remove();
   document.querySelector('main.shell').inert=true; // The wall stays passive even without animation.
   // Native dialogs escape inert ancestors. Block local input also in their top layer.
   for(const event of ['pointerdown','pointerup','click','dblclick','keydown','wheel','cancel','beforeinput']){
@@ -84,6 +85,8 @@ function busy() {
 function inputLocks() {
   const cur=state.current, remote=busy(), pending=submission;
   const isDrive=k=>kind[k]==='基础动作'||isArc(k);
+  if ((remote && kind[cur.cue] === '原厂舞蹈') || (pending && kind[pending.cue] === '原厂舞蹈'))
+    return {drive:true, preset:true, face:true};
   return panelLocks({
     localHeld:!!padOwner?.down,
     localReleased:!!padOwner&&!padOwner.down&&padOwner.id===cur?.id,
@@ -207,13 +210,16 @@ function render() {
   const nextCue = steering && cur && padOwner.down && padOwner.previous?.id === cur.id ? padOwner.cue : null;
   for (const b of document.querySelectorAll('[data-cue]')) {
     const presetLocked = state.mode === 'real' && b.closest('#presetActions') && !state.real_presets_ready;
+    const danceLocked = b.hasAttribute('data-dance') &&
+      (state.walking_mode !== 'open' || !state.available_dances?.includes(b.dataset.cue));
     const drive=b.closest('#baseActions');
     // "waiting" is a map snapshot, not a denied press. The executor reads the current pose.
-    setKeyLock(b, unavailable || (state.arena_tracking === "uncalibrated" && !(drive && state.walking_mode === "open")) || !!presetLocked, drive ? (drivePad?.conflicts(b.dataset.cue) || (locks.drive && !steering)) : locks.preset);
+    setKeyLock(b, unavailable || danceLocked || (state.arena_tracking === "uncalibrated" && state.walking_mode !== "open") || !!presetLocked, drive ? (drivePad?.conflicts(b.dataset.cue) || (locks.drive && !steering)) : locks.preset);
     const selected=nextCue ?? (active ? cur.cue : null);
     b.classList.toggle('chosen', selected === b.dataset.cue ||
       (drive && isArc(selected) && selected.split('_').includes(b.dataset.cue)));
   }
+  syncPresets?.(state.session);
   document.body.dataset.requestId = cur?.id ?? '';
   document.body.dataset.phase = cur?.phase ?? 'idle';
   if ($('atlas'))
@@ -353,11 +359,9 @@ const drivePad = bindDrivePad($('baseActions'), {
     render();
   },
 });
-document.addEventListener('click', (e) => {
-  // Ignore synthesized clicks on direction keys, including the click following a release.
-  const b = e.target.closest?.('#presetActions [data-cue]');
-  if (!canPress(b)) return;
-  beginRound('cue', { id: crypto.randomUUID().replaceAll('-', ''), cue: b.dataset.cue }).catch(() => {});
+const syncPresets = bindPresetActions({
+  canPress,
+  submit: (cue) => beginRound('cue', { id: crypto.randomUUID().replaceAll('-', ''), cue }).catch(() => {}),
 });
 // Polls and SSE retries describe one outage; never queue a message per attempt.
 let linkReported = false;
@@ -397,7 +401,7 @@ async function main() {
       const { createAtlas } = await import('./components/atlas/atlas.js');
       atlas = await createAtlas($('atlas'));
       if(startup.leaving){atlas.destroy();return;}
-      stopProjection=mountProjection({wall,atlas,client,feed,setLanguage});
+      stopProjection=mountProjection({wall,atlas,client,setLanguage});
       const latest = state.current?.frames?.at(-1);
       if (busy() && latest) atlas.setFrame(latest);
     } catch {

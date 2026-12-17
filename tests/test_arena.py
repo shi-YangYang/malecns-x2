@@ -217,6 +217,31 @@ class BootArena(unittest.TestCase):
         self.assertEqual(l.pub.publish.call_count,2)
         self.assertEqual(l.velocity(0.,0.),(0.,0.))
 
+    def test_manual_panel_without_center_keeps_live_motion_and_identity_checks(self):
+        self.seed(); self.pose()
+        l=RobotLink.__new__(RobotLink)
+        l.profile_ok=True; l.wire_profile=self.link.wire_profile; l.odom=self.link.odom
+        l.source="fixture"; l.arena=self.read; l.preset_until=0.
+        l.Preset=NS(Request=lambda:NS(header=NS(),input_source=NS(),motion=NS(),area=NS()))
+        l.node=Mock(); l.pre=Mock()
+        with patch("time.monotonic",return_value=101.01):
+            with self.assertRaises(ArenaBlocked): l.preset(WAVE)
+            l.manual_open_action=True
+            for row in PRESETS.values():
+                l.preset(row)
+            self.assertIsNone(self.read.sample(l)[0])
+            l.autonomous=True
+            with self.assertRaises(ArenaBlocked): l.preset(WAVE)
+            l.autonomous=False
+            l.odom=(101.,.3,0.,Q,(0.,0.),0.)
+            with self.assertRaises(ArenaBlocked): l.preset(WAVE)
+            l.odom=self.link.odom
+            self.confirm()
+            self.assertEqual(self.read.sample(l)[0],ORIGIN)
+            self.mon.unavailable()
+            with self.assertRaises(ArenaBlocked): l.preset(WAVE)
+        self.assertEqual(l.pre.call_async.call_count,len(PRESETS))
+
     def test_final_sdk_boundary_neutral_and_cancel_always_pass(self):
         self.seed();self.confirm()
         l=RobotLink.__new__(RobotLink);l.source="fixture";l.arena=self.read

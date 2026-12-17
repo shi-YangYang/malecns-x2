@@ -5,7 +5,7 @@ import {getLocale, t} from '../../shared/locale.js';
 
 const hints = {
   manual_bounded:'手动方向键在 6 × 4 米标定区内有效。',
-  manual_open:'仅本屏手动方向键可越界。请清空路线，由工作人员持手柄看护。',
+  manual_open:'未标定也可手动行走、做动作和跳舞。请清空场地，由工作人员持手柄看护。',
   autonomous:'点点在标定区内自主活动。访客可以提问，不能指挥动作。',
 };
 

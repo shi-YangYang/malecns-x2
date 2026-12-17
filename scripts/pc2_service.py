@@ -20,6 +20,18 @@ from malecns_lab.exhibit.robot_link import RobotLink
 from malecns_lab.exhibit.robot_session import registration, RobotSession
 
 
+def worker_env():
+    # Only the isolated motion worker uses the board's complete message package.
+    # No changes to the parent, media, odometry observer or installed SDK.
+    env = os.environ.copy()
+    common = Path("/agibot/software/common")
+    bindings = common / f"local/lib/python{sys.version_info.major}.{sys.version_info.minor}/dist-packages"
+    if all((bindings/"aimdk_msgs/srv"/f"_{name}.py").is_file() for name in ("get_mc_motions", "set_mc_motion")):
+        for name, folder in (("PYTHONPATH", bindings), ("LD_LIBRARY_PATH", common/"lib"), ("AMENT_PREFIX_PATH", common)):
+            env[name] = os.pathsep.join(filter(None, (str(folder), env.get(name))))
+    return env
+
+
 def sdk_worker(cfg,root):
     try:
         r=load(root/"bridge_registration.json");sid=registration(root)
@@ -82,7 +94,7 @@ def main():
     for sig in (signal.SIGTERM,signal.SIGINT): signal.signal(sig,stop)
     def launch(root,log):
         return subprocess.Popen([sys.executable,str(Path(__file__).resolve()),"--config",str(args.config.resolve()),"--worker",str(root)],
-                                stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
+                                stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True,env=worker_env())
     with boot_observer(args.config.resolve()) as observer, socket.socket(socket.AF_INET,socket.SOCK_STREAM) as s:
         # Do not lose the boot pose just because the venue Wi-Fi is not up yet.
         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)

@@ -16,6 +16,7 @@ import uuid
 
 from .agent_drive import AgentDrive, SpokenPermit, auto_right, right_turn_result, DIRECTIONS as AGENT_DIRECTIONS
 from .codec import observe_action
+from .dances import DANCES, DANCE_MENU, DANCE_LIMIT, available as available_dances
 from .drive import (CHORDS, DIRECTIONS, Grip, DirectionChange, HEADING_GUARD, TURN_STALLED, LINEAR_STALLED,
                     LEASE_SECONDS, SWITCH_WINDOW, heading_tripped, stall_reason)
 from .handoff import HANDSET_TAKEOVER
@@ -82,7 +83,8 @@ class LiveExhibit:
                           current=None, messages=[], graph=None, session=None, sim_error=None, face_busy=False,
                           faces=[dict(key=f.key, label=f.zh, label_en=f.en.capitalize(), group=f.group) for f in LIBRARY],
                           catalog=MENU)
-        if self.pc2_client: self.state["wireless_connected"]=False
+        if self.pc2_client:
+            self.state.update(wireless_connected=False, dance_menu=DANCE_MENU, available_dances=[])
         self.journal = (self.output/"events.jsonl").open("x", buffering=1)
         self.grip = None
         self.change = self.last_direction = self.issued_change = self.unstarted_key = None
@@ -287,10 +289,10 @@ class LiveExhibit:
 
     def _sim_status(self, status, reason=None, *, presets_ready=False, wireless_connected=False):
         if status in ("off","starting","sleeping","error") and not self._awaiting_walk_link():
-            if self._pc2_cold_start():
-                # A booting receiver may restart before the first interaction.
-                # Rebind from fresh evidence, never carry a stamp to another worker.
+            if self._idle_default_walk():
+                # Keep the default profile, never a previous connection's press.
                 self.walk_stamp=None
+                self.open_grips.clear()
             else:
                 self._restore_boundary()
         if self.mode=="dev" and status=="ready" and self._awaiting_walk_link() and self.state["session"]:
@@ -304,18 +306,22 @@ class LiveExhibit:
         self.state.update(sim=status,sim_error=reason)
         # Keep the legacy sim fields in the API for existing control clients.
         extra = {"real_presets_ready": presets_ready} if self.mode=="real" else {}
-        if self.pc2_client: extra["wireless_connected"]=wireless_connected
+        if self.pc2_client:
+            extra["wireless_connected"]=wireless_connected
+            if status != "ready": extra["available_dances"]=[]
         self.state.update(extra)
         self._event("system",target_status=status,target_error=reason,sim=status,sim_error=reason,
                     session=self.state["session"],halted=self.state["halted"],**extra)
 
-    def _pc2_cold_start(self):
-        # Only the untouched startup profile, never an operator's temporary grant.
+    def _idle_default_walk(self):
+        # A completed round is not a profile change. Temporary grants never rebind.
         return (self.pc2_client is not None and self.state.get("walking_mode")=="open"
-                and self.state.get("walking_revision")==0 and self.walk_ticket is None and not self.seen)
+                and self.state.get("walking_revision")==0 and self.walk_ticket is None
+                and not self.active and not self.change and not self.state["halted"])
 
     def _retry_seconds(self):
-        delays=(2,3,5,5) if self._pc2_cold_start() else (5,10,20,30)
+        startup=self._idle_default_walk() and not self.seen
+        delays=(2,3,5,5) if startup else (5,10,20,30)
         return delays[min(max(self.connect_attempts-1,0),3)]
 
     def ensure_target(self):
@@ -458,13 +464,18 @@ class LiveExhibit:
         elif self.state.get("walking_mode")=="open":
             # PC2 sends a placeholder (owner_observed=False, generation=0)
             # while waiting for telemetry. It is not a change of controller.
-            pending = self._pc2_cold_start() and (not report or
+            pending = self._idle_default_walk() and (not report or
                 (report.get("owner_observed") is False and report.get("pc2_session")==self.walk_stamp[1]))
             if not pending and (not report.get("manual_open_walk") or self.walk_stamp!=self._walking_stamp(report)):
                 self._restore_boundary()
         if self.change and not self._same_link(self.change.session,self.change.generation,self.change.peer,link):
             self._drop_change()
         status,reason,presets=self._robot_status(link)
+        if self.pc2_client:
+            dances = available_dances(link) if presets and link.get("free_body_idle") is True else []
+            if dances != self.state.get("available_dances", []):
+                self.state["available_dances"] = dances
+                self._event("system", available_dances=dances)
         if (status,reason,presets,wifi)!=(self.state["sim"],self.state["sim_error"],
                 self.state.get("real_presets_ready",False),self.state.get("wireless_connected",False)):
             self._sim_status(status,reason,presets_ready=presets,wireless_connected=wifi)
@@ -658,8 +669,31 @@ class LiveExhibit:
             permit_press()
             return self.submit(cue,rid,panel=True,**kwargs)
 
+    def _check_dance(self, cue, link):
+        if not self.pc2_client or self.environment != "production" or self.mode != "real":
+            raise Unavailable("舞蹈需要连接现场机器人。")
+        if self.state["walking_mode"] != "open":
+            raise Unavailable("原厂舞蹈仅限人工 · 不限区行走模式。")
+        if (cue not in available_dances(link) or not self._robot_status(link)[2]
+                or link.get("free_body_idle") is not True):
+            raise Unavailable("舞蹈不可用或机身未空闲。")
+
+    def _open_action(self, link, panel):
+        # Only a direct button press with a fresh, explicitly uncalibrated frame.
+        # Missing telemetry is not the same as a robot without a saved center.
+        frame = self.arena_frame(self.state["session"])
+        if frame["pose"]:
+            return False
+        if not (panel and frame.get("needs_center") and self.state["walking_mode"] == "open"):
+            raise Unavailable(center.NEEDS_CENTER)
+        if self.walk_stamp != self._walking_stamp(link):
+            raise Unavailable(center.EXPIRED)
+        if self.mode == "real" and link.get("manual_open_action") is not True:
+            raise Unavailable("请更新接收器后再使用未标定的手动动作")
+        return True
+
     def submit(self,cue,rid,*,grip=None,origin=None,panel=False):
-        if cue not in ACTIONS or not re.fullmatch("[a-f0-9]{32}",rid): raise ValueError("无效的互动请求")
+        if (cue not in ACTIONS and cue not in DANCES) or not re.fullmatch("[a-f0-9]{32}",rid): raise ValueError("无效的互动请求")
         if ((cue in DIRECTIONS) != (grip is not None)
                 or grip is not None and (not isinstance(grip,str) or not re.fullmatch("[a-f0-9]{32}",grip))):
             raise ValueError("方向键需要按住；手势只需点按")
@@ -673,16 +707,24 @@ class LiveExhibit:
                 raise Unavailable("连接已更新，请重新请求")
             if (cue not in DIRECTIONS and self.state.get("face_busy")) or not self._available(link) or self.active or self.change or self.state["halted"]:
                 raise Unavailable("执行端未就绪、正在执行，或已停止")
-            if self.environment=="production" and cue not in (*DIRECTIONS,*PRESETS):
+            if cue in DANCES:
+                if not panel or origin is not None:
+                    raise Unavailable("请在控制页点选原厂舞蹈")
+                self._check_dance(cue, link)
+            elif self.environment=="production" and cue not in (*DIRECTIONS,*PRESETS):
                 raise Unavailable("不在展台动作目录")
             if self.mode=="real" and cue in PRESETS and not self._robot_status(link)[2]:
                 raise Unavailable("机器人尚未准备好播放肢体动作")
-            if cue in PRESETS or (cue in DIRECTIONS and not (panel and rid in self.open_grips and self.state.get("walking_mode")=="open")):
+            open_action = False
+            if cue in PRESETS or cue in DANCES:
+                open_action = self._open_action(link, panel and origin is None)
+            if cue in DIRECTIONS and not (panel and rid in self.open_grips and self.state.get("walking_mode")=="open"):
                 self._require_center(self.state["session"])
-            self._start_round(cue,rid,Grip(grip,time.monotonic()+LEASE_SECONDS,panel=panel) if grip is not None else None,link)
+            self._start_round(cue,rid,Grip(grip,time.monotonic()+LEASE_SECONDS,panel=panel) if grip is not None else None,link,
+                              open_action=open_action)
             return True
 
-    def _start_round(self,cue,rid,grip,link):
+    def _start_round(self,cue,rid,grip,link,*,open_action=False):
         self._forget_suggestion()
         self.last_direction=self.issued_change=self.unstarted_key=None
         self.press_generation=link.get("handset_generation");self.press_pc2=link.get("pc2_session")
@@ -691,7 +733,7 @@ class LiveExhibit:
         if grip and grip.seq: atomic(self.case/"drive-lease.json",dict(id=rid,seq=grip.seq,until=grip.until))
         self.state["current"]=dict(id=rid,cue=cue,phase="stimulus",frames=[],decoded=None,feedback=None)
         self._event("stimulus",rid,cue=cue,session=self.state["session"])
-        self.worker=threading.Thread(target=self._interact,args=(rid,cue,self.case,self.simroot),daemon=True)
+        self.worker=threading.Thread(target=self._interact,args=(rid,cue,self.case,self.simroot,open_action),daemon=True)
         self.worker.start()
 
     def stop(self):
@@ -715,7 +757,7 @@ class LiveExhibit:
             if self.active or not self._available(): raise Unavailable("请等待执行端就绪并确认停稳")
             self.state["halted"]=False; self._event("system",halted=False)
 
-    def _interact(self,rid,cue,case,root):
+    def _interact(self,rid,cue,case,root,open_action=False):
         dispatched=False
         def cancelled():
             with self.cv:
@@ -769,13 +811,20 @@ class LiveExhibit:
                             not self.agent_drive and not decision.get("autonomous") and
                             self.walk_stamp==self._walking_stamp(link)):
                         decision["manual_open_walk"]=True
+                if open_action:
+                    if decision.get("autonomous") or not self._open_action(link, panel=True):
+                        raise Unavailable(center.EXPIRED)
+                    decision["manual_open_action"] = True
+                if decoded in DANCES:
+                    self._check_dance(decoded, link)
                 if self.mode=="real": decision["handset_generation"]=self.press_generation
                 if self.pc2_client: decision["pc2_session"]=self.press_pc2
                 atomic(case/"decision.json",decision)
                 atomic(root/"next.json",dict(session=self.state["session"],request_id=rid))
                 dispatched=True;cur["phase"]="sent"
                 self._event("dispatched",rid,intent=decision["intent"],session=decision["session"])
-                self._message(rid,f"收到啦！我把「{ACTIONS[decoded]['label']}」的信号传给机器人了。")
+                label = DANCES[decoded].label if decoded in DANCES else ACTIONS[decoded]["label"]
+                self._message(rid,f"收到啦！我把「{label}」的信号传给机器人了。")
             self._await_feedback(rid,case,root,decoded)
         except InterruptedError:
             with self.cv:
@@ -809,7 +858,7 @@ class LiveExhibit:
                 self.cv.notify_all()
 
     def _await_feedback(self,rid,case,root,decoded):
-        deadline=time.monotonic()+47
+        deadline=time.monotonic() + (DANCE_LIMIT+15 if decoded in DANCES else 47)
         last=None
         # The monitor may reap this worker concurrently, but cannot replace a live round.
         proc=self.proc
@@ -886,10 +935,18 @@ class LiveExhibit:
                     return
                 if done.get("end")=="arena_boundary":
                     if (phase not in ("cancelled","not_started") or done.get("stopped") is not False
-                            or not (decoded in DIRECTIONS or decoded in PRESETS)):
+                            or not (decoded in DIRECTIONS or decoded in PRESETS or decoded in DANCES)):
                         raise RuntimeError("活动区回执不匹配")
                     self._end_drive("arena_boundary")
                     self._finish(rid,phase,done["message"],end="arena_boundary",stopped=False)
+                    return
+                if decoded in DANCES and phase not in ("cancelled","failed"):
+                    expected = {"not_started":("dance_rejected",False), "accepted":("dance_accepted",False),
+                                "completed":("dance_played",True)}
+                    if (phase not in expected or done.get("end") != expected[phase][0]
+                            or done.get("stopped") is not expected[phase][1]):
+                        raise RuntimeError("舞蹈回执不匹配")
+                    self._finish(rid,phase,done["message"],end=done["end"],stopped=done["stopped"])
                     return
                 if phase in ("released","accepted","not_started"):
                     finish=done.get("end")

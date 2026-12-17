@@ -40,6 +40,29 @@ def command(*args):
     return subprocess.check_output(args, text=True, timeout=4, env={**os.environ, "LC_ALL":"C"}, stderr=subprocess.DEVNULL)
 
 
+def bind_outputs(monitors, touch, wall):
+    """Use connector names only for explicit enrollment, not for routing."""
+    devices = {spec[0]: list(spec[1:]) for spec, _, _ in monitors}
+    if touch not in devices:
+        raise ValueError(f"Connect the touchscreen to {touch} before pairing")
+    roles = {"touch": devices[touch], "wall": devices.get(wall)}
+    if resolve_outputs(monitors, roles) != (touch, wall if wall in devices else None):
+        raise ValueError("Displays must have distinct monitor identities")
+    return roles
+
+
+def resolve_outputs(monitors, roles):
+    """Mutter reports (connector, vendor, product, serial) even for disabled outputs."""
+    if roles["touch"] == roles["wall"]:
+        return None, None
+
+    def match(identity):
+        ports = [spec[0] for spec, _, _ in monitors if list(spec[1:]) == identity]
+        return ports[0] if len(ports) == 1 else None
+
+    return match(roles["touch"]), match(roles["wall"])
+
+
 def outputs(text):
     ports = {}
     for line in text.splitlines():
@@ -64,16 +87,26 @@ class TouchMap:
         self.next_extend = 0
 
     def sync(self, now):
-        ports = outputs(command("xrandr", "--query"))
-        if extend(ports, self.touch, self.wall) and now >= self.next_extend:
+        # Mutter reports hotplug changes. Probing HDMI on each poll can stall X11 for a second.
+        query = command("xrandr", "--current", "--query")
+        ports = outputs(query)
+        if extend(ports, self.touch, self.wall):
+            if now < self.next_extend:
+                return
             self.next_extend = now + 60
             command("xrandr", "--output", self.touch, "--auto", "--primary", "--pos", "0x0",
                     "--output", self.wall, "--auto", "--right-of", self.touch)
             self.last = None
             return
+        single = self.touch or self.wall
+        if single in ports and not ports[single] and now >= self.next_extend:
+            self.next_extend = now + 60
+            command("xrandr", "--output", single, "--auto")
         if not ports.get(self.touch):
             self.last = None
             return
+        if not any(line.startswith(f"{self.touch} connected primary ") for line in query.splitlines()):
+            command("xrandr", "--output", self.touch, "--primary")
         devices = command("xinput", "list", "--short")
         # A fast USB reconnect can reuse the same XInput ID between polls.
         nodes = Path("/dev/input")

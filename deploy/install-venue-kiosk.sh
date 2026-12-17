@@ -5,6 +5,9 @@ set -eu
 for port in "$@"; do case "$port" in ''|*[!A-Za-z0-9_-]*) echo 'Invalid display connector' >&2; exit 2;; esac; done
 dir="$HOME/.local/libexec/malecns-x2"
 units="$HOME/.config/systemd/user"
+if [ ! -f "$HOME/.config/malecns-x2/displays.json" ]; then
+  /usr/bin/python3 "$(dirname "$0")/venue-kiosk.py" --bind "$1" "$2"
+fi
 mkdir -p "$dir" "$units"
 install -m 644 "$(dirname "$0")/venue_watch.py" "$dir/venue_watch.py"
 install -m 644 "$(dirname "$0")/venue-kiosk.py" "$dir/venue-kiosk.py"
@@ -37,7 +40,7 @@ PartOf=graphical-session.target
 After=graphical-session-pre.target
 
 [Service]
-ExecStart=/usr/bin/python3 %h/.local/libexec/malecns-x2/venue-kiosk.py $1 $2
+ExecStart=/usr/bin/python3 %h/.local/libexec/malecns-x2/venue-kiosk.py
 Environment=GTK_IM_MODULE=ibus XMODIFIERS=@im=ibus
 KillMode=mixed
 Restart=always

@@ -7,6 +7,7 @@ import time
 from .arena import check_motion
 from .arena_store import ArenaReader
 from .contract import PRESETS
+from .dances import FactoryPlayer
 from .handoff import FRESH, MC, ODOM, VELOCITY, SDK_PRIORITY, SOURCE_TIMEOUT_MS, PhysicalFeedback, external_velocity_readers
 from .session_history import reaped_source, source_name
 from .mc_profile import WireProfile
@@ -68,6 +69,14 @@ class RobotLink(PhysicalFeedback):
         self.pub = self.node.create_publisher(McLocomotionVelocity, VELOCITY, 1)
         self.reg = self.node.create_client(SetMcInputSource, SRV + "SetMcInputSource")
         self.pre = self.node.create_client(SetMcPresetMotion, SRV + "SetMcPresetMotion")
+        self.dance_player = None
+        if wire_profile is not None:  # PC2 worker only
+            try:
+                from aimdk_msgs.srv import GetMcMotions, SetMcMotion
+            except ImportError:
+                pass  # Older SDKs have gestures but no factory player.
+            else:
+                self.dance_player = FactoryPlayer(self, SRV, GetMcMotions, SetMcMotion)
 
     def _joints(self, group, msg):
         if not self._new(group, msg):
@@ -138,7 +147,8 @@ class RobotLink(PhysicalFeedback):
 
     def preset(self, row, cancel=False):
         if not cancel:
-            check_motion(*self.arena.sample(self), preset=row, autonomous=getattr(self,"autonomous",False))
+            check_motion(*self.arena.sample(self), preset=row, autonomous=getattr(self,"autonomous",False),
+                         manual_open_action=getattr(self,"manual_open_action",False))
             self.preset_until=max(self.preset_until,time.monotonic()+2+row["duration_ms"]/1000)
         r = self.Preset.Request()
         r.header.stamp = self.node.get_clock().now().to_msg()

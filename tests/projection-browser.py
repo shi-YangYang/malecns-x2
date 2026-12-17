@@ -8,6 +8,8 @@ from threading import Event, Thread
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from pip_provider_fixture import provider, words
+
 deck=runpy.run_path(str(Path(__file__).with_name('control-chords-browser.py')))
 browser,until=deck["base"]["browser"],deck["until"]
 root=Path(__file__).resolve().parents[1]
@@ -29,6 +31,7 @@ def run():
         Thread(target=server.serve_forever,daemon=True).start();base=f'http://127.0.0.1:{server.server_port}'
         try:
             with ExitStack() as stack:
+                server.agent,_=stack.enter_context(provider([words("我是点点。")]))
                 (tc,t,_),(wc,w,reload)=stack.enter_context(browser()),stack.enter_context(browser())
                 for cdp,width,height,path in [(wc,1600,900,'/wall'),(tc,1024,768,'/control')]:
                     cdp('Emulation.setDeviceMetricsOverride',width=width,height=height,deviceScaleFactor=1,mobile=False)
@@ -37,6 +40,7 @@ def run():
                 t("document.querySelector('.screen-nav').click()")
                 until(lambda:server.wall.latest.get('scene') and w("!!atlas.dataset.graphSha256"),"wall/home boot",18)
                 assert w("getComputedStyle(document.querySelector('.screen-nav')).display==='none'")
+                assert w("!document.querySelector('.voice-card') && atlas.clientWidth===innerWidth && atlas.clientHeight===innerHeight")
                 t("atlas.focus();atlas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));atlas.dispatchEvent(new KeyboardEvent('keydown',{key:'+',bubbles:true}))")
                 until(lambda:w("!atlasHome.hidden"),'overview rotation/zoom')
                 t("document.querySelector('[data-region=left]').click()")
@@ -57,19 +61,18 @@ def run():
                 tc('Runtime.evaluate',expression="agentPrompt.value='secret draft';agentPrompt.dispatchEvent(new Event('input',{bubbles:true}))")
                 assert 'secret draft' not in str(server.wall.latest)
                 t("agentPrompt.value='你是谁';agentPrompt.dispatchEvent(new Event('input',{bubbles:true}));agentForm.requestSubmit()")
-                until(lambda:w("!!document.querySelector('#chat [data-request-id^=chat-] .chat-ink:not([hidden])')"),'published chat',12)
-                wall_chat=w("chat.innerText")
+                until(lambda:t("chat.innerText.includes('我是点点。') && !agentPrompt.disabled"),'touch chat',12)
                 t("document.querySelector('.screen-nav').click()")
                 until(lambda:t("location.pathname==='/control' && !document.querySelector('#wave')?.disabled && !!document.querySelector('#wave')"),'back to controller')
                 rev=server.wall.rev
                 t("document.querySelector('[data-locale-toggle]').click();wave.click()")
                 until(lambda:w("atlas.dataset.mappedSpikes==='1'"),'activity missing')
                 assert w("location.pathname==='/wall' && !brainLens.open && document.documentElement.lang==='zh-CN'")
-                assert server.wall.rev==rev and w("chat.innerText")==wall_chat
+                assert server.wall.rev==rev and "chat" not in server.wall.latest
                 assert sum(e['kind']=='stimulus' for e in app.history)==1
                 t("document.querySelector('.screen-nav').click()")
                 until(lambda:t("document.querySelectorAll('#chat [data-request-id^=chat-]').length>=1") and w("document.documentElement.lang==='en'"),'touch context returns',15)
-                print('PASS: published chat (not draft), navigation, no controller projection, original SSE spike, single stimulus, touch return')
+                print('PASS: full-viewport wall, touch-only chat, navigation, no controller projection, original SSE spike, single stimulus, touch return')
         finally:
             app.closing.set();server.shutdown();server.server_close();app.monitor.join(1);app.journal.close()
 

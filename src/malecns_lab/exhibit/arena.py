@@ -87,11 +87,13 @@ class PlanarVelocity:
         return tuple((a-b)/dt for a,b in zip(xy,trail[0][1])) if dt >= .075 else None
 
 
-def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forward=0., turn=0., preset=None, extended=False, autonomous=False, walking_mode="bounded"):
+def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forward=0., turn=0., preset=None, extended=False, autonomous=False, walking_mode="bounded", manual_open_action=False):
     """Return the effective stick. Reserve a lost SDK lease and braking before the bounded outer edge."""
     checked_pose(pose)
     open_stick = walking_mode == "open" and not (autonomous or extended or preset is not None)
-    if not open_stick:
+    uncalibrated_preset = (manual_open_action is True and preset is not None and origin is None
+                           and not (autonomous or extended or forward or turn))
+    if not (open_stick or uncalibrated_preset):
         if origin is None: raise ArenaBlocked("请先在设置中标定场地中心和正前方")
         pos, heading = relative(origin, pose)
     if (not all(type(v) in (float,int) and math.isfinite(v) for v in (speed,yaw_rate,age,forward,turn))
@@ -103,7 +105,7 @@ def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forwar
                 or not all(type(v) in (float,int) and math.isfinite(v) for v in velocity_xy)):
             raise ArenaBlocked("活动区速度观测无效")
         vx,vy=velocity_xy
-        if not open_stick:
+        if not (open_stick or uncalibrated_preset):
             fx,fy=origin[2:]
             normal=(vx*fx+vy*fy,-vx*fy+vy*fx)
         ground=math.hypot(vx,vy)
@@ -117,6 +119,10 @@ def check_motion(origin, pose, speed, yaw_rate, age, velocity_xy=None, *, forwar
         area,motion=preset["area"],preset["motion"]
         if not (area in (1,2,3) and motion in UPPER_ARM or area == 11 and motion in STANDING_PRESETS):
             raise ArenaBlocked("此动作的活动范围尚未核定")
+        if uncalibrated_preset:
+            if speed > .05 or abs(yaw_rate) > .10:
+                raise ArenaBlocked("请等机器人站稳后再试。")
+            return 0.,0.
         reserve=speed*(age+REACTION+SOURCE_LEASE)+speed*speed/(2*BRAKE_DECEL)
         if any(abs(c)+reserve >= h for c,h in zip(pos,limits(PRESET_RADIUS))):
             raise ArenaBoundary("靠近活动区边界，未留足动作空间")

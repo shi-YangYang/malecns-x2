@@ -132,7 +132,19 @@
 
 </main>
 <aside id="operationNote" class="operation-note" role="status" aria-live="polite" hidden><i aria-hidden="true"></i><div><strong></strong><span data-verbatim></span></div></aside>
-<dialog id="operationDialog" aria-labelledby="operationTitle"><article>
+<dialog id="danceDialog" class="control-dialog" role="alertdialog" aria-labelledby="danceTitle" aria-describedby="danceNotice"><article>
+  <header>
+    <span class="mode-mark" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><use href="#fx-dance"/></svg></span>
+    <h2 id="danceTitle"></h2>
+    <button type="button" data-close aria-label="关闭"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#fx-close"/></svg></button>
+  </header>
+  <p id="danceNotice">请确认机器人周围 3 米内没有障碍物。</p>
+  <footer>
+    <button type="button" data-cancel autofocus>取消</button>
+    <button type="button" data-enable>确认开始</button>
+  </footer>
+</article></dialog>
+<dialog id="operationDialog" class="control-dialog" aria-labelledby="operationTitle"><article>
   <header>
     <span class="mode-mark" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4"/></svg></span>
     <h2 id="operationTitle">临时设置</h2>
@@ -143,7 +155,7 @@
     <fieldset class="control-profiles">
       <legend>控制方式</legend>
       <label><input type="radio" name="profile" value="manual_bounded"><span>人工 · 场内行走</span></label>
-      <label><input type="radio" name="profile" value="manual_open"><span>人工 · 不限区行走</span></label>
+      <label><input type="radio" name="profile" value="manual_open"><span>人工控制，不限区域</span></label>
       <label><input type="radio" name="profile" value="autonomous"><span>点点自主</span></label>
     </fieldset>
     <p data-profile-help></p>

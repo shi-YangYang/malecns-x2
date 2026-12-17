@@ -15,6 +15,7 @@ export function panelLocks({localHeld,localReleased,remoteDrive,normalRelease,pr
 
 export function actionNotice(mode, d) {
   const reason = d?.message;
+  if (d?.end === 'dance_accepted' || d?.end === 'dance_played') return reason;
   if (d?.end === 'link_lost') return '无线连接中断，没收到机器人最后的回执。正在自动重连。';
   if (d?.receipt_recovered && d?.stopped) return '机器人已回报停稳。无线连接正在恢复。';
   if (d?.end === 'arena_boundary' && typeof reason === 'string') return reason;

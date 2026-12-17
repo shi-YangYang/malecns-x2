@@ -56,6 +56,10 @@ args=(--pull=never --network=host --ipc=host --cap-drop=all
       --env=FASTRTPS_DEFAULT_PROFILES_FILE=/etc/ros_dds_configuration.xml
       --env=LD_LIBRARY_PATH=/usr/local/lib:/opt/ros/humble/lib:/host-libs/aarch64-linux-gnu
       --env=ROS_LOG_DIR=/tmp/ros-log --stop-signal=SIGTERM --entrypoint=/bin/bash)
+# The public g14fe2e8 SDK lacks GetMcMotions/SetMcMotion. Keep OEM bindings on PC2.
+if [[ -r /agibot/software/common/share/aimdk_msgs/srv/SetMcMotion.srv && -r /agibot/software/common/share/aimdk_msgs/srv/GetMcMotions.srv ]]; then
+    args+=(--volume=/agibot/software/common:/agibot/software/common:ro)
+fi
 # Neither this check nor podman create opens the listener or touches a control source.
 "${pod[@]}" run --rm "${args[@]}" "$image" /opt/pc2-entrypoint.sh --check
 cid=$("${pod[@]}" create --restart=no --name="$name" --label=io.malecns.role=pc2-receiver "${args[@]}" "$image" /opt/pc2-entrypoint.sh)

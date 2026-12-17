@@ -2,6 +2,7 @@ const NS = 'http://www.w3.org/2000/svg';
 // A single, offline set of line symbols for the two Pico screens. Labels carry the meaning.
 const drawings = {
   fly: 'M10 7c-2-5-8-5-7 0 1 3 5 5 8 6m3-6c2-5 8-5 7 0-1 3-5 5-8 6M9 11c-4 1-6 4-5 6 2 2 5 0 7-3m4-3c4 1 6 4 5 6-2 2-5 0-7-3M10 8a2 2 0 1 1 4 0c0 1-1 2-2 2s-2-1-2-2zm2 2c-3 1-2 8 0 10 2-2 3-9 0-10zm-1-5L9 3m4 2 2-2',
+  dance: 'M8 17V6l12-3v11M8 9l12-3M8 17a3 2.5 0 1 1-6 0 3 2.5 0 1 1 6 0m12-3a3 2.5 0 1 1-6 0 3 2.5 0 1 1 6 0',
   power: 'M12 3v9m-5-7a8.5 8.5 0 1 0 10 0',
   chevron: 'm6 9 6 6 6-6',
   check: 'm5 12 4 4L19 6',

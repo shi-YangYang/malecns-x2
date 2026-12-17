@@ -9,6 +9,36 @@ from deploy import venue_watch as watch
 backend = runpy.run_path(str(Path(__file__).resolve().parents[1] / "deploy/venue-backend-watch.py"))
 
 
+class DisplayRoles(unittest.TestCase):
+    def test_roles_follow_devices_across_hotplug(self):
+        touch = ("A", "Touch", "1")
+        wall = ("B", "Projector", "1")
+
+        def devices(*pairs):
+            return [((connector, *identity), [], {}) for connector, identity in pairs]
+
+        both = devices(("HDMI-2", touch), ("HDMI-1", wall))
+        roles = watch.bind_outputs(both, "HDMI-2", "HDMI-1")
+
+        def resolve(*pairs):
+            return watch.resolve_outputs(devices(*pairs), roles)
+
+        self.assertEqual(watch.resolve_outputs(both, roles), ("HDMI-2", "HDMI-1"))
+        self.assertEqual(resolve(("HDMI-1", touch)), ("HDMI-1", None))
+        self.assertEqual(resolve(("HDMI-2", wall)), (None, "HDMI-2"))
+        self.assertEqual(resolve(("HDMI-1", touch), ("HDMI-2", wall)), ("HDMI-1", "HDMI-2"))
+        self.assertEqual(resolve(("HDMI-2", ("B", "Other", "1"))), (None, None))
+        self.assertEqual(resolve(("HDMI-1", touch), ("HDMI-2", touch)), (None, None))
+        with self.assertRaises(ValueError):
+            watch.bind_outputs(devices(("a", touch), ("b", touch)), "a", "b")
+
+    def test_touch_only_pairing_does_not_claim_other_displays(self):
+        touch = (("A", "T", "Panel", "1"), [], {})
+        roles = watch.bind_outputs([touch], "A", "B")
+        unknown = (("B", "U", "Unknown", "2"), [], {})
+        self.assertEqual(watch.resolve_outputs([touch, unknown], roles), ("A", None))
+
+
 class Watch(unittest.TestCase):
     def setUp(self):
         self.p = Mock(pid=101)
@@ -81,7 +111,7 @@ class Watch(unittest.TestCase):
         topo = [single, ""]
         commands = []
         def fake(*args):
-            if args == ("xrandr", "--query"): return topo[0]
+            if args == ("xrandr", "--current", "--query"): return topo[0]
             if args[1] == "list": return topo[1]
             commands.append(args)
             return ""

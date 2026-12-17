@@ -249,7 +249,39 @@ class VenueHandoff(unittest.TestCase):
             refresh(handset_generation=12)
             self.assertEqual(a.state["walking_mode"],"bounded")
 
-    def test_pc2_startup_retries_rebind_only_before_first_input(self):
+    def test_pc2_default_survives_idle_reconnect_after_a_completed_round(self):
+        a=self.app
+        a.pc2_client=Path("site.json")
+        a.walk_stamp=None
+        old_session=a.state["session"]
+        a.seen["a"*32]="forward"
+        a.open_grips.append("a"*32)
+        report=dict(load(self.link),pc2_session="1"*32,owner_observed=True,arena=None,needs_center=True)
+        with a.cv:
+            atomic(self.link,report)
+            a._refresh_robot_status()
+            atomic(self.link,dict(report,ready=False,owner_observed=False,handset_generation=0,manual_open_walk=False))
+            a._refresh_robot_status()
+            self.assertEqual((a.state["sim"],a.state["walking_mode"]),("waiting","open"))
+            self.assertFalse(a._available())
+            a._sim_status("error","offline")
+            self.assertIsNone(a.walk_stamp)
+            self.assertFalse(a.open_grips)
+            a.stream.close();a.proc=None
+            sid=a.start_target()
+            self.addCleanup(a.stream.close)
+            self.assertNotEqual(sid,old_session)
+            self.assertIsNone(a.walk_stamp)
+            atomic(a.simroot/"link.json",dict(report,session=sid,pc2_session="2"*32,t=time.monotonic()))
+            a._refresh_robot_status()
+            self.assertEqual((a.state["walking_mode"],a.state["walking_revision"]),("open",0))
+            self.assertEqual(a.walk_stamp,(sid,"2"*32,11))
+            self.assertFalse((a.simroot/"next.json").exists())
+            with self.assertRaises(Unavailable):
+                a.submit_from_panel(old_session,"forward","b"*32,grip="c"*32)
+            self.assertTrue(a.submit_from_panel(sid,"forward","d"*32,grip="e"*32))
+
+    def test_pc2_startup_retry_rebinds_but_drops_grant_on_active_link_loss(self):
         a=self.app
         a.pc2_client=Path("site.json")
         with a.cv, patch("time.monotonic",return_value=100.) as clock:

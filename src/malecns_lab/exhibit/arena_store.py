@@ -150,7 +150,11 @@ class ArenaReader:
             if vector is not None and (len(vector)!=2 or not all(type(v) in (int,float) and math.isfinite(v) for v in vector)
                                        or not math.isclose(math.hypot(*vector),measured,abs_tol=1e-5)):
                 raise ArenaBlocked(LOST)
-            origin = effective_origin(board_path(self.directory.parent, ident), list(ident), data["epoch"]) if require_center else None
+            origin = None
+            if require_center:
+                allow_missing = getattr(link, "manual_open_action", False) is True and not getattr(link, "autonomous", False)
+                origin = effective_origin(board_path(self.directory.parent, ident), list(ident), data["epoch"],
+                                          allow_missing=allow_missing)
             return origin,pose,max(speed,measured),max(abs(angular),abs(heading_rate)),now-tic,vector
         except ArenaBlocked: raise
         except (TypeError,ValueError,KeyError,OverflowError): raise ArenaBlocked(LOST) from None

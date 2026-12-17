@@ -1,12 +1,12 @@
 /* The home view is a registered specimen. Its resting animation is presentation only;
  * only observations from a matching model frame can trigger activity flashes. */
-import {createBrainLayer,canvasStructure,specimen,project,pickShell} from "./brain-gl.js";
+import {createBrainLayer,canvasStructure,specimen,project,projectXYZ,pickShell} from "./brain-gl.js";
 import {createFlyModel} from "./fly-model.js";
 import {createExplorer} from "./atlas-explorer.js";
 
 const KEYS = ["R16_L", "R16_R", "L1L2_L", "L1L2_R"];
 // Acid yellow flashes and amber envelopes are measurements, never idle lights.
-const SPIKE = [220, 255, 105], CURRENT = [255, 180, 94];
+const SPIKE = [220, 255, 105], CURRENT = [255, 180, 94], OUTLINE = [0, 14, 28];
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const rgba = (c, a) => 'rgba('+c.join(',')+','+clamp(a,0,1)+')';
 const tau = Math.PI * 2;
@@ -53,6 +53,27 @@ function windowData(atlas, lookup, vncIds, input) {
 const ATLAS_FRONT_YAW=Math.PI;
 // Home composition: central brain in front, cord rising behind it, optic lobes level.
 const HOME={yaw:ATLAS_FRONT_YAW-.02,pitch:.636,zoom:1};
+// Fit the projected outline, not the full-screen canvas. The wide front view
+// tilts the cord slightly back so both lobes fill a 16:9 wall without stretching.
+function frameWall(view,shells){
+  const wide=clamp((view.width/view.height-1.28)/.5,0,1);
+  const pitch=view.pitch+(.39-HOME.pitch)*wide*Math.max(0,Math.cos(view.yaw-HOME.yaw))*Math.cos(view.pitch-HOME.pitch);
+  view.cp=Math.cos(pitch);view.sp=Math.sin(pitch);
+  const unit={...view,centerX:0,centerY:0,scale:1},point=new Float64Array(3);
+  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+  for(const {v} of shells){
+    for(let i=0;i<v.length;i+=3){
+      projectXYZ(v[i],v[i+1],v[i+2],unit,point);
+      left=Math.min(left,point[0]);right=Math.max(right,point[0]);
+      top=Math.min(top,point[1]);bottom=Math.max(bottom,point[1]);
+    }
+  }
+  // Leave room for the 1.035 breathing peak and the outermost light sprites.
+  view.scale=.94*Math.min(view.width/(right-left),view.height/(bottom-top))*view.zoom;
+  view.centerX=(view.width-(right+left)*view.scale)/2;
+  view.centerY=(view.height-(bottom+top)*view.scale)/2;
+}
+
 // Support points of the trimmed 3-D samples bound a group statistic. Find them
 // once, not by sorting thousands of points on each move; no fabricated cells.
 function groupSupport(nodes,k){
@@ -135,6 +156,7 @@ export async function createAtlas(canvas,url=nativeURL){
   const a={...head,nodes:head.nodes.concat(cns.nodes),edges:head.edges.concat(cns.edges.map(([i,j,w])=>[offset+i,offset+j,w]))};
   const lookup=new Map(a.nodes.map((r,i)=>[r[0],i])),vncIds=new Set(cns.vnc_spike_ids);
   const model=specimen(cns.shells),nodes=a.nodes.map(r=>[...model.position(r[1],r[2],r[3]),r[4]]);
+  const wallShells=document.documentElement.hasAttribute('data-wall')?[...model.detailed,...model.tissue]:null;
   const forms={state:()=>"ready",get:i=>{const id=a.nodes[i]?.[0];return pack.cells[id]??cns.cells[id]??null;}};
   model.light=structuralLight(a.nodes,nodes,forms,model.position);
   canvas.dataset.structuralAnchors=String(model.light.reduce((n,b)=>n+b.dots.length/4,0));
@@ -193,7 +215,9 @@ export async function createAtlas(canvas,url=nativeURL){
       if(age<0 || age>1.05)continue;
       const [x,y]=project(nodes[i],view,tmp),alpha=reduce.matches?.78:1-age/1.05,dot=clamp(view.scale/380,.85,1.5);
       g.fillStyle=rgba(SPIKE,.22*alpha);g.beginPath();g.arc(x,y,(reduce.matches?6:4+age*13)*dot,0,tau);g.fill();
-      g.strokeStyle=rgba(SPIKE,.95*alpha);g.lineWidth=1.6*dot;g.stroke();
+      // A dark keyline keeps the measured pulse legible across a bright lobe.
+      g.strokeStyle=rgba(OUTLINE,.88*alpha);g.lineWidth=5*dot;g.stroke();
+      g.strokeStyle=rgba(SPIKE,.95*alpha);g.lineWidth=2.5*dot;g.stroke();
       g.fillStyle=rgba([250,255,213],alpha);g.beginPath();g.arc(x,y,2.4*dot,0,tau);g.fill();
     }
   }
@@ -211,9 +235,13 @@ export async function createAtlas(canvas,url=nativeURL){
       if(Math.abs(delta)<.00024||blend===1)view[key]=target[key];else{view[key]+=delta*blend;moving=true;}
     }
     if(viewDirty){
-      view.cy=Math.cos(view.yaw);view.sy=Math.sin(view.yaw);view.cp=Math.cos(view.pitch);view.sp=Math.sin(view.pitch);
-      // Fill a tall observation window, but keep both optic lobes inside a narrow screen.
-      view.scale=Math.min(view.width*.60,view.height*.54)*view.zoom;
+      view.cy=Math.cos(view.yaw);view.sy=Math.sin(view.yaw);
+      if(wallShells)frameWall(view,wallShells);
+      else{
+        view.cp=Math.cos(view.pitch);view.sp=Math.sin(view.pitch);
+        view.centerX=view.width*.5;view.centerY=view.height*.505;
+        view.scale=Math.min(view.width*.60,view.height*.54)*view.zoom;
+      }
       if(layer.draw(view)===false){useFallback();fit();layer.draw(view);}
       // The fly mesh faces +z, unlike the atlas; register it before applying the same drag.
       const flyYaw=view.yaw-ATLAS_FRONT_YAW;

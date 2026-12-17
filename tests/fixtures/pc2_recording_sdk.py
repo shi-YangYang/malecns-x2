@@ -30,6 +30,32 @@ from malecns_lab.exhibit.pc2_wire import site, tls, tx_lock
 from malecns_lab.exhibit.robot_session import registration, RobotSession
 
 
+class RecordingDances:
+    """Only the radio fixture exposes this pretend player."""
+    def __init__(self, sdk):
+        self.sdk = sdk
+
+    def ready(self):
+        return True
+
+    def poll(self, now):
+        return ["dance_charleston"]
+
+    def query(self):
+        f=Future()
+        f.set_result(NS(response=NS(header=NS(code=0),state=NS(value=1)),
+                        motion=[NS(tag="M_CHARLESTON_DANCE",type=NS(value=2))]))
+        return f
+
+    def play(self, key):
+        self.sdk.record("dance",key=key,manual_open_action=self.sdk.manual_open_action)
+        self.sdk.row={"area":0,"motion":"M_CHARLESTON_DANCE","type":2}
+        self.sdk.play_until=time.monotonic()+.45
+        f=Future()
+        f.set_result(NS(response=NS(header=NS(code=0),status=NS(value=1))))
+        return f
+
+
 class RecordingSDK(PhysicalFeedback):
     Op=NS(INPUTACTION_ADD=1001,INPUTACTION_ENABLE=2001)
 
@@ -39,6 +65,7 @@ class RecordingSDK(PhysicalFeedback):
         self.registered=False;self.v=self.w=self.x=self.yaw=0.
         self.owner="";self.manual=False;self.root=root;self.last=time.monotonic()
         self.row=None;self.play_until=self.gait_until=0.
+        self.dance_player=RecordingDances(self)
         self.preset_until=0.  # This fixture boots an idle player, with no earlier preset.
         self.record("boot")
 
@@ -84,7 +111,8 @@ class RecordingSDK(PhysicalFeedback):
         self._mc(NS(header=h,fsm_state=NS(current_state=5 if walking else 4),body_status=NS(value=1),
                     input_source=NS(name=self.owner,priority=80 if self.owner=="rc" else 40,timeout=1000),
                     action_info=NS(status=NS(value=100),action_desc="LOCOMOTION_DEFAULT" if walking else "STAND_DEFAULT"),
-                    motion_status=NS(player_state=NS(value=2 if now<self.play_until else 0),type=NS(value=1),
+                    motion_status=NS(player_state=NS(value=2 if now<self.play_until else 0),
+                                     type=NS(value=self.row.get("type",1) if now<self.play_until else 0),
                                      control_area=NS(value=self.row["area"] if self.row else 0),
                                      motion=str(self.row["motion"]) if self.row else ""),
                     speed_status=NS(speed_mode=NS(value=1),angular_bounds=NS(min_value=-1.,max_value=1.),

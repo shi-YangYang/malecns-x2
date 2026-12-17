@@ -154,12 +154,13 @@ def check(calibration_only=False):
                 until(lambda:p("chat.innerText.includes('有感受气味的细胞') && !agentPrompt.disabled"),"missing streamed response")
                 ask("请向右转")
                 until(lambda:p("chat.innerText.includes('不能按你的指令移动') && !agentPrompt.disabled"),"no conversational refusal")
-                until(lambda:w("chat.innerText.includes('不能按你的指令移动') && document.querySelector('main').inert"),"wall did not mirror chat")
+                assert w("!document.querySelector('.voice-card') && document.querySelector('main').inert && atlas.clientWidth===innerWidth")
+                assert "chat" not in server.wall.latest
                 assert p("!document.querySelector('dialog[open]')") and not app.active and not app.state.get("suggestion")
                 assert len(seen)==2 and "当前是自由展演中的访客问答" in seen[0]["messages"][0]["content"]
                 assert not {"request_motion","play_expression"} & {t["function"]["name"] for t in seen[0].get("tools",[])}
                 assert server.autonomy.state()["revision"]==entered
-                print("Free-mode display: slow atlas held behind curtain; questions stream, right turn refused without a confirmation; wall mirrors chat but cannot operate. Navigation kept the same mode revision.")
+                print("Free-mode display: slow atlas held behind curtain; questions stream, right turn refused without a confirmation; wall shows only the read-only atlas. Navigation kept the same mode revision.")
                 panel("Emulation.setEmulatedMedia",features=[{"name":"prefers-reduced-motion","value":"reduce"}])
                 p("document.querySelector('.screen-nav').click()")
                 assert p("getComputedStyle(screenLoading,'::before').animationName==='none'")

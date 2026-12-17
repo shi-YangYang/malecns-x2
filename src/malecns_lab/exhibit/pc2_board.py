@@ -12,6 +12,7 @@ from .arena_view import pc2_field
 from .arena_calibration import board_center, NOT_IDLE, NOT_READY
 from .agent_drive import fresh_arm
 from .contract import PRESETS, intent_for, qualified
+from .dances import DANCES, available
 from .drive import DIRECTIONS, LEASE_SECONDS
 from .handoff import HANDSET_TAKEOVER, free_wait
 from .live import atomic, load
@@ -83,11 +84,12 @@ class BoardRounds:
             if (m["mode"]=="real" and m["session"]==self.sid and 0<=time.monotonic()-m["t"]<.55 and
                     type(m["ready"]) is bool and type(m["handset_generation"]) is int and m["handset_generation"]>=0):
                 report = dict(owner_observed=True,free_wait=free_wait(m),ready=m["ready"],reason=m["reason"],handset_generation=m["handset_generation"],
-                            free_body_idle=m.get("free_body_idle") is True,
+                            dances=available(m), free_body_idle=m.get("free_body_idle") is True,
                             prepared_hold=m.get("prepared_hold") is True,
                             presets_ready=m["ready"] and m.get("presets_ready") is True,
                             direction_transfer=m.get("direction_transfer") is True,next_only=m.get("next_only"))
                 if m.get("panel_turn_handoff") is True: report["panel_turn_handoff"]=True
+                if m.get("manual_open_action") is True: report["manual_open_action"]=True
                 if m.get("manual_open_walk") is True: report["manual_open_walk"]=True
                 identity=m.get("arena_identity")
                 if (view or calibration) and m.get("center_calibration") is True:
@@ -160,6 +162,8 @@ class BoardRounds:
                     "start":{"id","seq","left_ms","origin","direction","graph","generation","symbols","window_votes","age_ms"}}
             if op=="start" and msg.get("panel_hold") is True and "autonomous" not in msg:
                 fields[op].add("panel_hold")
+            if op=="preset" and msg.get("manual_open_action") is True and "autonomous" not in msg:
+                fields[op].add("manual_open_action")
             if op=="start" and msg.get("manual_open_walk") is True and "autonomous" not in msg:
                 fields[op].add("manual_open_walk")
             if op in ("start","preset") and msg.get("autonomous") is True:
@@ -236,8 +240,11 @@ class BoardRounds:
     def start(self,m,issued):
         hold=m["op"]=="start"
         rid,key,gen=m["id"],m["direction" if hold else "preset"],m["generation"]
+        dance = not hold and key in DANCES
+        if dance and "autonomous" in m:
+            raise ValueError("原厂舞蹈仅限人工控制页")
         if (self.case or rid in self.seen or m["origin"]!=self.sid or m["graph"]!=self.graph
-                or key not in (DIRECTIONS if hold else PRESETS) or not qualified(key,m) or type(gen) is not int or gen<0
+                or key not in (DIRECTIONS if hold else DANCES if dance else PRESETS) or not qualified(key,m) or type(gen) is not int or gen<0
                 or type(m["age_ms"]) is not int or not 0<=m["age_ms"]<5000):
             raise ValueError("旧请求或未核验的脑模型动作")
         self.seen.add(rid);self.nominated=None
@@ -252,6 +259,10 @@ class BoardRounds:
                      handset_generation=link["handset_generation"])
         elif m.get("manual_open_walk") is True and not (hold and link.get("manual_open_walk") is True and "autonomous" not in m):
             out=dict(phase="not_started",message="接收器不支持自由行走",end="not_admitted")
+        elif m.get("manual_open_action") is True and (hold or "autonomous" in m or not link.get("manual_open_action")):
+            out=dict(phase="not_started",message="接收器不支持未标定手动动作",end="not_admitted")
+        elif dance and (key not in available(link) or not link.get("free_body_idle")):
+            out=dict(phase="not_started",message="舞蹈不可用或机身未空闲。",end="dance_rejected")
         elif hold and m.get("autonomous") is True and not (self.prepare and link.get("prepared_hold")):
             out=dict(phase="not_started",message="接收端尚不支持本轮起步确认。",end="no_gait")
         elif (rid in self.revoked or m.get("autonomous") is True and not link.get("free_body_idle") or not link["ready"] or link.get("next_only") not in (None,rid) or (not hold and not link.get("presets_ready")) or
@@ -262,6 +273,7 @@ class BoardRounds:
                    graph_sha256=self.graph,handset_generation=gen,decoded=key,intent=intent_for(key),control="hold" if hold else None,
                    **({"autonomous":True} if m.get("autonomous") is True else {}),
                    **({"panel_hold":True} if hold and m.get("panel_hold") is True and link.get("panel_turn_handoff") is True and "autonomous" not in m else {}),
+                   **({"manual_open_action":True} if m.get("manual_open_action") is True else {}),
                    **({"manual_open_walk":True} if m.get("manual_open_walk") is True else {}),
                    **({"agent_prepare":True} if self.prepare else {}),
                    symbols=m["symbols"],window_votes=m["window_votes"],created_mono=created))

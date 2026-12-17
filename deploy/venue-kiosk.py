@@ -1,5 +1,6 @@
 """GNOME exhibit login: one Chrome kiosk per assigned physical output."""
 import http.client
+import json
 import os
 import signal
 from pathlib import Path
@@ -9,9 +10,12 @@ import time
 
 from gi.repository import Gio, GLib
 
-from venue_watch import TouchMap, WindowGuard, link_state, log, resources, snapshot
+from venue_watch import (
+    TouchMap, WindowGuard, bind_outputs, link_state, log, resolve_outputs, resources, snapshot,
+)
 
 ORIGIN = "http://127.0.0.1:8765"
+BINDINGS = Path.home() / ".config/malecns-x2/displays.json"
 PROFILES = Path.home() / ".local/share/malecns-x2/kiosk"
 
 
@@ -19,7 +23,9 @@ def screens(logical, touch, wall):
     result = {}
     for x, y, _, _, _, members, _ in logical:
         ports = {spec[0] for spec in members}
-        # A cloned desktop cannot show different pages. Never stack the wall over the player.
+        # Wait for TouchMap to split a cloned desktop before opening the player.
+        if len(ports) != 1:
+            continue
         if touch in ports:
             result["control"] = (x, y)
         elif wall in ports:
@@ -38,10 +44,27 @@ def page_ready(page):
         connection.close()
 
 
-def main(touch, wall):
+def display_state(display):
+    return display.call_sync("GetCurrentState", None, Gio.DBusCallFlags.NONE, 3000, None).unpack()
+
+
+def main(*args):
     display = Gio.DBusProxy.new_for_bus_sync(
         Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, None, "org.gnome.Mutter.DisplayConfig",
         "/org/gnome/Mutter/DisplayConfig", "org.gnome.Mutter.DisplayConfig", None)
+    if args:
+        if len(args) != 3 or args[0] != "--bind":
+            raise SystemExit("usage: venue-kiosk.py [--bind TOUCH_OUTPUT WALL_OUTPUT]")
+        roles = bind_outputs(display_state(display)[1], *args[1:])
+        BINDINGS.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temp = BINDINGS.with_suffix(".tmp")
+        temp.write_text(json.dumps(roles) + "\n")
+        temp.replace(BINDINGS)
+        if roles["wall"] is None:
+            log("Only the touchscreen is paired. Run --bind again with both displays connected.")
+        return
+
+    roles = json.loads(BINDINGS.read_text())
     windows = {}
     notifications = Gio.Settings.new("org.gnome.desktop.notifications")
     banners = notifications.get_user_value("show-banners")
@@ -51,7 +74,7 @@ def main(touch, wall):
     try:
         notifications.set_boolean("show-banners", False)
         Gio.Settings.sync()
-        supervise(display, windows, touch, wall)
+        supervise(display, windows, roles)
     finally:
         if banners is None:
             notifications.reset("show-banners")
@@ -105,13 +128,13 @@ def launch(role, position):
     return WindowGuard(process, role, position, time.monotonic())
 
 
-def supervise(display, windows, touch, wall):
+def supervise(display, windows, roles):
     shell = Gio.DBusProxy.new_for_bus_sync(
         Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None,
         "org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", None)
     Gio.bus_own_name_on_connection(shell.get_connection(), "org.malecns.Kiosk", Gio.BusNameOwnerFlags.NONE)
     screen = x11_screen()
-    mapping = TouchMap(touch, wall) if screen is not None else None
+    mapping = topology = None
     context = GLib.MainContext.default()
     retry, failures, started = {}, {}, {}
     next_status = next_sample = next_map = 0
@@ -120,7 +143,7 @@ def supervise(display, windows, touch, wall):
     while True:
         now = time.monotonic()
         try:
-            logical = display.call_sync("GetCurrentState", None, Gio.DBusCallFlags.NONE, 3000, None).unpack()[2]
+            serial, monitors, logical, _ = display_state(display)
         except GLib.Error:
             if not waiting:
                 log("Waiting for GNOME display configuration")
@@ -128,6 +151,12 @@ def supervise(display, windows, touch, wall):
             time.sleep(2)
             continue
         waiting = False
+        touch, wall = resolve_outputs(monitors, roles)
+        if topology != (serial, touch, wall):
+            topology = serial, touch, wall
+            log(f"Display roles: touch={touch} wall={wall}")
+            mapping = TouchMap(touch, wall) if screen is not None and (touch or wall) else None
+            next_map = 0
         assigned = screens(logical, touch, wall)
         if mapping and now >= next_map:
             next_map = now + 6

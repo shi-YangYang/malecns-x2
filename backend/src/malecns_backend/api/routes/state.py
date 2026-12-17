@@ -59,7 +59,7 @@ def events(handler, query):
                     reconcile = False
             for row in rows:
                 if real_panel and row["kind"] == "system" and (
-                        "target_status" in row["data"] or "arena_tracking" in row["data"]):
+                        "target_status" in row["data"] or "arena_tracking" in row["data"] or "available_dances" in row["data"]):
                     reconcile = True
                 cursor = row["seq"]
                 payload = json.dumps(row, ensure_ascii=False)

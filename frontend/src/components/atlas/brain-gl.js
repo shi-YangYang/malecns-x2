@@ -1,13 +1,13 @@
 /* Registered MaleCNS major-compartment surfaces. Both renderers and the hit test
  * share the same specimen coordinates, camera and four selectable regions. */
-const INK={central:[.75,.86,.85],left:[.29,.76,.66],right:[.52,.73,.84],neck:[.53,.66,.63],vnc:[.29,.57,.76]};
+const INK={central:[.50,.74,.88],left:[.16,.86,.68],right:[.4,.70,.99],neck:[.53,.66,.63],vnc:[.29,.57,.76]};
 // Cool, steady anatomical light. Yellow-green and amber remain exclusive to measured activity.
 const PHOSPHOR={central:[.66,.90,.98],left:[.29,.94,.78],right:[.50,.79,1],vnc:[.37,.82,1]};
 const keys=['central','left','right','neck','vnc'];
 export function projectXYZ(x,y,z,v,out,offset=0){
   const side=x*v.cy+z*v.sy,depth=-x*v.sy+z*v.cy,up=y*v.cp-depth*v.sp,front=y*v.sp+depth*v.cp;
   const scale=v.scale/(1-.14*front);
-  out[offset]=v.width*.5+side*scale;out[offset+1]=v.height*.505-up*scale;out[offset+2]=front;return out;
+  out[offset]=v.centerX+side*scale;out[offset+1]=v.centerY-up*scale;out[offset+2]=front;return out;
 }
 export function project(p,v,out){return projectXYZ(p[0],p[1],p[2],v,out);}
 export function specimen(shells){
@@ -78,7 +78,7 @@ uniform lowp int layerPass;
 uniform float pointScale;
 varying mediump float depthLight,mark;
 uniform vec4 camera;
-uniform vec2 scale;
+uniform vec4 lens;
 varying vec3 N;
 varying float specimenZ;
 vec3 rotate(vec3 p){
@@ -87,7 +87,7 @@ vec3 rotate(vec3 p){
 }
 void main(){
  vec3 p=rotate(pos);N=rotate(norm);specimenZ=pos.z;float q=1.-.14*p.z;
- gl_Position=vec4(p.x*scale.x,p.y*scale.y-.01*q,-.5*p.z,q);
+ gl_Position=vec4(p.xy*lens.xy+lens.zw*q,-.5*p.z,q);
  depthLight=clamp(.74+.40*p.z,.32,1.);mark=caliber;
  gl_PointSize=(layerPass==3?26.:6.3+5.0*caliber)*pointScale/q;
 }`;
@@ -105,10 +105,10 @@ void main(){
  if(layerPass!=0){
    vec3 color=pigment;float alpha;
    if(layerPass==1){
-     color=mix(pigment,vec3(.84,.98,1.),.32);alpha=.16+.35*depthLight;
+     color=mix(pigment,vec3(.84,.98,1.),.32);alpha=.28+.48*depthLight;
    }else{
      float r=length(2.*gl_PointCoord-1.);if(r>=1.)discard;
-     float soft=max(0.,1.-r*r),core=1.-smoothstep(.08,.27,r);
+     float soft=max(0.,1.-r*r),core=1.-smoothstep(.08,.36,r);
      alpha=layerPass==3?.14*soft*soft*soft*depthLight:
          (.28*pow(soft,4.)+.88*core)*(.55+.45*mark)*depthLight;
      if(layerPass==2)color=mix(pigment,vec3(.94,1.,1.),.64*core);
@@ -118,9 +118,9 @@ void main(){
  vec3 n=normalize(N);if(n.z<0.)n=-n;
  vec3 key=normalize(vec3(-.57,.72,.59));
  float lamp=max(0.,dot(n,key)),side=max(0.,dot(n,normalize(vec3(.68,-.16,.70))));
- float rim=pow(1.-clamp(n.z,0.,1.),2.05);
+ float rim=pow(1.-clamp(n.z,0.,1.),1.4);
  float shine=pow(max(0.,dot(n,normalize(key+vec3(0.,0.,1.)))),30.);
- vec3 c=pigment*(.095+.32*lamp+.075*side);
+ vec3 c=pigment*(.19+.52*lamp+.1*side);
  c+=rim*(.69*pigment+vec3(.12,.21,.23))+.11*shine;
  // The neck has tissue coverage but no through-going sampled arbor. Light its
  // actual ridges so the head remains visibly joined to the cord without fake fibers.
@@ -128,9 +128,9 @@ void main(){
  if(veil){
    // Give the true tissue at either end of the neck enough contrast to remain legible.
    float collar=1.-smoothstep(.025,.21,abs(specimenZ-joint));
-   float a=.037+.22*rim+.40*collar;vec3 skin=mix(c,vec3(.52,.76,.79),.56-.20*collar);
+   float a=.055+.39*rim+.40*collar;vec3 skin=mix(c,vec3(.52,.76,.79),.56-.20*collar);
    gl_FragColor=vec4(skin*a,a);
- }else{float a=.83+.17*rim;gl_FragColor=vec4(c*a,a);}
+ }else{gl_FragColor=vec4(c,1.);}
 }`;
 export function createBrainLayer(canvas,model){
   let gl;try{gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true,premultipliedAlpha:true});}catch{return null;}
@@ -143,8 +143,9 @@ export function createBrainLayer(canvas,model){
       const s=gl.createShader(type);shaders.push(s);gl.shaderSource(s,code);gl.compileShader(s);gl.attachShader(program,s);
     }
     gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error('shell shader');
-    gl.useProgram(program);const pos=gl.getAttribLocation(program,'pos'),norm=gl.getAttribLocation(program,'norm');
-    const camera=gl.getUniformLocation(program,'camera'),lens=gl.getUniformLocation(program,'scale'),ink=gl.getUniformLocation(program,'pigment');
+    gl.useProgram(program);
+    const pos=gl.getAttribLocation(program,'pos'),norm=gl.getAttribLocation(program,'norm');
+    const camera=gl.getUniformLocation(program,'camera'),lens=gl.getUniformLocation(program,'lens'),ink=gl.getUniformLocation(program,'pigment');
     const veil=gl.getUniformLocation(program,'veil'),joint=gl.getUniformLocation(program,'joint');
     const stalk=gl.getUniformLocation(program,'stalk'),pass=gl.getUniformLocation(program,'layerPass'),pointScale=gl.getUniformLocation(program,'pointScale');
     const size=gl.getAttribLocation(program,'caliber');
@@ -155,7 +156,8 @@ export function createBrainLayer(canvas,model){
     return {draw(v){
       if(gl.isContextLost())return false;
       gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-      gl.uniform4f(camera,v.cy,v.sy,v.cp,v.sp);gl.uniform2f(lens,2*v.scale/v.width,2*v.scale/v.height);
+      gl.uniform4f(camera,v.cy,v.sy,v.cp,v.sp);
+      gl.uniform4f(lens,2*v.scale/v.width,2*v.scale/v.height,2*v.centerX/v.width-1,1-2*v.centerY/v.height);
       gl.uniform1i(pass,0);gl.uniform1f(pointScale,Math.max(.68,Math.min(1.65,v.scale/350))*v.dpr);
       gl.enableVertexAttribArray(norm);gl.disableVertexAttribArray(size);gl.vertexAttrib1f(size,1);
       for(let j=0;j<ready.length;j++){
@@ -217,7 +219,7 @@ function canvasLight(light){
     }
     g.globalCompositeOperation='source-over';
     for(const b of bands){
-      const pts=b.lines;g.beginPath();g.strokeStyle=b.stroke;g.lineWidth=clamp(scale*.85,.63,1.25);g.globalAlpha=.43;
+      const pts=b.lines;g.beginPath();g.strokeStyle=b.stroke;g.lineWidth=clamp(scale*.85,.63,1.25);g.globalAlpha=.64;
       for(let k=0;k<b.runs.length;k+=2){const [lo,hi]=b.runs[k];
         for(let j=lo;j<hi;j+=6){
           projectXYZ(pts[j],pts[j+1],pts[j+2],v,at);g.moveTo(at[0],at[1]);
@@ -239,7 +241,7 @@ export function canvasStructure(canvas,model){
   const g=canvas.getContext('2d');if(!g)throw Error('当前浏览器缺少画布支持');
   const illumination=canvasLight(model.light);
   const layers=[...model.coarse,...model.tissueLow],triangles=[],palettes=layers.map(m=>Array.from({length:48},(_,i)=>
-    'rgb('+m.ink.map(c=>Math.min(255,Math.round(255*c*(.10+i/47*1.05)))).join(',')+')'));
+    'rgb('+m.ink.map(c=>Math.min(255,Math.round(255*c*(.19+i/47*1.40)))).join(',')+')'));
   layers.forEach((m,k)=>{for(let j=0;j<m.f.length;j+=3)triangles.push({m,k,a:m.f[j]*3,b:m.f[j+1]*3,c:m.f[j+2]*3,z:0});});
   return {draw(v){
     g.setTransform(v.dpr,0,0,v.dpr,0,0);g.clearRect(0,0,v.width,v.height);

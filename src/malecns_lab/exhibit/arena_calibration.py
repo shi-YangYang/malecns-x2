@@ -19,13 +19,17 @@ def reference(value):
     return UUID(value).hex if isinstance(value, str) else list(checked_pose(value))
 
 
-def effective_origin(path, identity, frame):
+def effective_origin(path, identity, frame, *, allow_missing=False):
     try:
         row = json.loads(path.read_bytes())
-        if row.get("schema") != 2 or row["identity"] != identity or row["frame"] != reference(frame):
+        if row.get("schema") != 2 or row["identity"] != identity:
+            raise ArenaBlocked(NEEDS_CENTER)
+        if row["frame"] != reference(frame):
+            if allow_missing: return None
             raise ArenaBlocked(NEEDS_CENTER)
         return checked_pose(row["origin"])
     except FileNotFoundError:
+        if allow_missing: return None
         raise ArenaBlocked(NEEDS_CENTER) from None
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise ArenaBlocked(NEEDS_CENTER) from exc

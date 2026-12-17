@@ -7,6 +7,7 @@ from .arena_view import from_wire
 from .arena_calibration import NOT_READY
 from .agent_drive import fresh_arm
 from .contract import read_robot_decision
+from .dances import DANCES, available
 from .drive import DIRECTIONS, DrivePermit, switch_ticket
 from .handoff import HANDSET_TAKEOVER, free_wait
 from .live import atomic, load
@@ -51,7 +52,8 @@ class HostRounds:
         self.last_round=now
         atomic(self.root/"link.json",dict(mode="real",session=self.sid,pc2_session=peer,t=now,
                **({"arena": arena} if arena else {}),
-               manual_open_walk=link.get("manual_open_walk") is True,
+               manual_open_action=link.get("manual_open_action") is True,
+               dances=available(link), manual_open_walk=link.get("manual_open_walk") is True,
                center_frame=ref if calibrated_protocol else None, needs_center=calibrated_protocol and link.get("needs_center") is True,
                owner_observed=link.get("owner_observed",link["ready"] or "direction_transfer" in link) is True,
                free_wait=free_wait(link),free_body_idle=link.get("free_body_idle") is True,
@@ -117,6 +119,10 @@ class HostRounds:
                                  message="接收端尚不支持本轮起步确认。"))
                 return {"op":"poll"}  # Never send an autonomous move to a pre-handshake receiver.
             allowed=bool(ms) if self.permit else m["link"].get("presets_ready") is True
+            if d.get("manual_open_action") is True:
+                allowed = allowed and not self.permit and m["link"].get("manual_open_action") is True
+            if d["decoded"] in DANCES:
+                allowed = allowed and d["decoded"] in available(m["link"]) and m["link"].get("free_body_idle") is True
             if (gen!=self.gen or not m["link"]["ready"] or m["link"].get("next_only") not in (None,rid)
                     or not allowed or stop or not 0<=age<5000):
                 yielded=gen>self.gen
@@ -126,6 +132,8 @@ class HostRounds:
                 return {"op":"poll"}
             proof=dict(id=rid,origin=d["pc2_session"],graph=d["graph_sha256"],symbols=d["symbols"],
                        window_votes=d["window_votes"],generation=self.gen,age_ms=age)
+            if d.get("manual_open_action") is True:
+                proof["manual_open_action"]=True
             if d.get("manual_open_walk") is True:
                 if not self.permit or d.get("autonomous") or m["link"].get("manual_open_walk") is not True:
                     self.finish(dict(phase="not_started",request_id=rid,target="real",stopped=False,end="not_admitted",

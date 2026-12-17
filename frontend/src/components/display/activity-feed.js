@@ -1,6 +1,6 @@
 import { getLocale } from '../../shared/locale.js';
 import { english } from '../../shared/locale-copy.js';
-// Add context only to the receipt that generated it. Wall projection mirrors this same text.
+// Add context only to the receipt that generated it.
 export function narrationText(part, language) {
   const en = language === 'en';
   const text = en ? english(part.text) : part.text;
@@ -170,32 +170,7 @@ export function createActivityFeed(chat, labelFor) {
     turns.clear(); chat.replaceChildren(); welcome.hidden = false;
     updateTyping(false);
   }
-  // Wall-only replica of published turns. It has no handlers, input or Agent session.
-  const cards=new Map();
-  function projectTranscript({rows,anchor,scroll,bottom}){
-    const next=new Set(rows.map(r=>r[0]));
-    for(const [id,view] of cards)if(!next.has(id)){view.group.remove();cards.delete(id);}
-    let before=null;
-    for(const [id,question,answer,lang,waiting] of rows.slice().reverse()){
-      let view=cards.get(id);
-      if(!view){
-        view=createTurnView(template,id,question,false,id.startsWith('chat-'));cards.set(id,view);
-      }
-      if(view.group.parentElement!==chat||view.group.nextElementSibling!==before)chat.insertBefore(view.group,before);
-      view.restoreQuestion(question);
-      before=view.group;view.setLanguage(lang==='en');
-      if(!waiting){
-        if(view.visible.data!==answer)view.visible.data=answer;
-        if(view.spoken.textContent!==answer)view.spoken.textContent=answer;
-        view.showText(false);
-      }
-    }
-    welcome.hidden=!!rows.length;
-    const mark=cards.get(anchor)?.group.getBoundingClientRect();
-    if(bottom)chat.scrollTop=chat.scrollHeight;
-    else if(mark)chat.scrollTop+=mark.top-chat.getBoundingClientRect().top+mark.height*scroll;
-  }
-  return { projectTranscript, beginTurn, appendNarration, writeReply, historical, discardTurn, clearVisitorTurns, clearAll,
+  return { beginTurn, appendNarration, writeReply, historical, discardTurn, clearVisitorTurns, clearAll,
     onNarrating(listener) { notifyTyping = listener; listener(narrating); },
     destroy: () => clearTimeout(typingTimer) };
 }

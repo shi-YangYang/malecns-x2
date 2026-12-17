@@ -85,6 +85,27 @@ class WalkingMode(TestCase):
         for restriction in ({"autonomous":True},{"extended":True}):
             with self.assertRaises(ArenaBlocked): check_motion(None,(1,2,1,0),0,0,.05,forward=.1,walking_mode="open",**restriction)
 
+    def test_only_explicit_open_panel_admits_uncalibrated_gestures(self):
+        app=LiveExhibit.__new__(LiveExhibit);app.mode="real";app.cv=Condition()
+        app.state=dict(session="s",halted=False,walking_revision=0,walking_mode="open",face_busy=False)
+        app.active=app.change=None;app.calibrating=False;app.seen={};app.environment="production"
+        report={"pc2_session":"a","handset_generation":1,"manual_open_action":True}
+        app.walk_stamp=app._walking_stamp(report);app.simroot=True
+        app._available=lambda _:True;app._robot_frame=lambda:report;app._robot_status=lambda _:("ready",None,True)
+        app._start_round=Mock()
+        frame={"pose":None,"needs_center":True}
+        app.arena_frame=lambda _:frame
+        self.assertTrue(app.submit_from_panel("s","wave","a"*32))
+        self.assertTrue(app._start_round.call_args.kwargs["open_action"])
+        with self.assertRaises(Unavailable): app.submit("wave","b"*32)
+        for mode,fresh,support,generation in [("bounded",True,True,1),("open",False,True,1),
+                                               ("open",True,False,1),("open",True,True,2)]:
+            app.state["walking_mode"]=mode
+            frame["needs_center"]=fresh
+            report.update(manual_open_action=support,handset_generation=generation)
+            with self.assertRaises(Unavailable): app.submit_from_panel("s","wave","c"*32)
+        app._start_round.assert_called_once()
+
     def test_current_peer_only_and_legacy_receiver(self):
         app=LiveExhibit.__new__(LiveExhibit);app.mode="real"
         app.cv=Condition();app.calibrating=False;app.active=app.change=None

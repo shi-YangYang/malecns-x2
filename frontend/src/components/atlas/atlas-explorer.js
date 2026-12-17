@@ -214,24 +214,28 @@ export function createExplorer(canvas,atlas,positions,project,forms,centers){
       type:meta?.type,cellClass:meta?.class,superclass:meta?.superclass,partners,accent:regions[k]?.accent||"#b3d5c4"};
   }
   const tmp=new Float64Array(3);
+  // Measure the translated pins before moving any of them. In a side view,
+  // place each label in the nearest gap above or below the earlier ones.
+  function pinRow(placed,x,y,margin,half,height){
+    const near=placed.filter(p=>Math.abs(p.x-x)<margin+p.margin);
+    const slots=[y,...near.flatMap(p=>[p.y-half-p.half,p.y+half+p.half])];
+    const fits=t=>t>=half&&t<=height-half&&near.every(p=>Math.abs(p.y-t)>=half+p.half);
+    return slots.filter(fits).sort((a,b)=>Math.abs(a-y)-Math.abs(b-y))[0]??y;
+  }
   function update(view){
     lastView=view;
     if(stack.length||closing)return;
-    const cx=project(centers.central,view,tmp)[0];let last=[];
-    for(const [k,b] of buttons){
+    const cx=project(centers.central,view,tmp)[0],w=view.width,h=view.height,placed=[];
+    const labels=Array.from(buttons,([k,b])=>({
+      k,b,margin:Math.min(w/2,b.offsetWidth/2+5),half:Math.min(h/2,b.offsetHeight/2+5)
+    }));
+    for(const {k,b,margin,half} of labels){
       const [px,py]=project(centers[k],view,tmp);
-      const side=px<cx?-1:1, w=view.width;
-      const margin=getLocale()==="en"?Math.min(w/2,89):46;
+      const side=px<cx?-1:1;
       const x=norm(px+(k==="central"?0:k==="vnc"?norm(w*.055,12,55):side*norm(w*.046,8,44)),margin,w-margin);
-      let y=norm(py+(k==="central"?-1:k==="vnc"?.25:.65)*norm(view.height*.075,17,45),24,view.height-24);
-      // Keep all region targets reachable even in a perfectly side-on view.
-      for(const p of last)if(Math.abs(p.x-x)<82 && Math.abs(p.y-y)<42){
-        // Separate labels toward their projected structures, not always toward the bottom of the screen.
-        const sign=Math.abs(py-p.anchorY)>1?Math.sign(py-p.anchorY):p.y<view.height*.65?1:-1;
-        const side=p.y+sign*46;
-        y=norm(side<24||side>view.height-24?p.y-sign*46:side,24,view.height-24);
-      }
-      last.push({x,y,anchorY:py});
+      const anchor=py+(k==="central"?-1:k==="vnc"?.25:.65)*norm(h*.075,17,45);
+      const y=pinRow(placed,x,norm(anchor,half,h-half),margin,half,h);
+      placed.push({x,y,margin,half});
       b.style.transform="translate("+x.toFixed(1)+"px,"+y.toFixed(1)+"px) translate(-50%,-50%)";
     }
   }

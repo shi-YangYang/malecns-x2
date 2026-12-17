@@ -2,6 +2,41 @@ import { createCategoryRail } from './category-rail.js';
 import { $ } from '../../shared/dom.js';
 import { icon } from '../shared/icons.js';
 
+export function bindPresetActions({ canPress, submit }) {
+  const grid = $('presetActions'), dialog = $('danceDialog');
+  if (!grid) return;
+  let selected = null, session;
+  function dismiss() {
+    selected = null;
+    dialog.close();
+  }
+  grid.addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-cue]');
+    if (dialog.open || !canPress(button)) return;
+    if (!button.hasAttribute('data-dance')) return submit(button.dataset.cue);
+    selected = button;
+    $('danceTitle').textContent = button.textContent;
+    dialog.showModal();
+  });
+  dialog.querySelector('[data-cancel]').onclick = dismiss;
+  dialog.querySelector('[data-close]').onclick = dismiss;
+  dialog.addEventListener('cancel', dismiss);
+  dialog.querySelector('[data-enable]').onclick = () => {
+    if (!dialog.open) return;
+    const button = selected;
+    dismiss();
+    if (canPress(button)) submit(button.dataset.cue);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && dialog.open) dismiss();
+  });
+  // A choice from a previous connection must not carry over to a new operator.
+  return (nextSession) => {
+    if (selected && (nextSession !== session || !canPress(selected))) dismiss();
+    session = nextSession;
+  };
+}
+
 export function createActionMenu() {
   const label = {},
     kind = {};
@@ -31,7 +66,7 @@ export function createActionMenu() {
   let tabsLife;
   function mountCategoryTabs(groups, filter) {
     const rail = $('presetOptions'), panel = $('presetActions');
-    const entries = [['featured', '精选动作'], ...groups.map((g) => [g, g])];
+    const entries = [['featured', '精选动作'], ...groups.map((g) => [g, g === '原厂舞蹈' ? '舞蹈' : g])];
     tabsLife?.abort();
     tabsLife = new AbortController();
     const events = { signal: tabsLife.signal };
@@ -106,7 +141,7 @@ export function createActionMenu() {
   bindPresetNavigation($('presetActions'));
   function sync(state) {
     if (menuInstance === state.instance) return;
-    const entries = state.catalog || [],
+    const entries = [...(state.catalog || []), ...(state.dance_menu || [])],
       groups = [...new Set(entries.map((a) => a.group).filter((g) => g !== '基础动作'))];
     for (const a of entries) {
       label[a.key] = a.label;
@@ -121,7 +156,12 @@ export function createActionMenu() {
         b.dataset.cue = a.key;
         b.disabled = true;
         b.className = 'arcade-key ' + (base ? 'base-choice' : 'preset-choice');
-        const glyph = base ? a.key : a.key === 'wave' ? 'wave' : signs[a.key.split('_')[1]] || 'smile';
+        if (a.group === '原厂舞蹈') {
+          b.dataset.dance = '';
+          b.setAttribute('aria-haspopup', 'dialog');
+          b.setAttribute('aria-controls', 'danceDialog');
+        }
+        const glyph = base ? a.key : a.group === '原厂舞蹈' ? 'dance' : a.key === 'wave' ? 'wave' : signs[a.key.split('_')[1]] || 'smile';
         const caption = document.createElement('span');
         caption.textContent = a.label;
         const face = document.createElement('span');

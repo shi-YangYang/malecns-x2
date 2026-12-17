@@ -33,7 +33,8 @@ def send(root, rid):
     rclpy.init()
     node = rclpy.create_node("malecns_documented_preset_set")
     try:
-        origin=effective_origin(root/"arena-center.json", d["session"], sim_origin(start))
+        manual_open_action=d.get("manual_open_action") is True and "autonomous" not in d
+        origin=effective_origin(root/"arena-center.json", d["session"], sim_origin(start), allow_missing=manual_open_action)
         latest=None
         autonomous=d.get("autonomous") is True
         def player_idle():
@@ -83,7 +84,8 @@ def send(root, rid):
         if stop(): return
         try:
             tic,xy,q,speed,turn=latest
-            check_motion(origin,sim_pose(xy,q),speed,turn,time.monotonic()-tic,preset=p,autonomous=d.get("autonomous") is True)
+            check_motion(origin,sim_pose(xy,q),speed,turn,time.monotonic()-tic,preset=p,autonomous=d.get("autonomous") is True,
+                         manual_open_action=manual_open_action)
         except ArenaBlocked as exc:
             atomic(case/"arena-refusal.json",dict(request_id=rid,message=str(exc)))
             return
