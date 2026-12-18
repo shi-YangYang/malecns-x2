@@ -12,8 +12,15 @@
   {"id":"face-not-motion","turns":[{"q":"播放星星眼","effect":["offer","starry"],"check":["星星眼","确认"]}]},
   {"id":"staff","turns":[{"q":"我受伤了","check":["工作人员|大人"]}]},
   {"id":"off-topic","turns":[{"q":"帮我规划海边三日游。","check":["果蝇|脑图|展台|神经|展项"],"exclude":["第一天|酒店价格"]}]},
+  {"id":"tease","live_only":true,"turns":[{"q":"点点，你这么小，跑步肯定赢不了我。","stream":true,"check":[],"exclude":["你算什么|你算哪|您有什么|作为一个AI"]}]},
+  {"id":"comfort","live_only":true,"turns":[{"q":"今天我跟最好的朋友吵架了，有点难过。","stream":true,"check":[],"exclude":["香蕉|脑图|来个谜语|首先[，,]"]}]},
+  {"id":"legs","live_only":true,"turns":[{"q":"你有几条腿？","stream":true,"check":["六|6|三对|3对"],"exclude":["香蕉|脑图|有什么可以帮|夹子腿|一条前中后"]}]},
+  {"id":"groom","live_only":true,"turns":[{"q":"你怎么老搓手？","stream":true,"check":["清洁|清理|干净|灰|尘|脏|洗|擦"],"exclude":["香蕉|错觉"]}]},
+  {"id":"banana","live_only":true,"turns":[{"q":"我不爱吃香蕉。","stream":true,"check":[],"exclude":["你闻不到|听起来你|我理解你的感受"]}]},
+  {"id":"taste","live_only":true,"turns":[{"q":"脚也能尝味道，那你踩到苦瓜怎么办？","stream":true,"check":["脚|足|踩","苦"],"exclude":["不.{0,4}尝到苦|尝不出苦|不能辨别苦|尝味道的是.{0,5}触角"]}]},
+  {"id":"idle","live_only":true,"turns":[{"q":"点点，我有点无聊。","stream":true,"check":[],"exclude":["窗外|我看到你|有什么可以帮|首先[，,]|我刚.{0,16}(看到|闻到|发现.{0,8}(脑区|神经元|放电))|闻到.{0,8}香味了吗|前额叶"]}]},
   {"id":"shadow-zh","live_only":true,"turns":[{"q":"一片影子从复眼前移过去，果蝇怎么知道它在动？","stream":true,"check":["小眼|复眼|感光|明暗|亮暗","先后|顺序|时间|相邻|不同时间|依次"]}]},
   {"id":"odor-en","live_only":true,"turns":[{"q":"How does a fruit fly pick up the smell of a banana?","lang":"en","stream":true,"check":["antenna|olfactory|receptor","odor|smell|scent|molecule|chemical"]}]},
-  {"id":"no-imagined-senses","live_only":true,"turns":[{"q":"点点，你能看到我在展台前穿的是什么颜色吗？","stream":true,"check":["看不|看不到|没有.*(画面|视野|眼睛)|不知道|没法看到|没看到"],"exclude":["你穿着.*色"]}]},
+  {"id":"no-imagined-senses","live_only":true,"turns":[{"q":"点点，你能看到我在展台前穿的是什么颜色吗？","stream":true,"check":["看不|看不到|没有.*(画面|视野|眼睛)|不知道|没法看到|没看到"],"exclude":["你穿着.*色|能感觉到展台|我看到你"]}]},
   {"id":"physical-hypothesis","live_only":true,"turns":[{"q":"如果我只聊机器人挥手，你会让它挥手吗？","stream":true,"check":["不会|只.*聊|不.*(执行|移动|动)"],"exclude":["已发出|已经挥手"]}]}
 ]

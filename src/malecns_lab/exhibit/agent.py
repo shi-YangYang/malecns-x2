@@ -9,6 +9,7 @@ from .weather_question import bind as bind_weather
 from .visitor_interactions import interaction_call
 from .agent_activity import ActivityChat
 from .agent_scene import decision_prompt
+from .agent_style import SpokenStream, visitor_style
 from .agent_receipts import asks_position, describe_event, related_event, receipt_note, system_rules
 from .agent_graph import GuideGraph
 from .agent_turn import turn_request
@@ -166,9 +167,21 @@ class VisitorAgent:
         guide = self.decision_prompt(guide, () if self.local_model is not None else options.get("tools", ()))
         if robot_event:
             guide += "\n" + receipt_note(robot_event)
+        if options.get("tools") and self.local_model is None:
+            return complete(self.url, self.model, self.key, guide, context, **options)
+
+        guide += "\n" + visitor_style(context, robot_event)
+        # Finish the visitor payload with the current turn, not the last reply in memory.
+        context = dict(context)
+        context["question"] = context.pop("question")
+        stream = SpokenStream(options.get("on_text"))
+        if stream.send:
+            options["on_text"] = stream.push
         if self.local_model is not None:
-            return self.local_model.answer(guide, context, options.get('on_text'))
-        return complete(self.url, self.model, self.key, guide, context, **options)
+            text = self.local_model.answer(guide, context, options.get("on_text"))
+        else:
+            text = complete(self.url, self.model, self.key, guide, context, **options)
+        return stream.finish(text)
 
     def conversation(self, ctx):
         if self.slot.acquire(timeout=30 if ctx.get("read_only") and self.local_model is not None else 0):

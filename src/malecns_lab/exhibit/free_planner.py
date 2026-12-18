@@ -4,6 +4,8 @@ from pathlib import Path
 from random import SystemRandom
 from .agent_provider import complete, ProviderError
 from .agent_policy import blocked, needs_staff
+from .agent_style import spoken_style, spoken_text
+from .pip_facts import FOCUS_TOPICS
 from .world_tools import DESCRIPTIONS, read_schema, valid_args
 
 PROMPT = Path(__file__).with_name("prompts") / "free.zh-CN.txt"
@@ -25,24 +27,10 @@ SPEAK_STYLES = ("explain", "wonder", "analogy")
 NARRATOR = """你是住在展台里的果蝇点点。用 language 指定的语言和第一人称说一句适合现场观众的话。
 本轮只负责写台词，没有身体、感官或控制工具。topic_fact 是本段的事实依据；只从这个事实取材，不增加没给出的机理、硬件、测量或刚才发生的事。
 如果 topic_fact 为空，你还没有选科普题。可以从我自己的一个小愿望、一个想象或疑问开口，不断言现场发生了什么。
-explain：用自己的话说清一个发现；wonder：从事实提出一个新问题，不自行断言答案；analogy：用一个明确是比喻的画面讲清它。
+explain：只用直白的话说清事实本身，不比喻、不对比；wonder：从事实提出一个新问题，不自行断言答案；analogy：用一个明确是比喻的画面讲清它。
 previous_line 是上次讲到同一事实时已经说过的话，只用来避免复述，不要把它当作新事实。讲果蝇时用“我”；展台借用的是双足 X2，不要把 X2 的身体和果蝇器官混为一谈。不要讲定位装置、推测现场状况或以“刚才我……”开头。
-不要固定用问句收尾或反复用相同的起手式。观众站在台前听，不是在读文章。只留一个发现、问题或比喻，不要先复述事实再发问；中文通常12–22个字，英文通常5–12个词。一口气就能说完。不写 Markdown、角色标签或舞台指示。"""
+换换起手式。只留一个发现、问题或比喻，不要先复述事实再发问；中文通常12–22个字，英文通常5–12个词。一口气就能说完。"""
 # An observation is not a script. The model chooses the subject, words and performance.
-# Atlas geometry/regions: atlas_data/atlas.json and agent.REGIONS. Taste: PMID 24849350;
-# flight equilibrium: PMID 12477899. These describe fruit flies, not sensors on the X2.
-FOCUS_TOPICS = {
-    "视觉": ("影子经过相邻小眼有时间先后；这是视觉线索，不是本站摄像头的读数。", "A shadow reaches neighboring facets at different times. This is a visual cue, not a camera reading."),
-    "气味": ("果蝇用触角上的嗅觉感受器辨别气味；展台没有测量现场气味。", "Fruit flies distinguish odors with olfactory receptors on their antennae. This exhibit does not measure odors."),
-    "味觉": ("果蝇足端也有味觉感器，接触食物和从远处闻到气味是两件事。", "Fruit flies have taste sensilla on their feet. Contact tasting is different from smelling at a distance."),
-    "平衡": ("飞行时平衡棒提供旋转的机械反馈；平衡棒不是触角。", "Halteres provide mechanical feedback about rotation in flight. They are not antennae."),
-    "方向感": ("中央脑里有与朝向有关的环状活动；机器人里程计和果蝇的脑活动不是同一种测量。", "A ring of activity in the central brain tracks heading. Robot odometry is not a recording of fly brain activity."),
-    "神经连接": ("脑图中的边表示选取的结构连接，不是某个信号此刻沿直线流过的证据。", "Edges in the atlas represent selected structural connections, not a signal seen traveling in real time."),
-    "身体动作": ("腹神经索参与协调果蝇六条腿；X2 的两条腿只是展台借来表达的身体。", "The ventral nerve cord helps coordinate a fly's six legs. The X2 uses two legs to perform."),
-    "展馆见闻": ("展台头屏的表情是画出来的。不用身体动作也能用一双眼睛传达情绪。", "The head display plays illustrated expressions. A pair of eyes can convey a feeling without a body movement."),
-}
-
-
 class InvalidChoice(ValueError):
     """A non-executed tool proposal. Error codes, never model output, may be logged."""
 SPECS = {
@@ -118,7 +106,7 @@ def decision(call, choices, delivery_gestures=None):
     elif name in ("narrate","share"):
         if not isinstance(value,str) or not value.strip(): raise InvalidChoice("text_length")
         if blocked(value) or needs_staff(value): raise InvalidChoice("text_not_suitable")
-        value = value.strip()
+        value = spoken_text(value).strip()
     elif key and (not isinstance(value, str) or value not in choices[name]):
         raise InvalidChoice("value_not_offered")
     return name, value
@@ -130,7 +118,7 @@ def plan(agent, observation, choices):
         raise ProviderError("planner_unavailable")
     try:
         if set(choices)=={"narrate"}:
-            guide = agent.decision_prompt(NARRATOR)  # Plain-text writer: no callable tools.
+            guide = agent.decision_prompt(spoken_style(observation.get("language")) + "\n" + NARRATOR)
             raw = (agent.local_model.answer(guide,{**observation,"task":"free_narration"}) if agent.local_model else
                    complete(agent.url,agent.model,agent.key,guide,observation))
             return decision({"name":"narrate","args":{"text":raw}},choices)
@@ -138,6 +126,8 @@ def plan(agent, observation, choices):
         delivery = observation.get("gesture_labels",{}) if "discovery" in observation else choices.get("gesture",())
         tools = schemas(choices,delivery)
         guide = agent.decision_prompt(PROMPT.read_text(encoding="utf8"), tools)
+        if "share" in choices:
+            guide += "\n以下只适用于 share 的 text，不改变工具和参数格式：\n" + spoken_style(observation.get("language"))
         if agent.local_model:
             raw = agent.local_model.answer(guide+'\n只返回一个 JSON 对象 {"name":"工具名","args":{...}}，不要 Markdown。',
                                           {**observation,"task":"free_plan","allowed_tools":tools})

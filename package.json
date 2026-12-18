@@ -8,6 +8,7 @@
     "voice:setup": "python3 scripts/voice/setup_voice.py",
     "voice": "python3 scripts/voice/exhibit_voice.py",
     "voice:replay": ".venv/bin/python -B scripts/voice/spoken_replay.py",
-    "eval:agent": ".venv/bin/python scripts/eval_agent.py"
+    "eval:agent": ".venv/bin/python scripts/eval_agent.py",
+    "eval:style": "node scripts/eval_agent_style.mjs"
   }
 }

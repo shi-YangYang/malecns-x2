@@ -126,7 +126,12 @@ def main():
     if args.live and not agent.cloud:
         parser.error("no configured streaming provider; no live evaluation ran")
     rows = []
-    digest = hashlib.sha256(agent.guide.encode()).hexdigest()[:12]
+    # Version the writer and its topic-scoped context, not just the base prompt.
+    exhibit = ROOT / "src/malecns_lab/exhibit"
+    digest = hashlib.sha256(agent.guide.encode())
+    for name in ("prompts/pip.persona.txt", "agent_style.py", "pip_facts.py"):
+        digest.update((exhibit / name).read_bytes())
+    digest = digest.hexdigest()[:12]
     print(f"mode={'live' if args.live else 'offline'} model={agent.model or 'local'} prompt={digest}", flush=True)
     for n in range(1, args.rounds + 1):
         batch = [r for case in cases for r in evaluate(agent, case, n)]

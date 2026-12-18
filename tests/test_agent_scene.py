@@ -10,6 +10,7 @@ from unittest.mock import Mock
 from malecns_backend.api.server import Server
 from malecns_backend.spoken_workers import LocalCompletion
 from malecns_lab.exhibit.agent import VisitorAgent
+from malecns_lab.exhibit.agent_style import spoken_style
 from malecns_lab.exhibit.free_planner import plan
 from pip_provider_fixture import provider, tool, words
 
@@ -23,22 +24,54 @@ def frame(x, yaw, ttl=750, sid="current"):
 
 
 class DecisionScene(unittest.TestCase):
+    def test_only_the_writer_gets_speech_guidance_and_relevant_background(self):
+        state = dict(current=None, catalog=[])
+        with provider([words("好", "问题！", " 六", "条。", "嗡！"),
+                       words("Great ", "question! ", "I'm Pip."), words("Six legs."),
+                       tool("share", text="好问题！今天有雨。"), tool("wait", seconds=3)]) as (agent, calls):
+            parts = []
+            result = agent.reply({"text":"你有几条腿？"}, state, microphone=True, on_text=parts.append)
+            self.assertEqual(parts, ["六", "条。", "嗡！"])
+            self.assertEqual("".join(parts), result["text"])
+            english = agent.reply({"text":"你是谁？", "language":"en"}, state, read_only=True)
+            self.assertEqual(english["text"], "I'm Pip.")
+            plan(agent, {"language":"en", "topic_fact":"six legs"}, {"narrate":None})
+            share = plan(agent, {"language":"zh", "public_observation":{"forecast":"雨"}}, {"share":None, "wait":None})
+            self.assertEqual(share, ("share", "今天有雨。"))
+            plan(agent, {"language":"zh"}, {"wait":None})
+        chat, free_chat, narrate, share, planner = [r["messages"][0]["content"] for r in calls]
+        body = json.loads(calls[0]["messages"][1]["content"])
+        self.assertEqual(body["question"], "你有几条腿？")
+        self.assertEqual(list(body)[-1], "question")
+        self.assertIn("六条腿", chat)
+        self.assertNotIn("香蕉", chat.split("相关背景")[-1])
+        self.assertNotIn("六条腿", free_chat)
+        self.assertIn("fruit fly", free_chat)
+        for prompt, lang in ((chat, "zh"), (free_chat, "en"), (narrate, "en"), (share, "zh")):
+            self.assertEqual(prompt.count(spoken_style(lang)), 1)
+            self.assertIn("嘴硬但心软", prompt)
+            self.assertNotIn("小鲸鱼", prompt)
+        self.assertNotIn(spoken_style("zh"), planner)
+
     def test_live_chat_resamples_per_tool_hop_without_echo_or_client_override(self):
         with provider([tool("find_neurons",query="DNd01"),tool("open_neuron",body_id="515737"),
-                       words("A fruit fly."),words("A fruit fly.")]) as (_,calls):
+                       words("打开了 DNd01。"), words("A fruit fly."),words("A fruit fly.")]) as (_,calls):
             with Server(0,None,agent_env="/nonexistent/test.env") as server:
                 # The real process also attaches the exhibit *after* constructing Server.
-                read=Mock(side_effect=[frame(.7,25),frame(0,25),frame(999,0,ttl=0),frame(999,0,sid="old")])
+                read=Mock(side_effect=[frame(.7,25), frame(0,25), frame(.2,25),
+                                       frame(999,0,ttl=0), frame(999,0,sid="old")])
                 server.app=SimpleNamespace(state={"session":"current"},arena_frame=read)
                 state=dict(current=None,catalog=[])
                 fake=dict(arena={"origin":"FORGED"},pose={"forward_m":999},tools=["FORGED"])
                 reply=server.agent.reply({"text":"我想仔细看看果蝇的 DNd01，能带我过去吗？",**fake},state)
                 self.assertEqual(reply["cell"]["id"],"515737")
+                self.assertEqual(reply["text"], "打开了 DNd01。")
                 for _ in range(2):
                     reply=server.agent.reply({"text":"Why do fruit flies follow odors?",**fake},state)
                     self.assertEqual(reply["text"],"A fruit fly.")
-        self.assertEqual(read.call_count,4)
-        for req,x,tools in zip(calls,[.7,0,None,None],[["find_neurons"],["open_neuron"],[],[]],strict=True):
+        # Find, open, describe the result without tools, then two new questions.
+        self.assertEqual(read.call_count,5)
+        for req,x,tools in zip(calls,[.7,0,.2,None,None],[["find_neurons"],["open_neuron"],[],[],[]],strict=True):
             system,user=req["messages"][:2]
             current=scene(system["content"])
             self.assertEqual(current["pose"],None if x is None else {"forward_m":x,"left_m":-.25,"yaw_deg":25})
