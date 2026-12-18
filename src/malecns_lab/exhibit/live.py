@@ -288,14 +288,9 @@ class LiveExhibit:
                 else: self._sim_status("error",str(e))
 
     def _sim_status(self, status, reason=None, *, presets_ready=False, wireless_connected=False):
-        if status in ("off","starting","sleeping","error") and not self._awaiting_walk_link():
-            if self._idle_default_walk():
-                # Keep the default profile, never a previous connection's press.
-                self.walk_stamp=None
-                self.open_grips.clear()
-            else:
-                self._restore_boundary()
-        if self.mode=="dev" and status=="ready" and self._awaiting_walk_link() and self.state["session"]:
+        if status in ("off","starting","sleeping","closing","error"):
+            self._reset_walk_link()
+        if self.mode=="dev" and status=="ready" and self.state["session"]:
             self.walk_stamp=self._walking_stamp({})
         self._forget_suggestion()
         if status=="ready":
@@ -455,19 +450,15 @@ class LiveExhibit:
         report=self._robot_report()
         wifi=bool(self.pc2_client and report)
         link=self._motion_frame(report)
-        if self._awaiting_walk_link():
-            if link.get("ready") is True and self.state["session"]:
-                if link.get("manual_open_walk") is True:
-                    self.walk_stamp=self._walking_stamp(link)
-                else:
-                    self._restore_boundary()
-        elif self.state.get("walking_mode")=="open":
-            # PC2 sends a placeholder (owner_observed=False, generation=0)
-            # while waiting for telemetry. It is not a change of controller.
-            pending = self._idle_default_walk() and (not report or
-                (report.get("owner_observed") is False and report.get("pc2_session")==self.walk_stamp[1]))
-            if not pending and (not report.get("manual_open_walk") or self.walk_stamp!=self._walking_stamp(report)):
-                self._restore_boundary()
+        # A PC2 placeholder has no observed handset generation. It must not
+        # look like a takeover or erase the operator's choice on the same link.
+        if self.walk_stamp is not None:
+            session,peer,generation=self.walk_stamp
+            if (not report or session!=self.state["session"] or peer!=report.get("pc2_session")
+                    or (report.get("owner_observed",True) and generation!=report["handset_generation"])):
+                self._reset_walk_link()
+        if link.get("ready") is True and self.state["session"]:
+            self.walk_stamp=self._walking_stamp(link)
         if self.change and not self._same_link(self.change.session,self.change.generation,self.change.peer,link):
             self._drop_change()
         status,reason,presets=self._robot_status(link)
@@ -636,7 +627,7 @@ class LiveExhibit:
                 if self.state.get("walking_mode")!="open":
                     if previous is not None: self._require_center(session)
                     return
-                # Startup is a panel policy; a later explicit unlock is per panel.
+                # Each new connection uses the default. Explicit unlocks are per panel.
                 if self.walk_ticket is not None and walk_ticket!=self.walk_ticket:
                     raise Unavailable("请先在本控制页解锁临时设置")
                 link=self._robot_frame() if self.mode=="real" else {}
@@ -1246,20 +1237,29 @@ class LiveExhibit:
         except (OSError, TypeError, ValueError):
             return False
 
-    def _awaiting_walk_link(self):
-        # Only the startup default can be open without a bound link.
-        return self.state.get("walking_mode")=="open" and self.walk_stamp is None
-
     def _walking_stamp(self, link):
         return self.state["session"], link.get("pc2_session"), link.get("handset_generation")
 
-    def _restore_boundary(self, *, notify=True):
-        if self.state.get("walking_mode")!="open": return
-        self.walk_ticket=self.walk_stamp=None
+    def _reset_walk_link(self):
+        # A new control link starts in manual open walking, never with the
+        # previous panel's ticket, held direction or pending hand-off.
+        self.walk_stamp=None
+        self.last_direction=self.issued_change=None
+        self._drop_change()
+        self._set_walk_profile("open")
+
+    def _set_walk_profile(self, mode, *, ticket=None, notify=True):
+        changed=self.state["walking_mode"]!=mode or self.walk_ticket!=ticket
+        self.walk_ticket=ticket
         self.open_grips.clear()
-        self.state.update(walking_mode="bounded",walking_revision=self.state["walking_revision"]+1)
+        if not changed: return
+        self.state.update(walking_mode=mode,walking_revision=self.state["walking_revision"]+1)
         if notify:
-            self._event("system",walking_mode="bounded",walking_revision=self.state["walking_revision"])
+            self._event("system",walking_mode=mode,walking_revision=self.state["walking_revision"])
+
+    def _restore_boundary(self, *, notify=True):
+        # Keep the link identity so a subsequent controller change is observable.
+        self._set_walk_profile("bounded",notify=notify)
 
     def _require_center(self, session):
         if not self.arena_frame(session)["pose"]:
@@ -1285,11 +1285,7 @@ class LiveExhibit:
             self._forget_suggestion()
             self.last_direction=self.issued_change=self.unstarted_key=None
             self.walk_stamp=self._walking_stamp(link)
-            self.walk_ticket=uuid.uuid4().hex
-            self.open_grips.clear()
-            self.state.update(walking_mode="open",walking_revision=version+1)
-            if notify:
-                self._event("system",walking_mode="open",walking_revision=version+1)
+            self._set_walk_profile("open",ticket=uuid.uuid4().hex,notify=notify)
             return {"walking_mode":"open","walk_ticket":self.walk_ticket}
 
     def calibrate_origin(self, session):

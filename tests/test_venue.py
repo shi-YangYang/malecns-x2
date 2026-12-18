@@ -247,7 +247,39 @@ class VenueHandoff(unittest.TestCase):
             with self.assertRaises(Unavailable):
                 a.submit_from_panel(a.state["session"],"wave","c"*32)
             refresh(handset_generation=12)
+            self.assertEqual(a.state["walking_mode"],"open")
+            self.assertEqual(a.walk_stamp,(a.state["session"],"1"*32,12))
+            self.assertTrue(a.submit_from_panel(a.state["session"],"forward","d"*32,grip="e"*32))
+
+    def test_manual_boundary_is_for_this_controller_only(self):
+        a=self.app
+        a.pc2_client=Path("site.json")
+        sid=a.state["session"]
+        def refresh(peer,**fields):
+            atomic(self.link,dict(load(self.link),pc2_session=peer,t=time.monotonic(),**fields))
+            a._refresh_robot_status()
+        with a.cv:
+            refresh("1"*32)
+            a.set_walking_mode(sid,0,"bounded")
+            refresh("1"*32,ready=False,owner_observed=False,handset_generation=0)
+            refresh("1"*32,ready=True,owner_observed=True,handset_generation=11)
             self.assertEqual(a.state["walking_mode"],"bounded")
+            refresh("2"*32)
+            self.assertEqual((a.state["walking_mode"],a.state["walking_revision"]),("open",2))
+            self.assertEqual(a.walk_stamp,(sid,"2"*32,11))
+            self.assertIsNone(a.active)
+            self.assertFalse(a.open_grips)
+            self.assertTrue(any(e["kind"]=="system" and e["data"].get("walking_mode")=="open"
+                                and e["data"]["walking_revision"]==2 for e in a.history))
+
+    def test_autonomous_ownership_loss_restores_manual_default_without_a_press(self):
+        from malecns_lab.exhibit.free_stage import FreeStage
+        a=self.app
+        a.set_walking_mode(a.state["session"],0,"bounded")
+        FreeStage(a).revoke("authority_lost")
+        self.assertEqual((a.state["walking_mode"],a.state["walking_revision"]),("open",2))
+        self.assertFalse(a.open_grips)
+        self.assertIsNone(a.active)
 
     def test_pc2_default_survives_idle_reconnect_after_a_completed_round(self):
         a=self.app
@@ -306,7 +338,8 @@ class VenueHandoff(unittest.TestCase):
             self.assertTrue(a.submit_from_panel(a.state["session"],"forward","a"*32,grip="b"*32))
             a._sim_status("error","link lost")
             self.assertIsNone(a.walk_stamp)
-            self.assertEqual(a.state["walking_mode"],"bounded")
+            self.assertEqual(a.state["walking_mode"],"open")
+            self.assertFalse(a.open_grips)
 
     def test_unknown_wireless_round_seals_old_session_without_pausing_next_visitor(self):
         from malecns_lab.exhibit.codec import symbols_for
@@ -314,10 +347,11 @@ class VenueHandoff(unittest.TestCase):
         a.pc2_client=Path("site.json")
         def report(peer,ready):
             atomic(a.simroot/"link.json",dict(mode="real",t=time.monotonic(),session=a.state["session"],
-                   ready=ready,presets_ready=ready,pc2_session=peer,handset_generation=11,
+                   ready=ready,presets_ready=ready,pc2_session=peer,handset_generation=11,manual_open_walk=True,
                    center_frame=["boot","writer","f"*32],arena=dict(forward_m=0,left_m=0,yaw_deg=0,until=time.monotonic()+.9)))
             a._refresh_robot_status()
         with a.cv: report("1"*32,True)
+        a.set_walking_mode(a.state["session"],0,"bounded")
         a.submit("wave",rid)
         word=list(symbols_for("wave"))
         with patch("malecns_lab.exhibit.live.observe_action",return_value=("wave",dict(symbols=word,window_votes=[[v,v] for v in word]),[])), patch.object(a,"_await_feedback",side_effect=RuntimeError("missing receipt")):
@@ -329,6 +363,9 @@ class VenueHandoff(unittest.TestCase):
         with a.cv: report("2"*32,False)
         with self.assertRaises(Unavailable):a.submit("wave","d"*32)
         with a.cv: report("2"*32,True)
+        self.assertEqual(a.state["walking_mode"],"open")
+        self.assertEqual(a.walk_stamp,(a.state["session"],"2"*32,11))
+        self.assertIsNone(a.active)
         self.assertTrue(a._available());self.assertFalse((a.simroot/"next.json").exists())
         a.stop();self.assertTrue(a.state["halted"])
         with self.assertRaises(Unavailable):a.submit("wave","e"*32)

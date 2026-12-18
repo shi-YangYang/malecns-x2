@@ -98,4 +98,7 @@ class FreeStage:
     def revoke(self, reason=None):
         with self.app.cv:
             self.stop_body(reason)
+            if reason == "authority_lost":
+                # FreeMode publishes the new manual profile with its ownership revision.
+                self.app._set_walk_profile("open", notify=False)
             self.app._forget_suggestion()

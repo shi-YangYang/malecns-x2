@@ -189,8 +189,8 @@ export async function createAtlas(canvas,url=nativeURL){
   if(!canvas.hasAttribute("tabindex"))canvas.tabIndex=0;
   canvas.dataset.atlasNodes=String(nodes.length);canvas.dataset.graphSha256=a.graph_sha256;
   function fit(){
-    const r=canvas.getBoundingClientRect();
-    view.width=Math.max(1,Math.round(r.width));view.height=Math.max(1,Math.round(r.height));
+    // The breathing transform moves both layers, never their backing stores.
+    view.width=Math.max(1,canvas.clientWidth);view.height=Math.max(1,canvas.clientHeight);
     view.dpr=Math.min(2,devicePixelRatio||1);
     for(const c of [surface,canvas]){
       const w=Math.round(view.width*view.dpr),h=Math.round(view.height*view.dpr);
@@ -256,7 +256,7 @@ export async function createAtlas(canvas,url=nativeURL){
     g.setTransform(view.dpr,0,0,view.dpr,0,0);g.clearRect(0,0,view.width,view.height);
     if(frame){if(now-since<1280)activity(now);else frame=null;}
     explorer?.vncSignal(!!frame && frame.vnc>0);
-    scene.toggleAttribute('data-optics-busy',!!(moving||pointer?.drag||frame||pending.length));
+    scene.toggleAttribute('data-optics-busy',!!(moving||pointer?.drag));
     if(moving||pending.length||frame)draw();else lastDraw=0;
   }
   function draw(){if(alive&&!raf)raf=requestAnimationFrame(render);}
@@ -352,7 +352,6 @@ export async function createAtlas(canvas,url=nativeURL){
     setFrame(input){
       const next=windowData(a,lookup,vncIds,input);
       if(!alive||!next||next.end<=latest)return false;
-      scene.setAttribute('data-optics-busy','');
       latest=next.end;pending.push(next);if(pending.length>8)pending.shift();draw();return true;
     },clear,
     destroy(){

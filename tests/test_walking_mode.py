@@ -119,7 +119,12 @@ class WalkingMode(TestCase):
         app._robot_report=lambda:dict(report,pc2_session="b")
         app._motion_frame=lambda x:x;app._robot_status=lambda _:("waiting",None,False)
         app._sim_status=Mock();app.pc2_client=True;app.state.update(sim="waiting",sim_error=None)
-        app._refresh_robot_status();self.assertEqual(app.state["walking_mode"],"bounded");self.assertIsNone(app.walk_ticket)
+        app._refresh_robot_status()
+        self.assertEqual(app.state["walking_mode"],"open")
+        self.assertIsNone(app.walk_ticket)
+        self.assertIsNone(app.walk_stamp)
+        with self.assertRaises(Unavailable):
+            app.submit_from_panel("s","forward","d"*32,grip="e"*32)
 
     def test_paired_transport_only_tags_one_manual_hold_and_refuses_old_worker(self):
         for capable in (False,True):

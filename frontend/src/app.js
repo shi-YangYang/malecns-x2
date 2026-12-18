@@ -222,8 +222,6 @@ function render() {
   syncPresets?.(state.session);
   document.body.dataset.requestId = cur?.id ?? '';
   document.body.dataset.phase = cur?.phase ?? 'idle';
-  if ($('atlas'))
-    document.body.toggleAttribute('data-atlas-idle', connected && state.brain === 'ready' && !pending);
   cockpit?.sync(state, connected, locks.face||controlsLocked);
   connector?.sync(ready);
   agentChat?.sync(connected, controlsLocked);

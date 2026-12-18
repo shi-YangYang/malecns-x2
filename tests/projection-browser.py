@@ -60,13 +60,21 @@ def run():
                 until(lambda:w("!brainLens.open && !brainGuide.open"),'overview return')
                 tc('Runtime.evaluate',expression="agentPrompt.value='secret draft';agentPrompt.dispatchEvent(new Event('input',{bubbles:true}))")
                 assert 'secret draft' not in str(server.wall.latest)
+                pulse = "document.querySelector('.brain-structure').getAnimations()[0]"
+                for js in (t,w):
+                    until(lambda:js(f"!!{pulse}"),"overview breathing")
+                    js(f"window.breath={pulse};window.started=breath.currentTime")
                 t("agentPrompt.value='你是谁';agentPrompt.dispatchEvent(new Event('input',{bubbles:true}));agentForm.requestSubmit()")
                 until(lambda:t("chat.innerText.includes('我是点点。') && !agentPrompt.disabled"),'touch chat',12)
+                for js in (t,w):
+                    assert js(f"breath==={pulse} && breath.currentTime>started"),"reply restarted breathing"
                 t("document.querySelector('.screen-nav').click()")
                 until(lambda:t("location.pathname==='/control' && !document.querySelector('#wave')?.disabled && !!document.querySelector('#wave')"),'back to controller')
                 rev=server.wall.rev
                 t("document.querySelector('[data-locale-toggle]').click();wave.click()")
                 until(lambda:w("atlas.dataset.mappedSpikes==='1'"),'activity missing')
+                assert w(f"breath==={pulse} && breath.playState==='running'"),"activity interrupted breathing"
+                assert w("atlas.getAnimations()[0].startTime===breath.startTime"),"spikes drifted from the brain"
                 assert w("location.pathname==='/wall' && !brainLens.open && document.documentElement.lang==='zh-CN'")
                 assert server.wall.rev==rev and "chat" not in server.wall.latest
                 assert sum(e['kind']=='stimulus' for e in app.history)==1

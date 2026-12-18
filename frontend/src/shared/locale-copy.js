@@ -29,7 +29,7 @@ const copy = new Map(Object.entries({
   '请更新接收器后再使用未标定的手动动作':'Update the receiver to use manual actions before calibration.',
   '接收器不支持未标定手动动作':'This receiver requires calibration for manual actions.',
   '接收器不支持自由行走':'The receiver does not support free walking.',
-  '控制方式':'Control profile','人工 · 场内行走':'Manual · In the arena','人工控制，不限区域':'Manual · No area limit','点点自主':'Autonomous',
+  '控制方式':'Control profile','人工 · 场内行走':'Manual · In the arena','人工 · 自由行走':'Manual · Free walking','点点自主':'Autonomous',
   '应用选择':'Apply selection','手动方向键在 6 × 4 米标定区内有效。':'Drive manually within the 6 × 4 m arena.',
   '未标定也可手动行走、做动作和跳舞。请清空场地，由工作人员持手柄看护。':'Manual walking, gestures and dances work before calibration. Keep the area clear and have staff supervise with the controller.',
   '点点在标定区内自主活动。访客可以提问，不能指挥动作。':'Pip acts independently within the arena. Visitors can ask questions, but cannot direct actions.',
