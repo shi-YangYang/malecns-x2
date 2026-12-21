@@ -13,6 +13,7 @@ function add(key,word,cost) {
 // Seed common and exhibit-specific vocabulary even while the general dictionary is loading.
 const exhibit={
   nihao:'你好', qingwen:'请问', xiexie:'谢谢', diandian:'点点', guoying:'果蝇', naotu:'脑图',
+  agang:'阿刚', acheng:'阿城', naojisaiche:'脑机赛车', shenmililiang:'神秘力量', yinian:'意念', waixing:'外星',
   danao:'大脑', shenjing:'神经', shenjingyuan:'神经元', xibao:'细胞', shiye:'视叶', chujiao:'触角',
   fuyan:'复眼', jiqiren:'机器人', qianjin:'前进', daotui:'倒退', houtui:'后退', zuozhuan:'左转',
   youzhuan:'右转', xiangyouzhuan:'向右转', xiangzuozhuan:'向左转', jitiaotui:'几条腿', zhuanxiang:'转向', jitiao:'几条', yixia:'一下',

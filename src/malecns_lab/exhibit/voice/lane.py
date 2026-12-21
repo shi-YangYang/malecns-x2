@@ -55,6 +55,7 @@ class BoardAudio:
         self.lock=threading.RLock();self.clock=clock;self.active=False;self.out=None
         self.capture=deque();self.total=0;self.gap=False;self.latched=False
         self.touch_at=-1e10
+        self.touch_pending=False
         self.capture_ready=False; self.grant=self.expired_grant=self.listen_face=None; self.capture_until=0.
         self.mic_muted_until=self.speech_until=0.
         self.speech=None
@@ -70,6 +71,7 @@ class BoardAudio:
         with self.lock:
             owns=not self.active
             if owns:
+                self.touch_pending=False  # Never replay an old touch on reconnect.
                 self.active=True; self.capture.clear();self.total=0;self.gap=False
                 self.grant=self.expired_grant=self.listen_face=None
                 self.thought=self.muted_thought=None
@@ -169,6 +171,7 @@ class BoardAudio:
             self.latched=True
             if edge:
                 self.touch_at=t
+                self.touch_pending=self.active
                 self.suppress_thinking(2.6)
             return edge
 
@@ -224,7 +227,11 @@ class BoardAudio:
             self.capture.clear();self.total=0
             gap,self.gap=self.gap,False
             state=self.out.step(token,data) if self.out else ('denied' if token else 'idle')
-            return {'state':state,'capture':grant,'ready':self.capture_ready,'gap':gap,'speaking':self._muted(now)},audio if grant else b''
+            reply = {'state':state,'capture':grant,'ready':self.capture_ready,'gap':gap,'speaking':self._muted(now)}
+            if self.touch_pending:
+                reply['head_touch'] = True
+                self.touch_pending = False
+            return reply, audio if grant else b''
 
 
 def serve_audio(sock,board,stop,*,speak=None,set_language=None):
@@ -302,7 +309,7 @@ class Speaker:
             return None,b''
 
 
-def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lambda:None,native=False,language=None,face_ok=lambda:False):
+def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lambda:None,native=False,language=None,face_ok=lambda:False,on_head_touch=None):
     # A second TCP connection is used for audio; camera and motion are independent.
     from ..media import VERSION
     send(sock,{'protocol':VERSION,'op':'audio_gated',**({'native_tts':True} if native else {})},time.monotonic()+1)
@@ -338,6 +345,9 @@ def host_stream(sock,speaker,dialog,stop,valid=lambda:True,*,thinking_ticket=lam
             if native:
                 if type(reply.get('speaking')) is not bool:raise ValueError('missing speech status')
                 speaker.receipt(reply.get('accepted'),reply['speaking'])
+            # Optional feedback from newer receivers; never authorizes capture.
+            if on_head_touch and reply.get('head_touch') is True:
+                on_head_touch()
             last_id,state=token,reply['state'];seq+=1
             if reply['ready']!=available:
                 available=reply['ready']

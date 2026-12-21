@@ -39,7 +39,8 @@ class PairedAudio:
             try:
                 with self.app.media.connection(sid,time.monotonic()+1.2) as sock:
                     host_stream(sock,self.speaker,self.dialog,self.stop,lambda:self.app.audio_session()==sid,
-                                native=True, face_ok=lambda:self.face_ok(sid), language=lambda:self.app.speech_language, thinking_ticket=self.speaker.thinking_ticket)
+                                native=True, face_ok=lambda:self.face_ok(sid), language=lambda:self.app.speech_language,
+                                thinking_ticket=self.speaker.thinking_ticket, on_head_touch=self.app.energy.head_touch)
             except (OSError,EOFError,ValueError,KeyError):pass
             self.stop.wait(2.)
 
@@ -65,9 +66,10 @@ class SpokenRuntime:
             def play(path):return subprocess.Popen([exe,str(path)])
         if 'model' in cfg:
             self.model=LocalCompletion(root,cfg)
-            server.agent=VisitorAgent(local_model=self.model, read_position=previous_agent.read_position)
+            server.agent=VisitorAgent(local_model=self.model, read_position=previous_agent.read_position,
+                                      energy=previous_agent.energy)
         elif not server.agent.cloud:
-            raise ValueError('请先为点点配置问答服务' if real else '语音自由问答需要本地模型或已配置的点点问答提供方')
+            raise ValueError('请先为 X 配置问答服务' if real else '语音自由问答需要本地模型或已配置的 X 问答提供方')
         self.narrator=server.voice=(NativeNarrator() if real else
             LocalNarrator(clips,PipeSynth(root,cfg['tts_config']),play,voice=voice,bundled=bundled))
         asr=Recognizer(root,cfg)

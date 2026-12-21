@@ -24,7 +24,7 @@ def main():
         if len(data)!=n: return
         segs,_=m.transcribe(np.frombuffer(data,dtype='<i2').astype(np.float32)/32768,
             language=language,beam_size=2,temperature=0,condition_on_previous_text=False,
-            initial_prompt='果蝇展览。点点、复眼、触角、神经元和脑区。')
+            initial_prompt='果蝇展览。X、阿刚、阿城、脑机赛车、复眼、触角、神经元和脑区。')
         text=''.join(s.text.strip() for s in segs if s.no_speech_prob < .85 and s.avg_logprob > -1.3)
         print(json.dumps({'text':text},ensure_ascii=False),flush=True)
 

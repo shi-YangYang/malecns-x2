@@ -1,6 +1,6 @@
 import { bindChatComposer } from './chat-composer.js';
 import { getLocale } from '../../shared/locale.js';
-// Only the display owns a composer. View navigation and action suggestions are distinct.
+// Only the display owns a composer. View navigation and robot commands are distinct.
 import { AgentBusyError, AgentContextResetError } from '../../api/agent-stream.js';
 import { historyWindow } from './chat-history.js';
 import { useTabContext } from '../../hooks/use-tab-context.js';
@@ -272,7 +272,7 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
       const paged = !!pages && Number.isSafeInteger(r.history_seq);
       if (r.notice==='seek_staff') message.info('请立即联系现场工作人员。',{key:'staff'});
       if (r.error && !r.text) {
-        message.error(r.receipt?'操作结果以现场状态为准，不会自动重试。':'点点暂时没能回复，请稍后再问。', {key:'chat'});
+        message.error(r.receipt?'操作结果以现场状态为准，不会自动重试。':'X 暂时没能回复，请稍后再问。', {key:'chat'});
         if (!r.open && !r.cells?.length && !r.cell) {discard(id);return;}
       }
       write(id, r.text, true, paged);
@@ -291,10 +291,10 @@ export function bindAgentChat({stream, voiceRequest, history, follow, historical
       } else {
         discard(id);
         if (e instanceof AgentBusyError) {
-          message.info('点点还在回复上一条消息，请稍后再发。', notice);
+          message.info('X 还在回复上一条消息，请稍后再发。', notice);
           if (history) { current = null; pending = retryDraft = null; save(); retryRead(); }
         } else
-          message.error('点点暂时没能回复，请稍后再问。', notice);
+          message.error('X 暂时没能回复，请稍后再问。', notice);
       }
     } finally {
       if (current === turn) { current = null; failures = 0; pending = retryDraft = null; save(); composer.sync(); }

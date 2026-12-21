@@ -89,27 +89,23 @@ class Modes(unittest.TestCase):
         self.app=app;self.addCleanup(app.journal.close)
         app.simroot=app.output/"sim";(app.simroot/"requests").mkdir(parents=True)
         app.state.update(brain="ready",sim="ready",session="s")
+        app.arena_frame=Mock(return_value={"pose":{"forward_m":0.,"left_m":0.,"yaw_deg":0.,"ttl_ms":500}})
         app.proc=Mock();app.proc.poll.return_value=None
 
-    def test_real_rejects_stale_voice_and_stale_confirmation(self):
+    def test_real_rejects_revoked_or_stale_voice_before_dispatch(self):
         app=self.app; app.mode="real";app.environment="commissioning"
         with patch.object(app,"_robot_frame",return_value={"ready":True,"presets_ready":True,"handset_generation":1}) as f:
             revoked=threading.Event();permit=app.spoken_permit(revoked);revoked.set()
-            with self.assertRaises(Unavailable):app.execute_spoken("forward",permit,app.seq)
+            with self.assertRaises(Unavailable):app.execute_agent("forward",app.seq,spoken=permit)
             permit=app.spoken_permit(threading.Event())
             f.return_value["handset_generation"]+=1
-            with self.assertRaises(Unavailable):app.execute_spoken("forward",permit,app.seq)
-            for finish in ("cancel","deadline","handset","session"):
-                f.return_value["handset_generation"]=1;app.state["session"]="s"
-                permit=app.spoken_permit(threading.Event())
-                self.assertEqual(app.execute_spoken("left",permit,app.seq)["status"],"confirmation_required")
-                id=app.state["suggestion"]["id"]
-                if finish=="cancel":self.assertTrue(app.dismiss_suggestion(id))
-                elif finish=="deadline":app.suggestion_until=time.monotonic()
-                elif finish=="session":app.state["session"]="next"
-                else:f.return_value["handset_generation"]+=1
-                with self.assertRaises(Unavailable):app.accept_suggestion(id,"s")
-                self.assertIsNone(app.active)
+            with self.assertRaises(Unavailable):app.execute_agent("forward",app.seq,spoken=permit)
+            permit=app.spoken_permit(threading.Event())
+            with patch("time.monotonic",return_value=permit.until), self.assertRaises(Unavailable):
+                app.execute_agent("left",app.seq,spoken=permit)
+            app.state["session"]="next"
+            with self.assertRaises(Unavailable): app.execute_agent("left",app.seq,spoken=permit)
+            self.assertIsNone(app.active)
         self.assertFalse(list((app.simroot/"requests").iterdir()))
 
     def test_sim_uses_bounded_lease_and_faces_have_no_motion(self):
@@ -118,20 +114,18 @@ class Modes(unittest.TestCase):
         app.claim_agent_turn("a"*32,before)
         with self.assertRaises(Unavailable):app.claim_agent_turn("a"*32,before)
         permit=app.spoken_permit(threading.Event())
-        self.assertEqual(app.execute_spoken("starry",permit,before)["status"],"preview")
+        self.assertEqual(app.execute_agent("starry",before,spoken=permit)["status"],"preview")
         self.assertEqual(app.history[-1]["kind"],"face_preview")
         self.assertIsNone(app.active)
-        with self.assertRaises(Unavailable):app.execute_spoken("forward",permit,app.seq)
+        with self.assertRaises(Unavailable):app.execute_agent("forward",app.seq,spoken=permit)
         with app.cv, patch("time.monotonic",return_value=app.face_until):app._expire_face()
         mic_closed=threading.Event()
         permit=app.spoken_permit(mic_closed)
-        self.assertEqual(app.execute_spoken("forward",permit,app.seq)["status"],"confirmation_required")
-        key=app.snapshot()["suggestion"]["id"]
-        self.assertIsNone(app.active);self.assertIsNone(app.grip);self.assertIsNone(app.agent_drive)
-        mic_closed.set()  # Switch from chat to the control screen after the offer.
         with patch.object(app,"_interact"):
-            rid=app.accept_suggestion(key,"s")["request_id"]
-        with self.assertRaises(Unavailable):app.accept_suggestion(key,"s")
+            rid=app.execute_agent("forward",app.seq,spoken=permit)["request_id"]
+            app.worker.join(1)
+        self.assertNotIn("suggestion",app.state)
+        with self.assertRaises(Unavailable):app.execute_agent("forward",app.seq,spoken=permit)
         start=time.monotonic();app.agent_drive.sent_at=start
         for i in range(10):
             now=start+i*.25

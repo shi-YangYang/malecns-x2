@@ -46,7 +46,7 @@ export function createExhibitClient() {
       if (route === 'face') throw new FaceRequestError();
       throw new Error('未收到展台回执，请先确认当前状态。');
     }
-    if (!response.ok && ['operation-mode','operator-settings','arena/calibrate','arena/walking-mode', 'press'].includes(route)) {
+    if (!response.ok && ['operation-mode','operator-settings','arena/calibrate','arena/walking-mode', 'press', 'cue'].includes(route)) {
       const body = await response.json().catch(() => ({}));
       throw new Error(body.error || '未收到展台回执，请先确认当前状态。');
     }
@@ -54,9 +54,7 @@ export function createExhibitClient() {
     if (!response.ok)
       throw new Error(
         response.status === 409
-          ? payload.suggestion
-            ? '这条建议已失效，请重新选择动作。'
-            : '当前还不能执行，请查看控制页状态。'
+          ? '当前还不能执行，请查看控制页状态。'
           : '操作未获确认，请先查看当前状态。',
       );
     try {

@@ -6,7 +6,7 @@ import {getLocale, t} from '../../shared/locale.js';
 const hints = {
   manual_bounded:'手动方向键在 6 × 4 米标定区内有效。',
   manual_open:'未标定也可手动行走、做动作和跳舞。请清空场地，由工作人员持手柄看护。',
-  autonomous:'点点在标定区内自主活动。访客可以提问，不能指挥动作。',
+  autonomous:'X 在标定区内自主活动。访客可以提问，不能指挥动作。',
 };
 
 export function bindOperatorSettings(client) {
@@ -20,7 +20,7 @@ export function bindOperatorSettings(client) {
   let state, entry, choice, timer, stage='pin', secret='', notice='', pending=false;
   const current=()=>state.op.mode==='free'?'autonomous':state.walking==='open'?'manual_open':'manual_bounded';
   const show=(node,text)=>{if(node.textContent!==t(text))node.textContent=t(text);};
-  const arm=()=>{clearTimeout(timer);timer=setTimeout(close,120000);};
+  const arm=()=>{clearTimeout(timer);timer=setTimeout(lock,120000);};
   const focus=()=> (stage==='pin'?pin:stage==='center'?cancel:(radios.find(r=>r.checked && !r.disabled) || center || cancel)).focus({preventScroll:true});
   function paint() {
     button.disabled=!state?.online || !state.op || pending;
@@ -39,13 +39,16 @@ export function bindOperatorSettings(client) {
     for(const item of dialog.querySelectorAll('button,input')) item.disabled=pending;
     for(const radio of radios) {
       radio.checked=radio.value===choice;
-      radio.disabled=pending || (!state.ready && state.tracking!=='uncalibrated' && radio.value!==current());
+      radio.disabled=pending || !state.online || (!state.ready && state.tracking!=='uncalibrated' && radio.value!==current());
     }
-    center.disabled=pending || current()==='autonomous' || !state.ready || state.tracking==='waiting';
-    submit.disabled=pending || (stage==='settings' && (choice===current() || radios.find(r=>r.checked).disabled));
+    center.disabled=pending || !state.online || current()==='autonomous' || !state.ready || state.tracking==='waiting';
+    submit.disabled=pending || !state.online || (recenter && center.disabled) || (stage==='settings' && (choice===current() || radios.find(r=>r.checked).disabled));
   }
   function reset() {
     clearTimeout(timer);entry=null;secret='';pin.value='';notice='';stage='pin';
+  }
+  function lock() {
+    reset();entry=Symbol();choice=current();paint();
   }
   function close() {
     reset();
@@ -53,23 +56,23 @@ export function bindOperatorSettings(client) {
   }
   function start() {
     if(!state?.online || !state.op || pending || dialog.open)return;
-    reset();choice=current();entry={revision:state.op.revision,session:state.session,version:state.version};
-    paint();dialog.showModal();arm();
+    lock();dialog.showModal();arm();
   }
   async function execute() {
     if(!entry || pending || submit.disabled)return;
     const snapshot=entry, step=stage, password=step==='pin'?pin.value:secret;
+    const {session,op:{revision},version}=state;
     pin.value='';notice='';pending=true;paint();
     try {
       if(step==='pin') {
         await client.post('operator-settings',{pin:password});
-        if(snapshot===entry){secret=password;stage='settings';}
+        if(snapshot===entry){secret=password;choice=current();stage='settings';}
       } else if(step==='settings') {
-        await client.post('operation-mode',{profile:choice,pin:password,session:snapshot.session,
-          revision:snapshot.revision,walking_revision:snapshot.version,confirmed:true,language:getLocale()});
+        await client.post('operation-mode',{profile:choice,pin:password,session,
+          revision,walking_revision:version,confirmed:true,language:getLocale()});
         if(snapshot===entry)close();
       } else {
-        await client.post('arena/calibrate',{alignment:'forward',pin:password,revision:snapshot.revision,session:snapshot.session,confirmed:true});
+        await client.post('arena/calibrate',{alignment:'forward',pin:password,revision,session,confirmed:true});
         if(snapshot===entry){stage='settings';notice='原点已标定';}
       }
     } catch(error) {
@@ -92,12 +95,24 @@ export function bindOperatorSettings(client) {
   cancel.addEventListener('click',()=>{if(stage==='center'){stage='settings';notice='';paint();arm();focus();}else close();});
   find('[data-close]').addEventListener('click',close);
   dialog.addEventListener('close',()=>{if(!dialog.open){reset();button.focus({preventScroll:true});}});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)close();});
+  dialog.addEventListener('input',arm);
+  dialog.addEventListener('pointerdown',arm);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden && entry)lock();});
   window.addEventListener('pagehide',close);
   window.addEventListener('exhibit:language',paint);
   return (op,online,session,ready,walking,version,tracking)=>{
+    const previous=state;
     state={op,online,session,ready,walking,version,tracking};
-    if(entry && (!online || op?.revision!==entry.revision || session!==entry.session || version!==entry.version))close();
+    // The dialog belongs to this panel. A selection or calibration belongs to one connection.
+    if(entry && stage!=='pin') {
+      const linkChanged=online!==previous.online || session!==previous.session;
+      const changed=op.revision!==previous.op.revision || version!==previous.version;
+      if(linkChanged || changed || (stage==='center' && (!ready || tracking==='waiting'))) {
+        if(linkChanged || stage==='center')entry=Symbol();
+        notice=stage==='center' || choice!==current()?'控制连接已更换':'';
+        choice=current();stage='settings';
+      }
+    }
     paint();
   };
 }

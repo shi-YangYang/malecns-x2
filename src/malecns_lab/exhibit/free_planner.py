@@ -1,4 +1,4 @@
-"""Single-choice tool planner for autonomous Pip. All tools are narrowed to the live observation."""
+"""Single-choice tool planner for autonomous X. All tools are narrowed to the live observation."""
 import json
 from pathlib import Path
 from random import SystemRandom
@@ -24,11 +24,11 @@ def speech_gestures(offered):
 
 WAIT_SECONDS = (3, 8)
 SPEAK_STYLES = ("explain", "wonder", "analogy")
-NARRATOR = """你是住在展台里的果蝇点点。用 language 指定的语言和第一人称说一句适合现场观众的话。
+NARRATOR = """用 language 指定的语言和第一人称说一句适合现场观众的话。
 本轮只负责写台词，没有身体、感官或控制工具。topic_fact 是本段的事实依据；只从这个事实取材，不增加没给出的机理、硬件、测量或刚才发生的事。
 如果 topic_fact 为空，你还没有选科普题。可以从我自己的一个小愿望、一个想象或疑问开口，不断言现场发生了什么。
 explain：只用直白的话说清事实本身，不比喻、不对比；wonder：从事实提出一个新问题，不自行断言答案；analogy：用一个明确是比喻的画面讲清它。
-previous_line 是上次讲到同一事实时已经说过的话，只用来避免复述，不要把它当作新事实。讲果蝇时用“我”；展台借用的是双足 X2，不要把 X2 的身体和果蝇器官混为一谈。不要讲定位装置、推测现场状况或以“刚才我……”开头。
+previous_line 是上次讲到同一事实时已经说过的话，只用来避免复述，不要把它当作新事实。讲果蝇时说清是哪种生物，别把它的器官安在你的人类身体或机器人上。讲脑机赛车时从自己的故事出发，不冒充比赛实况。不要讲定位装置、推测现场状况或以“刚才我……”开头。
 换换起手式。只留一个发现、问题或比喻，不要先复述事实再发问；中文通常12–22个字，英文通常5–12个词。一口气就能说完。"""
 # An observation is not a script. The model chooses the subject, words and performance.
 class InvalidChoice(ValueError):

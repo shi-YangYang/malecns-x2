@@ -10,7 +10,8 @@ from malecns_lab.exhibit.contract import MENU
 class AgentMoves(unittest.TestCase):
     def test_direction_words_only_admit_one_bounded_target(self):
         agent=VisitorAgent("/nonexistent/fixture.env");agent.cloud=False
-        for q,wanted in (("请往前走几步","forward"),("后退两步","backward"),("前进1米","forward"),
+        for q,wanted in (("X，请转向右边。","right"),("X, turn left","left"),("艾克斯，请右转","right"),
+                         ("X，让阿城右转",None),("X1右转",None),("X，别右转",None),("请往前走几步","forward"),("后退两步","backward"),("前进1米","forward"),
                          ("turn right 90 degrees","right"),("原地向左转九十度","left"),
                          ("挥挥手","wave"),("前进100米",None),("右转180度",None),
                          ("先后退再左转",None),("如果我让你右转九十度呢",None),("不要前进",None)):
@@ -23,7 +24,7 @@ class AgentMoves(unittest.TestCase):
             answer=agent.reply({"text":"原地向左转 90 度"},{"catalog":MENU},microphone=True)
         self.assertEqual(answer["suggest"],"left")
 
-    def test_turn_forms_use_confirmation_intent_even_with_the_cloud_enabled(self):
+    def test_turn_forms_bind_one_intent_even_with_the_cloud_enabled(self):
         from unittest.mock import patch
         agent=VisitorAgent("/nonexistent/fixture.env");agent.cloud=True
         with patch.object(agent,"_completion",side_effect=AssertionError("turn was sent to planner")):

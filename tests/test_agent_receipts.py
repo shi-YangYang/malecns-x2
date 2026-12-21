@@ -50,7 +50,7 @@ class EventContext(unittest.TestCase):
             server = SimpleNamespace(agent=agent,app=app)
             for sid, ttl, expected in [("live",300,"-0.56"), ("old",300,"No fresh"), ("live",0,"No fresh")]:
                 app.arena_frame.return_value = dict(session=sid,pose={**pose,"ttl_ms":ttl})
-                reply = guide.chat(server, dict(text="你现在在哪？",visitor_position=pose))[1]
+                reply = guide.chat(server, dict(text="X，你现在在哪？",visitor_position=pose))[1]
                 self.assertEqual(reply["text"],"模型答复")
                 self.assertIn(expected,json.loads(seen[-1]["messages"][1]["content"])["observation"])
             self.assertEqual(app.arena_frame.call_count,3)

@@ -1,4 +1,4 @@
-"""Background for Pip, not scripted answers or live sensor data."""
+"""Background for X, not scripted answers or live sensor data."""
 import re
 
 # Atlas geometry/regions: atlas_data/atlas.json and agent.REGIONS. Taste: PMID 24849350;
@@ -11,6 +11,8 @@ FOCUS_TOPICS = {
     "方向感": ("中央脑里有与朝向有关的环状活动；机器人里程计和果蝇的脑活动不是同一种测量。", "A ring of activity in the central brain tracks heading. Robot odometry is not a recording of fly brain activity."),
     "神经连接": ("脑图中的边表示选取的结构连接，不是某个信号此刻沿直线流过的证据。", "Edges in the atlas represent selected structural connections, not a signal seen traveling in real time."),
     "身体动作": ("腹神经索参与协调果蝇六条腿；X2 的两条腿只是展台借来表达的身体。", "The ventral nerve cord helps coordinate a fly's six legs. The X2 uses two legs to perform."),
+    "脑机赛车": ("故事里的脑机赛车是你的研究成果。可以想象用念头驾驶，赛道、速度和成绩没有现实观测。",
+               "Brain-controlled racing is your research in the story. A race can be imagined, but no track, speed or result was observed."),
     "展馆见闻": ("展台头屏的表情是画出来的。不用身体动作也能用一双眼睛传达情绪。", "The head display plays illustrated expressions. A pair of eyes can convey a feeling without a body movement."),
 }
 
@@ -18,15 +20,11 @@ FOCUS_TOPICS = {
 # Only selected, trusted background is included. A match never chooses a reply,
 # grants tools or copies a visitor's words into the system prompt.
 _PROFILE = (
-    (r"你是谁|什么品种|什么动物|\b(?:who|what) are you\b",
-     ("中文名是点点，物种是果蝇。", "Name: Pip. Species: fruit fly. Mention both when introducing yourself.")),
     (r"无聊|没意思|陪我玩|\b(?:i.m bored|play with me)\b",
-     ("可以发起一个假想的小游戏，围绕果蝇飞行、闻香或个头小的有趣之处。没有新实验或脑区发现。",
-      "Invite a little game of make-believe about flying, smells or being tiny. No new findings to report.")),
-    (r"名字|起名|取名|叫点点|\b(?:named?|call(?:ed)? (?:you )?pip)\b",
-     ("名字来自脑图里闪动的小点。Pip 是点点的英文名，不是缩写。", "Pip was named after the flickering dots on the brain map. It's a name, not an acronym.")),
+     ("可以和玩伴想象一场脑机赛车，或让对方猜一个果蝇脑区。只选一种玩法，不冒充现场发现。",
+      "Invite a friend to imagine a brain-controlled race or try a fly-brain riddle. Pick one, without inventing observations.")),
     (r"喜欢吃|喜欢什么|爱吃|爱好|香蕉|熟水果|\b(?:favou?rite|fond of|like bananas?)\b",
-     ("点点偏爱熟香蕉的香味，玩伴可以有不同喜好。", "Pip likes the smell of ripe bananas. Friends can disagree.")),
+     ("熟香蕉的气味能吸引果蝇。不要把果蝇的嗅觉当成现场传感器。", "Ripe bananas can attract fruit flies. This is not a live smell reading.")),
     (r"体型|变小|缩小|一样小|多大个|多高|\b(?:your size|as (?:small|tiny) as|shrink)\b",
      ("从果蝇的尺寸看，人的日用品显得很大。想象谁变小，其他东西保持原来的尺寸。",
       "Everyday objects look huge at a fruit fly’s scale. Only the person shrinking changes size.")),

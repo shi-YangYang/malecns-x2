@@ -302,7 +302,31 @@ body[data-camera-kind=real] #camera{transform:scaleY(-1)}
   }
 }
 #atlas{z-index:1;touch-action:none;cursor:grab}#atlas:active{cursor:grabbing}
-.fly-window{position:absolute;z-index:2;top:clamp(12px,1.4vw,25px);left:clamp(12px,1.4vw,25px);display:grid;justify-items:center;pointer-events:none;width:clamp(100px,10.3vw,180px);margin:0;color:var(--muted)}
+.fly-window{position:absolute;z-index:2;top:clamp(12px,1.4vw,25px);left:clamp(12px,1.4vw,25px);display:grid;justify-items:center;pointer-events:none;width:clamp(100px,10.3vw,180px);margin:0;color:var(--muted);grid-template-columns:minmax(0,1fr)}
+.x-energy{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.4em .5em;
+  width:max(100%,9.4em);justify-self:center;margin-top:.85em;padding:.28em .25em .45em;border-radius:.5em;
+  background:var(--stage-bg);font:650 clamp(13px,1.02vw,19px)/1.2 var(--pico-font-family);
+  color:var(--stage-ink);white-space:nowrap;
+}
+.x-energy span{display:flex;gap:.28em;align-items:center}
+.x-energy svg{width:.78em;height:1em;fill:var(--ice)}
+.x-energy strong{color:var(--ice);font-variant-numeric:tabular-nums}
+.x-energy progress{
+  --fill:linear-gradient(90deg,#52beff,var(--ice));grid-column:1/-1;display:block;
+  width:100%;min-width:0;height:.48em;margin:0;border:0;border-radius:1em;overflow:hidden;
+  appearance:none;background:#344c60;color:var(--ice);
+}
+.x-energy progress::-webkit-progress-bar{background:transparent}
+.x-energy progress::-webkit-progress-value{background:var(--fill);border-radius:1em}
+.x-energy progress::-moz-progress-bar{background:var(--fill);border-radius:1em}
+@media(prefers-reduced-motion:no-preference){
+  .x-energy progress::-webkit-progress-value{transition:width .35s ease-out}
+}
+html[data-wall] .x-energy{font-size:clamp(13px,1.05vw,19px)}
+@media(max-width:1000px),(max-height:600px){
+  .x-energy{font-size:12px;justify-self:start}
+}
 .fly-window figcaption{order:1;margin-top:4px;padding:0!important;color:inherit;font-size:clamp(.74rem,.84vw,.93rem);font-weight:600;line-height:1.4;letter-spacing:.08em}
 .fly-optics{position:relative;width:100%;aspect-ratio:1.3;border:1px solid #527a9d;border-radius:50%;background:radial-gradient(ellipse at 50% 38%,#1b3550,#0d1c30 62%,#08111e 96%);box-shadow:0 0 0 2px #081222,0 0 0 3px #2b4661,inset 0 0 0 3px #152941}
 .fly-optics::before,.fly-optics::after{content:"";position:absolute;pointer-events:none;left:50%;height:4px;border-left:1px solid var(--ion)}.fly-optics::before{top:0}.fly-optics::after{bottom:0}
@@ -641,34 +665,13 @@ body[data-camera-kind=real] .standby-specimen{display:none}
   .welcome-prompts .starter-prompt { padding:.4rem .55rem; font-size:.84rem; gap:.35rem; }
   .prompt-caption { display:none; }
 }
-.agent-suggestion button,.agent-look{margin:0;min-height:44px;border-radius:9px;font:inherit;padding:6px 14px;background:linear-gradient(120deg,#204d86,#14647a);color:#ecfbff;border:1px solid #50a3c4;line-height:1.25}
-.agent-suggestion button:active,.agent-look:active{transform:translateY(1px)}
+.agent-look{margin:0;min-height:44px;border-radius:9px;font:inherit;padding:6px 14px;background:linear-gradient(120deg,#204d86,#14647a);color:#ecfbff;border:1px solid #50a3c4;line-height:1.25}
+.agent-look:active{transform:translateY(1px)}
 .chat-actions .agent-look{max-width:100%;font-size:.92rem;overflow-wrap:anywhere;text-align:start}
-.agent-suggestion{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 8px;border-inline-start:3px solid var(--ion);background:#142a40}
-#suggestionNote{flex:1 1 11em;color:var(--ink);font-size:.93rem}
-#skipSuggestion{color:#bfd3e7;background:transparent;border-color:#57718b}
-#baseActions [data-suggested]>.key-face{outline:2px solid var(--ion);outline-offset:2px}
 @media(max-width:800px) and (orientation:portrait){
   body>main.watch-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) min(44%,340px)}
   .voice-card{border-inline-start:0;border-top:1px solid var(--line)}
 }
-
-/* A real X2 move has one deliberate decision; time running out is never a decision to move. */
-#agentSuggestion:not([open]){display:none}
-#agentSuggestion[open]{display:block;position:fixed;inset:0;margin:auto;min-width:0;min-height:0;width:min(420px,calc(100vw - 32px));height:fit-content;max-height:calc(100dvh - 24px);overflow:auto;backdrop-filter:none;padding:0;border:1px solid #5795b8;border-radius:18px;background:#101e30;color:#effaff;box-shadow:0 22px 80px #020815b3}
-#agentSuggestion::backdrop{background:#05101f68}
-.motion-approval section{padding:clamp(20px,5vw,32px);margin:0}
-.motion-approval .approval-kicker{font-size:.86rem;font-weight:700;color:#7bdde8;letter-spacing:.08em;margin:0 0 .6rem}
-.motion-approval h2{font-size:clamp(1.45rem,4vw,2rem);color:#f1f8ff;margin:0 0 .55rem}
-#suggestionNote{color:#bdcfdf;margin:0 0 1.2rem}
-.approval-time,.approval-buttons{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.approval-time{color:#a9c4d7}.approval-time b{font-variant-numeric:tabular-nums;color:#edfaff;font-size:1.4rem}
-#approvalMeter{display:block;margin:.5rem 0 1.4rem;height:5px;accent-color:#64d8ea;width:100%}
-.approval-buttons button{flex:1;min-height:48px;margin:0;border:1px solid #426079;border-radius:10px;background:#1c3045;color:#edf8ff;font-weight:700}
-.approval-buttons #acceptSuggestion{background:linear-gradient(120deg,#14728d,#245ab1);border-color:#86d8ed;touch-action:none;user-select:none}
-.approval-buttons :focus-visible{outline:3px solid #c2f5ff;outline-offset:3px}
-.approval-buttons #acceptSuggestion:active{transform:translateY(1px)}
-.motion-approval[data-holding] :is(.approval-time,#approvalMeter){visibility:hidden}
 
 /* Shared language switch: stays in the view, not amongst the robot commands. */
 .camera-hud{position:absolute;z-index:4;inset:clamp(9px,1.35vw,23px) clamp(9px,1.35vw,23px) auto;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:8px;pointer-events:none}

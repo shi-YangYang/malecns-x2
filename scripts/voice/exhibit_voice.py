@@ -106,7 +106,7 @@ def main():
             record["cues"] = prepare(engine, out, record["voice"])
         else:
             record["utterances"] = []
-            for idx, t in enumerate(args.text or ["你好，我是点点。", "我的触角闻到了香蕉的甜味，你也闻到了吗？"]):
+            for idx, t in enumerate(args.text or ["你好，我是 X。", "如果光靠想就能开赛车，你敢在弯道上想别的事吗？"]):
                 if not t.strip() or len(t) > 200:
                     raise ValueError("每条测速台词须为 1 到 200 字")
                 row = {"text": t, **render(engine, t, out / f"line-{idx+1}.wav")}

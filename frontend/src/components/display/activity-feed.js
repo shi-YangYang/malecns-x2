@@ -29,8 +29,8 @@ function createTurnView(template, id, question, live, visitor) {
   const spoken = group.querySelector('.chat-verbatim');
   const actions = group.querySelector('.chat-actions');
   ink.append(visible);
-  avatar.setAttribute('aria-label', visitor ? '点点' : '果蝇');
-  author.textContent = visitor ? '果蝇 · 点点' : '动作旁白';
+  avatar.setAttribute('aria-label', visitor ? 'X' : '果蝇');
+  author.textContent = visitor ? '神秘力量 · X' : '动作旁白';
   waitLabel.textContent = visitor ? '思考中' : '等待回应';
 
   return {

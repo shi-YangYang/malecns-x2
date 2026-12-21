@@ -198,7 +198,7 @@ class FreeMode:
         if request is None and self.server.app.state.get("walking_mode")=="open":
             raise Unavailable("开启自主控制前，请先切回标定模式")
         if not (self.server.agent.cloud or self.server.agent.local_model):
-            raise Unavailable("尚未配置点点的语言模型")
+            raise Unavailable("尚未配置 X 的语言模型")
         mic = getattr(self.server,"voice_input",None)
         if self.voice_busy() or mic and mic.command({"op":"status"})["state"] not in ("offline","idle"):
             raise Unavailable("请先结束语音互动")
@@ -217,7 +217,7 @@ class FreeMode:
             if request is not None:
                 self._check_snapshot(request)
             v = ready_view()
-            self.stage.revoke()  # discard unaccepted visitor suggestions
+            self.stage.revoke()
             if request is not None and app.state.get("walking_mode") == "open":
                 app._restore_boundary(notify=False)
             self.changed = True
@@ -310,6 +310,13 @@ class FreeMode:
             else: del menu[QUIZ]
         return menu
 
+    def can_plan(self, view):
+        if not view or self.voice_busy(): return False
+        # Brief settles between actions need no extra turn. Longer waits can use
+        # the same conversation and information tools, never the body tools.
+        return view["idle"] or (view.get("can_narrate", False) and self.busy_since is not None
+                                and self.clock()-self.busy_since >= self.SPEECH_GAP)
+
     def choices(self, view, *, beat_at=None):
         now = self.clock()
         opts = {}
@@ -318,7 +325,7 @@ class FreeMode:
             opts["speak"] = free_planner.SPEAK_STYLES if self.theme else ("wonder",)
         if new_chapter: opts["focus"] = self.pace.topics()
         for tool, field in (("move","moves"),("gesture","gestures"),("expression","faces")):
-            available = view[field]
+            available = view[field] if view["idle"] else None
             if not available or (tool in ("move","gesture") and now < self.body_after): continue
             if tool == "move": opts[tool] = self.pace.directions(available)
             else:
@@ -346,7 +353,7 @@ class FreeMode:
         logging.getLogger(__name__).warning("Autonomous choice rejected: %s",code)
         with self.lock:
             v = self.valid(rev)
-            if not v or self.audience_busy(epoch) or not v["idle"] or self.voice_busy() or self.clock()-started > self.MAX_PLAN_AGE:
+            if self.audience_busy(epoch) or not self.can_plan(v) or self.clock()-started > self.MAX_PLAN_AGE:
                 return None, False
             live = options if from_lookup else self.choices(v)
             repair = {k:live[k] for k in ("expression","speak","share") if k in options and k in live}
@@ -366,7 +373,7 @@ class FreeMode:
         # only this chapter's facts. The private decision snapshot grants it no tools.
         with self.lock:
             v = self.valid(rev)
-            if (not v or self.audience_busy(epoch) or not v["idle"] or self.voice_busy() or self.clock()-started>self.MAX_PLAN_AGE
+            if (self.audience_busy(epoch) or not self.can_plan(v) or self.clock()-started>self.MAX_PLAN_AGE
                     or style not in self.choices(v).get("speak",())): return None
             facts = dict(language=self.language,topic=self.theme,style=style,
                          topic_fact=free_planner.FOCUS_TOPICS[self.theme][int(self.language=="en")] if self.theme else None,
@@ -431,12 +438,16 @@ class FreeMode:
             if self.audience_busy(epoch):
                 if self.phase != "visitor": self.publish("visitor","")
                 return .6
-            if not v["idle"] or self.voice_busy():
-                if self.busy_since is None: self.busy_since = self.clock()
-                if self.clock()-self.busy_since >= 18. and self.phase != "await_idle":
+            if v["idle"]:
+                self.busy_since = None
+            elif self.busy_since is None:
+                self.busy_since = self.clock()
+            if not self.can_plan(v):
+                if self.busy_since is not None and self.clock()-self.busy_since >= 18. and self.phase != "await_idle":
                     self.publish("await_idle","")
                 return .6
-            self.busy_since = None
+            if not v["idle"] and self.clock() < self.speech_after:
+                return .6  # No physical tools; do not ask the model just to wait.
             self.publish("thinking","")
             started = self.clock()
             opts = self.choices(v, beat_at=started)
@@ -504,7 +515,7 @@ class FreeMode:
         with self.lock:
             v = self.valid(rev)
             if self.audience_busy(epoch): return .6
-            if not v or not v["idle"] or self.voice_busy() or self.clock()-started > self.MAX_PLAN_AGE: return 3.
+            if not self.can_plan(v) or self.clock()-started > self.MAX_PLAN_AGE: return 3.
             if not pick:
                 self.pace.waited = True
                 self.publish("waiting","")
@@ -552,7 +563,8 @@ class FreeMode:
                         return .1
                 self.deliver_line(words,item,identity)
                 return .4  # Actual voice/robot busy state, not a blanket post-action sleep.
-            if value not in offered[name]: return 4.
+            # Becoming ready during a read-only turn must not add tools to that turn.
+            if name not in opts or value not in opts[name] or value not in offered[name]: return 4.
             if idle_generation != self.idle_generation or (name in ("move","gesture") and pose_generation != self.pose_generation):
                 return .6  # A recovered pose or idle signal needs a new body decision.
             try:

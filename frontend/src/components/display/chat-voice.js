@@ -26,7 +26,7 @@ export function bindChatVoice(button, request, changed, {context, admitted, ende
     button.disabled=!online || (active()?!capturing():(busy || locked() || state!=='idle'));
     if (capturing()) {
       dialog.dataset.state=state;
-      const help=t(state==='starting'?'等点点应声后再说话':'说完稍停，麦克风会自动关闭');
+      const help=t(state==='starting'?'等 X 应声后再说话':'说完稍停，麦克风会自动关闭');
       const heading=state==='starting'?t('正在唤醒'):label;
       if (title.textContent!==heading) title.textContent=heading;
       if (hint.textContent!==help) hint.textContent=help;

@@ -7,7 +7,7 @@ const phases = {
   visitor:'正在回应观众', await_idle:'等待设备空闲，不会重发上一步',
   venue_forecast:'正在查天气预报', brain_region_quiz:'正在出脑区谜题', compare_cell_types:'正在比较细胞',
   venue_weather:'正在查展馆天气', science_news:'正在找科学新闻', source_unavailable:'暂时查不到，换个话题', stage_changed:'机身状态已变化，正在重新选择',
-  expression:'正在做表情', speak:'点点播报', share:'点点播报', subtitle:'点点字幕', unavailable:'暂时连不上模型，稍后再试',
+  expression:'正在做表情', speak:'X 播报', share:'X 播报', subtitle:'X 字幕', unavailable:'暂时连不上模型，稍后再试',
 };
 
 export function bindOperationMode(client) {
@@ -18,7 +18,7 @@ export function bindOperationMode(client) {
   function render() {
     note.hidden=!locked;
     if(note.hidden)return;
-    const title=t('点点自主中')+' · '+t(phases[current.phase]||'正在观察');
+    const title=t('X 自主中')+' · '+t(phases[current.phase]||'正在观察');
     const detail=['speak','share','subtitle'].includes(current.phase)
       ?current.caption:t(current.caption||'');
     if(phase.textContent!==title) phase.textContent=title;

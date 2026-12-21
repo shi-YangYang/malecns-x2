@@ -55,7 +55,7 @@ def schemas(state, *, read_only=False):
     if not read_only:
         specs.append(("play_expression", "只播放头屏表情，不会移动机身："+str(FACES), "face", {"type":"string","enum":list(FACES)}))
     if actions and not read_only:
-        specs.append(("request_motion", "选择一次已开放的动作。前后走固定短程，左右各约转 90°；不接受自定义距离、角度或速度。确认由展台按来源处理。"+json.dumps(actions,ensure_ascii=False),
+        specs.append(("request_motion", "选择一次已开放的动作。前后走固定短程，左右各约转 90°；不接受自定义距离、角度或速度。只执行本轮明确的单项指令，不执行建议、疑问或假设。"+json.dumps(actions,ensure_ascii=False),
                       "cue", {"type":"string","enum":list(actions)}))
     return [{"type":"function","function":{"name":n,"description":d,"parameters":{"type":"object",
              "properties":{arg:rule} if arg else {},"required":[arg] if arg else [],"additionalProperties":False}}} for n,d,arg,rule in specs] + [read_schema(name) for name in DESCRIPTIONS]

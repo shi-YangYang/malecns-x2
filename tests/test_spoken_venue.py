@@ -74,6 +74,13 @@ class VenueSpeech(unittest.TestCase):
                 end=time.monotonic()+3
                 while rt.dialog.command({'op':'status'})['state']!='idle' and time.monotonic()<end:time.sleep(.02)
                 self.assertTrue(rt.narrator.live)
+                if not real_asr:
+                    self.assertTrue(ros.audio.touch(2))
+                    self.assertFalse(ros.audio.touch(2))
+                    deadline=time.monotonic()+2
+                    while not app.energy.head_touch.called and time.monotonic()<deadline: time.sleep(.02)
+                    app.energy.head_touch.assert_called_once_with()
+                    self.assertIsNone(ros.audio.current_capture())
                 if real_asr:
                     speech=read_wav(Path(os.environ['X2_TEST_SPOKEN_INPUT']))
                 else:

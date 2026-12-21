@@ -224,6 +224,43 @@ class Arbitration(unittest.TestCase):
                 f.close()
         self.assertEqual(self.stage.calls,[])
 
+    def test_long_settle_keeps_discovery_and_speech_without_physical_tools(self):
+        from malecns_backend.native_voice import NativeNarrator
+        voice=self.server.voice=NativeNarrator();voice.connected(True)
+        f=self.free; rev=enable(f)["revision"]
+        self.stage.data.update(idle=False,can_narrate=True)
+        f.planner=Mock(side_effect=[(WEATHER,({}, "wave")),("share","今天深圳有点热。"),
+                                    ("speak","wonder"),("narrate","我想看看那片叶子。")])
+        self.server.agent.world.lookup=Mock(return_value=dict(kind=WEATHER,available=True,time="12:00"))
+        f.turn(rev); f.planner.assert_not_called()
+        self.now+=60; f.turn(rev)
+        self.assertEqual(voice.take_text(),"今天深圳有点热。")
+        self.assertEqual(f.planner.call_args_list[0].args[1]["gesture_labels"],{})
+        voice.receipt(True,True); self.now+=40; f.turn(rev)
+        self.assertEqual(f.planner.call_count,2)
+        voice.receipt(True,False)
+        f.discovery_after=float("inf"); f.turn(rev)
+        self.assertEqual(voice.take_text(),"我想看看那片叶子。")
+        for call in f.planner.call_args_list:
+            self.assertFalse({"move","gesture","expression"} & call.args[2].keys())
+        self.assertEqual((f.mode,f.rev,self.stage.calls),("free",rev,[]))
+
+    def test_ready_mid_narration_cannot_upgrade_readonly_choice(self):
+        f=self.free; rev=enable(f)["revision"];f.discovery_after=float("inf")
+        self.stage.data.update(idle=False,can_narrate=False)
+        f.planner=Mock()
+        f.turn(rev); self.now+=3600; f.turn(rev)
+        f.planner.assert_not_called()
+        self.stage.data["can_narrate"]=True
+        def recover(*args):
+            self.assertNotIn("move",args[-1])
+            self.stage.data["idle"]=True
+            return "move","left"
+        f.planner=recover;f.turn(rev)
+        self.assertEqual(self.stage.calls,[])
+        f.planner=lambda *_:("move","right");f.turn(rev)
+        self.assertEqual(self.stage.calls,[(f.stamp,"move","right")])
+
     def test_wave_receipt_and_real_status_are_independent_across_board_and_host(self):
         with TemporaryDirectory() as td:
             root=Path(td); sid=uuid4().hex; peer=uuid4().hex
@@ -236,9 +273,10 @@ class Arbitration(unittest.TestCase):
             a=LiveExhibit.__new__(LiveExhibit)
             a.cv=Condition(); a.mode="real"; a.closing=Event(); a.proc=Mock(); a.proc.poll.return_value=None
             a.simroot=pc; a.pc2_client=True; a.active=a.change=None; a.rearm_generation=0
-            a.state=dict(session=sid,halted=False,brain="ready",sim="ready",catalog=[])
+            a.state=dict(session=sid,halted=False,brain="ready",sim="ready",catalog=[],walking_mode="bounded",walking_revision=0)
+            a.walk_ticket=None; a.open_grips=set()
             a.arena_frame=lambda _:{"pose":POSE}; a.media=Mock(); a.media.request.return_value=True
-            a._event=Mock(); a._forget_suggestion=Mock()
+            a._event=Mock()
             f=self.free; f._stage=stage=FreeStage(a); f.server.app=a
             def frame(ready,reason=None,gen=4,**extra):
                 (hw/"link.json").write_text(json.dumps(dict(mode="real",session=peer,t=time.monotonic(),
@@ -251,6 +289,7 @@ class Arbitration(unittest.TestCase):
             for active,why in (("wave","等待机器人结束当前动作"),(None,"等待机器人结束当前动作"),(None,"等待机器人持续站稳")):
                 a.active=active; frame(False,why); f.turn(rev)
                 self.assertEqual((f.mode,f.rev,stage.view()["idle"]),("free",rev,False))
+                self.assertEqual(stage.view()["can_narrate"],active is None)
             frame(True,free_body_idle=False); f.turn(rev)
             self.assertEqual(f.mode,"free"); f.planner.assert_not_called()
             frame(True,free_body_idle=True); self.assertTrue(f.valid(rev)["idle"])
@@ -262,9 +301,13 @@ class Arbitration(unittest.TestCase):
             (hw/"link.json").unlink()
             host.step(dict(session=peer,nonce=uuid4().hex,protocol=PROTOCOL,link=b.link()))
             self.assertFalse(f.valid(rev)["owner_observed"])
+            self.assertFalse(stage.view()["can_narrate"])
             frame(False,"等待机器人持续站稳",gen=5); self.assertIsNone(f.valid(rev))
             self.assertEqual((f.mode,f.reason),("manual","owner"))
-            frame(True,gen=5,free_body_idle=True); rev=enable(f)["revision"]
+            self.assertEqual(a.state["walking_mode"],"open")
+            frame(True,gen=5,free_body_idle=True)
+            rev=f.select_profile(dict(profile="autonomous",language="zh",revision=f.rev,session=sid,
+                                      walking_revision=a.state["walking_revision"],confirmed=True))["revision"]
             for reason in ("X2 运控报告 SAFE","未知执行端故障"):
                 frame(False,reason,gen=5); f.turn(rev)
                 self.assertEqual((f.mode,f.rev,stage.view()["idle"]),("free",rev,False))
@@ -276,7 +319,7 @@ class Arbitration(unittest.TestCase):
     def test_face_does_not_require_odometry_but_body_still_does(self):
         stage=FreeStage(Mock(cv=Condition()))
         stamp=self.stage.data["stamp"]
-        stage.app._suggestion_key.return_value=stamp
+        stage.app._agent_origin.return_value=stamp
         stage.view=Mock(return_value={**self.stage.data,"pose":None})
         stage.start(stamp,"expression","blink")
         stage.app._play_agent_face.assert_called_once_with("blink",stamp[0])
@@ -582,7 +625,7 @@ class Arbitration(unittest.TestCase):
         f.planner=Mock(return_value=("focus","味觉"));f.turn(rev)
         f.planner=Mock(side_effect=[("speak","wonder"),("narrate","我的脚也能尝味道。")]);f.turn(rev)
         planner,writer=f.planner.call_args_list;obs=writer.args[1]
-        self.assertNotIn("熟香蕉",str(obs));self.assertIn("足端",obs["topic_fact"])
+        self.assertNotIn("熟香蕉",str(obs));self.assertEqual(obs["topic_fact"],free_planner.FOCUS_TOPICS["味觉"][0])
         self.assertEqual(set(obs),{"topic","topic_fact","style","language","previous_line"})
         self.assertEqual(writer.args[2],{"narrate":None});self.assertEqual(obs["previous_line"],"")
         self.assertEqual(planner.args[1]["last_body_result"],dict(cue="left",phase="cancelled",end="arena_boundary"))
@@ -744,9 +787,9 @@ class Arbitration(unittest.TestCase):
             r=c.getresponse();body=json.loads(r.read());status=r.status;c.close();return status,body
         try:
             with provider([tool("focus",topic="视觉"),tool("speak",style="wonder"),
-                           words("我的复眼喜欢追着亮点看。"),words("我是点点。"),
+                           words("我的复眼喜欢追着亮点看。"),words("我是 X。"),
                            *[words("在自由模式下我不接受指令。") for _ in range(4)],
-                           words("Not in free mode."),words("点点在这里。")]) as (actual.agent,requests):
+                           words("Not in free mode."),words("X 在这里。")]) as (actual.agent,requests):
                 op={"mode":"free","revision":actual.autonomy.rev,"language":"zh","supervised":True}
                 self.assertEqual(post("operation-mode",op,actual.chat_token)[0],403)
                 for invalid in ({},{"pin":"0000"},{"pin":3857},{"pin":"１２１２"}):
@@ -754,7 +797,7 @@ class Arbitration(unittest.TestCase):
                     self.assertEqual((actual.autonomy.mode,actual.autonomy.rev),("manual",op["revision"]))
                 status,ticket=post("operation-mode",{**op,"pin":"3857"});self.assertEqual(status,200)
                 for p in ("cue","press","renew","face","connect","resume","agent/connect","agent/chat","agent/reset",
-                          "agent/voice","agent/accept","agent/dismiss","projection"):
+                          "agent/voice","projection"):
                     token=actual.chat_token if p.startswith("agent/") or p=="projection" else actual.token
                     self.assertEqual(post(p,{"op":"start"},token,op["revision"])[0],409,p)
                 until=time.monotonic()+5.
@@ -767,12 +810,12 @@ class Arbitration(unittest.TestCase):
                     self.assertEqual(status,200,answer)
                     self.assertFalse({"suggest","face"} & answer.keys())
                     return answer["text"]
-                self.assertIn("点点",ask("你是谁"))
+                self.assertIn("我是 X",ask("你是谁"))
                 for q in ("前进","请向右转","挥手","播放星星眼"):
                     self.assertIn("自由模式",ask(q,read_only=False))
                 self.assertIn("free mode",ask("turn left","en"))
-                for p in ("press","cue","face","agent/accept"):
-                    self.assertEqual(post(p,{},actual.chat_token if p.startswith("agent/") else actual.token,rev)[0],409)
+                for p in ("press","cue","face"):
+                    self.assertEqual(post(p,{},actual.token,rev)[0],409)
                 self.assertNotIn("owner",ticket)
                 self.assertFalse(self.stage.calls)
                 reclaim={"mode":"manual","revision":ticket["revision"]}
@@ -783,7 +826,7 @@ class Arbitration(unittest.TestCase):
                 self.assertEqual((status,back["mode"]),(200,"manual"))
                 self.assertEqual(post("agent/chat",{"text":"你是谁"},actual.chat_token,op["revision"])[0],409)
                 status,reply=post("agent/chat",{"text":"你是谁"},actual.chat_token,back["revision"])
-                self.assertEqual(status,200);self.assertIn("点点",reply["text"])
+                self.assertEqual(status,200);self.assertIn("X 在这里",reply["text"])
         finally:actual.shutdown();actual.server_close()
 
 
@@ -805,7 +848,7 @@ class Receivers(unittest.TestCase):
             self.assertEqual(cur["phase"],phase);self.assertFalse(cur["result"]["stopped"])
             self.assertEqual(cur["result"]["end"],end);self.assertIn(expected,cur["result"]["message"])
         a=Obj(cv=Condition(),active="own",free_round="own",state={"current":{"id":"own"}},
-              grip=None,stop_flag=Event(),case=None,_forget_suggestion=Mock())
+              grip=None,stop_flag=Event(),case=None)
         FreeStage(a).revoke("manual")
         self.assertTrue(a.stop_flag.is_set());self.assertEqual(a.state["current"]["operation_exit"],"manual")
     def test_free_release_needs_signed_odometry_but_manual_is_still_a_release(self):

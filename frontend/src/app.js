@@ -6,11 +6,10 @@ import { mountLocale } from './shared/locale.js';
 import { $, show, text } from './shared/dom.js';
 import { createExhibitClient } from './api/exhibit-client.js';
 import { watchExhibitEvents } from './api/exhibit-events.js';
-import { setupCockpit, actionNotice, panelLocks } from './components/control/cockpit.js';
+import { setupCockpit, actionNotice } from './components/control/cockpit.js';
 import { useSpeechLanguage } from './hooks/use-speech-language.js';
 import { usePanelConnection } from './hooks/use-panel-connection.js';
 import { bindDrivePad } from './components/control/drive-pad.js';
-import { bindConfirmation } from './components/control/agent-confirm.js';
 import { bindPresetActions, createActionMenu } from './components/control/action-menu.js';
 import { bindAgentChat } from './components/display/agent-chat.js';
 import { createActivityFeed } from './components/display/activity-feed.js';
@@ -53,8 +52,8 @@ let state,
   submission = null,
   atlas = null,
   source = null;
-const cockpit = setupCockpit(postPanelInput,render);
-// Direct entry on the touch display also needs a link to offer confirmations.
+const cockpit = setupCockpit(postPanelInput);
+// Direct entry on the touch display also needs a link for explicit chat commands.
 // The passive wall never starts or retries a robot connection.
 const linkRoute = $('baseActions') ? 'connect' : !wall && $('agentForm') ? 'agent/connect' : null;
 const connector = linkRoute && usePanelConnection(
@@ -82,20 +81,6 @@ function cueLabel(cue) {
 function busy() {
   return inFlight.has(state?.current?.phase);
 }
-function inputLocks() {
-  const cur=state.current, remote=busy(), pending=submission;
-  const isDrive=k=>kind[k]==='基础动作'||isArc(k);
-  if ((remote && kind[cur.cue] === '原厂舞蹈') || (pending && kind[pending.cue] === '原厂舞蹈'))
-    return {drive:true, preset:true, face:true};
-  return panelLocks({
-    localHeld:!!padOwner?.down,
-    localReleased:!!padOwner&&!padOwner.down&&padOwner.id===cur?.id,
-    remoteDrive:remote&&isDrive(cur.cue),
-    normalRelease:cur?.phase==='stopping'&&cur.stop_reason==='release',
-    preset:(remote&&!isDrive(cur.cue))||!!(pending&&!isDrive(pending.cue)),
-    face:!!(state.face_busy||cockpit?.pending),
-  });
-}
 function myDirection() {
   const c = state?.current,
     p = padOwner;
@@ -113,7 +98,7 @@ function myDirection() {
       (!busy() && p.admitting))
   );
 }
-// Temporary interlocks keep the keycap and keyboard focus in place. An offline key is natively disabled.
+// Only conflicting directions share a physical stick. Playback is not an input lock.
 function setKeyLock(b, unavailable, locked) {
   if (b.disabled !== unavailable) b.disabled = unavailable;
   const temporary = !unavailable && locked;
@@ -165,10 +150,14 @@ const driveTransport = {
   },
   renewMs: 150,
 };
-const approval = !wall ? bindConfirmation({
-  post,
-  onError: (e) => message.error(e.message, { key: 'action' }),
-}) : null;
+function showEnergy(value) {
+  const bar = $('xEnergy');
+  if (!bar || !Number.isInteger(value) || value < 0 || value > 100) return;
+  bar.value = value;
+  text('xEnergyValue', value + '%');
+  show('xEnergyMeter', true);
+}
+
 // The service keeps the last result for its journal. A fresh visitor only joins
 // a live round; a spectator who saw that round can keep reading its outcome.
 function adoptSnapshot(s) {
@@ -182,6 +171,7 @@ function adoptSnapshot(s) {
     seenRequest = null;
   }
   state = s;
+  showEnergy(s.energy);
   if (!wall) {
     if (s.current) beginTurn(s.current.id, s.current.cue);
     for (const part of s.messages || []) appendNarration(part.request_id, part, true);
@@ -194,27 +184,23 @@ function render() {
   if(syncSpeechLanguage)syncSpeechLanguage(connected,state.session);
   const controlsLocked=syncOperation(state.operation, connected, state.session, !!state.session && state.target_status==='ready' && !state.halted, state.walking_mode, state.walking_revision, state.arena_tracking);
   menu.sync(state);
-  const cur = state.current,
-    ready = state.target_status === 'ready' && state.brain === 'ready',
-    pending = busy();
+  const cur = state.current;
+  const ready = state.target_status === 'ready' && state.brain === 'ready';
   const active = connected && !state.halted && interruptible.has(cur?.phase);
   if (submission && submission.session !== state.session) submission = null;
-  const unavailable = controlsLocked || !connected || !ready || state.halted,
-    faceLocked = state.face_busy || cockpit?.pending,
-    locked = !!submission || pending || faceLocked;
+  // A map snapshot, player state or outstanding receipt may describe the
+  // previous input. Let the current owner submit a fresh request on this link.
+  const linked = !!state.session && (ready || (state.mode === 'real' && state.wireless_connected === true));
+  const unavailable = controlsLocked || !connected || !linked || state.halted;
   if (padOwner && (unavailable || padOwner.session !== state.session)) {
     padOwner = null;
     drivePad?.end(); // Do not let a held finger renew into a different control session.
   }
-  const steering = myDirection(), locks=inputLocks();
+  const steering = myDirection();
   const nextCue = steering && cur && padOwner.down && padOwner.previous?.id === cur.id ? padOwner.cue : null;
   for (const b of document.querySelectorAll('[data-cue]')) {
-    const presetLocked = state.mode === 'real' && b.closest('#presetActions') && !state.real_presets_ready;
-    const danceLocked = b.hasAttribute('data-dance') &&
-      (state.walking_mode !== 'open' || !state.available_dances?.includes(b.dataset.cue));
     const drive=b.closest('#baseActions');
-    // "waiting" is a map snapshot, not a denied press. The executor reads the current pose.
-    setKeyLock(b, unavailable || danceLocked || (state.arena_tracking === "uncalibrated" && state.walking_mode !== "open") || !!presetLocked, drive ? (drivePad?.conflicts(b.dataset.cue) || (locks.drive && !steering)) : locks.preset);
+    setKeyLock(b, unavailable, drive && drivePad?.conflicts(b.dataset.cue));
     const selected=nextCue ?? (active ? cur.cue : null);
     b.classList.toggle('chosen', selected === b.dataset.cue ||
       (drive && isArc(selected) && selected.split('_').includes(b.dataset.cue)));
@@ -222,10 +208,9 @@ function render() {
   syncPresets?.(state.session);
   document.body.dataset.requestId = cur?.id ?? '';
   document.body.dataset.phase = cur?.phase ?? 'idle';
-  cockpit?.sync(state, connected, locks.face||controlsLocked);
+  cockpit?.sync(state, connected, controlsLocked);
   connector?.sync(ready);
   agentChat?.sync(connected, controlsLocked);
-  approval?.sync(state, !unavailable && !locked);
 }
 function apply(ev) {
   if (ev.instance !== state.instance) {
@@ -240,7 +225,7 @@ function apply(ev) {
     cockpit?.agentPreview(d);
     return;
   }
-  if (ev.kind === 'system' || ev.kind === 'suggestion') Object.assign(state, d);
+  if (ev.kind === 'system') Object.assign(state, d);
   else if (ev.kind === 'stimulus') {
     if (rid === submission?.id) submission = null;
     seenRequest = rid;
@@ -287,7 +272,7 @@ function apply(ev) {
   render();
 }
 const canPress = (b) =>
-  !!b && !b.disabled && !b.hidden && !b.hasAttribute('aria-disabled') && connected && !inputLocks().preset;
+  !!b && !b.disabled && !b.hidden && !b.hasAttribute('aria-disabled') && connected;
 async function beginRound(route, payload) {
   const req = { id: payload.id, cue: payload.cue, session: state.session, from: state.seq, accepted: false };
   submission = req;
@@ -311,8 +296,7 @@ const drivePad = bindDrivePad($('baseActions'), {
     !b.disabled &&
     !b.hidden &&
     !b.hasAttribute('aria-disabled') &&
-    connected &&
-    (!inputLocks().drive || myDirection()),
+    connected,
   press: async ({ cue, id, grip }) => {
     const last = padOwner,
       prior = last?.request ? last : last?.waitingOn;
@@ -386,6 +370,7 @@ async function main() {
       firstUpdate(true);
     },
     event: apply,
+    energy: showEnergy,
     disconnected() {
       connected = false;
       reportLinkLoss();

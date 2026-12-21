@@ -1,4 +1,4 @@
-"""Visitor chat and one-use suggestions. HTTP chat can only offer robot effects; microphone admission is out of band."""
+"""Text and microphone commands share one one-shot dispatch path."""
 from contextlib import nullcontext
 import re
 
@@ -153,20 +153,16 @@ def _perform_intent(app, state, body, answer, emit, spoken):
     target = face or cue
     def outcome(status, **facts):
         return {"action":target,"label":command_label(target,lang),"status":status,**facts}
-    pending=outcome("awaiting_visitor_confirmation",expires_in_seconds=60,dispatched=False)
     try:
-        app.claim_agent_turn(body.get("turn"), state["seq"])
-        if spoken is None:
-            app.offer_suggestion(target, state["seq"])
-            return pending, None
+        # A tool selection is not authority. Match just this utterance, never
+        # prior turns, model prose, a recommendation, or a restored transcript.
         q = normal(body["text"]).strip(" .!?。！？")
         intent = local_call(q, requested_action(q), None)
         expected = ("play_expression", {"face":face}) if face else ("request_motion", {"cue":cue})
-        if intent != expected or re.search(r"推荐|建议|\b(?:suggest|recommend)\b", q):
+        if intent != expected or re.search(r"推荐|建议|吗$|\b(?:suggest|recommend)\b", q):
             return outcome("not_an_explicit_order",dispatched=False), None
-        result = app.execute_spoken(target, spoken, state["seq"])
-        if result["status"] == "confirmation_required":
-            return pending, None
+        app.claim_agent_turn(body.get("turn"), state["seq"])
+        result = app.execute_agent(target, state["seq"], spoken=spoken)
         if face:
             return outcome(result["status"],speech_accepted=result.get("speech_accepted")),face
         return outcome("request_accepted",completion_confirmed=False),None
@@ -175,18 +171,3 @@ def _perform_intent(app, state, body, answer, emit, spoken):
         return outcome("not_confirmed", target_status=current.get("target_status"),
                        busy=bool(current.get("face_busy") or (current.get("current") or {}).get("phase") in
                                  {"stimulus","decoded","sent","measured","stopping"}),retry=False),None
-
-
-def accept(server, body):
-    if set(body) != {"id", "session"}:
-        raise ValueError("无效的确认请求")
-    result = server.app.accept_suggestion(body.get("id"), body.get("session"))
-    if result.get("status")=="preview" and (voice := getattr(server, "voice", None)):
-        preview_cue(voice,voice.begin(),result["face"],server.app.speech_language)
-    return 200, result
-
-
-def dismiss(server, body):
-    if set(body) != {"id"}:
-        raise ValueError("无效的取消请求")
-    return 200, {"dismissed": server.app.dismiss_suggestion(body.get("id"))}

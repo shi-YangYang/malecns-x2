@@ -1,6 +1,5 @@
 // Runs in a real browser with the production markup, composer, feed and stream decoder.
 // Manually settled replies let each check choose the exact order of input and network events.
-import {bindConfirmation} from '/static/components/control/agent-confirm.js';
 import {bindAgentChat} from '/static/components/display/agent-chat.js';
 import {createActivityFeed} from '/static/components/display/activity-feed.js';
 import {consumeAgentStream} from '/static/api/agent-stream.js';
@@ -304,25 +303,8 @@ await scenario('fast spoken turn is restored into the same chat without a second
 },history:async()=>({present:true,active:null,items:handle?[speechRow()]:[],newer:false,older:false}),
 follow:async()=>{attached++;throw Error('completed turn should not restart');}});
 
-await scenario('touch display confirms in-place, never on render, expiry or an old press',async ()=>{
-  const modal=document.getElementById('agentSuggestion'), yes=document.getElementById('acceptSuggestion'), posts=[];
-  const state={session:'s',catalog:[{key:'right',label:'右转'}],suggestion:{id:'t',cue:'right',expires:Date.now()/1000+60}};
-  const view=bindConfirmation({post:async(route,body)=>posts.push([route,body]),onError:()=>{}});
-  view.sync(state,true);
-  check(modal.open && modal.textContent.includes('右转') && !posts.length,'missing local modal or auto accepted');
-  const r=modal.getBoundingClientRect();check(r.width<=420 && r.height<innerHeight,'dialog expanded to viewport');
-  yes.click();check(!posts.length,'render or synthetic click confirmed');
-  yes.dispatchEvent(new PointerEvent('pointerdown'));
-  state.suggestion={...state.suggestion,id:'replacement'};view.sync(state,true);yes.click();
-  check(!posts.length,'replaced ticket accepted by old press');
-  document.getElementById('skipSuggestion').click();
-  check(!modal.open && posts.length===1 && posts[0][0]==='agent/dismiss','cancel sent motion');
-  state.suggestion={...state.suggestion,id:'expired',expires:Date.now()/1000-1};
-  view.sync(state,true);check(!modal.open && posts.length===1,'expired offer started');
-  state.suggestion={id:'live',cue:'right',expires:Date.now()/1000+60};view.sync(state,true);
-  yes.dispatchEvent(new PointerEvent('pointerdown'));yes.click();yes.click();
-  check(!modal.open && posts.length===2 && posts[1][0]==='agent/accept' && posts[1][1].id==='live',
-        'explicit confirmation must submit its ticket exactly once');
+await scenario('display has no second action prompt',async ()=>{
+  check(!document.querySelector('#agentSuggestion, #acceptSuggestion, #approvalMeter'),'unexpected action confirmation');
 });
 
 const result = document.createElement('script');

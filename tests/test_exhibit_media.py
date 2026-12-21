@@ -201,7 +201,7 @@ class MediaTests(unittest.TestCase):
             sid=uuid.uuid4().hex
             media=Mock()
             app=media_app(sid,media,d)
-            app.pc2_client=True; app.active=None; app._event=Mock(); app._forget_suggestion=Mock()
+            app.pc2_client=True; app.active=None; app._event=Mock()
             app.state["halted"]=True
             with app.cv:
                 app._sim_status("ready",wireless_connected=True)

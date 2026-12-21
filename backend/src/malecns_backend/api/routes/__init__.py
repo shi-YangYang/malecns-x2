@@ -43,6 +43,4 @@ COMMANDS = {
     "/api/agent/history": Command(guide.history, display_token=True),
     "/api/agent/follow": Command(guide.follow, display_token=True),
     "/api/agent/reset": Command(guide.reset_context, display_token=True),
-    "/api/agent/accept": Command(guide.accept, display_token=True),
-    "/api/agent/dismiss": Command(guide.dismiss, display_token=True),
 }

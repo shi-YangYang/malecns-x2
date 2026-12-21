@@ -19,7 +19,7 @@ def _submit(server, body, *, held):
     if not isinstance(cue, str) or (cue in DIRECTIONS) != held:
         raise ValueError("方向键需要按住")
     if "suggestion" in body:
-        raise ValueError("请在当前控制屏确认建议")
+        raise ValueError("不支持旧版确认请求")
     fresh = server.app.submit_from_panel(
         body.get("session"), cue, rid, grip=grip, previous=body.get("previous"),
         **({"walk_ticket":body["walk_ticket"]} if held and "walk_ticket" in body else {}),
@@ -64,7 +64,7 @@ def connect(server, body):
 
 
 def display_connect(server, body):
-    """Open only the shared production link. Display credentials cannot submit or accept a move."""
+    """Open only the shared production link. Display credentials cannot submit a panel command."""
     if body or (server.app.environment, server.app.mode) != ("production", "real"):
         raise ValueError("仅限展台连接，不接受动作参数")
     link = server.app.ensure_target()

@@ -41,8 +41,9 @@ class Exhibit:
         if seq != 1 or len(turn) != 32:
             raise ValueError("invalid test turn")
 
-    def offer_suggestion(self, cue, seq):
-        self.effects.append(["offer", cue])
+    def execute_agent(self, cue, seq, *, spoken=None):
+        self.effects.append(["request", cue])
+        return {"status":"requested"}
 
 
 class CountedAgent(VisitorAgent):

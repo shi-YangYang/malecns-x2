@@ -26,7 +26,7 @@ def serve(options, root):
             launcher = root / "scripts/real_x2.py"
         app = LiveExhibit(
             options.reference.resolve(), options.sim_prefix.resolve(), launcher, output, options.idle_seconds,
-            mode=options.mode, ros_python=options.ros_python, environment=options.environment,
+            energy=server.energy, mode=options.mode, ros_python=options.ros_python, environment=options.environment,
             auto_start=options.environment != "production", pc2_client=options.pc2_client,
         )
         server.app = app

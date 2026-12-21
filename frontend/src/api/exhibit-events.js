@@ -1,7 +1,7 @@
 // A TCP connection is not a readiness signal. Each new stream starts with a
 // current snapshot; only contiguous events from that stream may update it.
 const QUIET_MS = 24000; // Three of the server's eight-second idle heartbeats.
-export function watchExhibitEvents(open, {snapshot, event, disconnected},
+export function watchExhibitEvents(open, {snapshot, event, disconnected, energy},
   {now=()=>performance.now(), later=setTimeout, cancel=clearTimeout}={}) {
   let wire=null, timer, closed=false, failures=0;
   function retry(owner) {
@@ -34,6 +34,7 @@ export function watchExhibitEvents(open, {snapshot, event, disconnected},
         snapshot(s);
       } else if (instance && row?.kind==='heartbeat') {
         last=now();
+        if (row.energy !== undefined) energy?.(row.energy);
       } else if (!instance || row?.instance!==instance || !Number.isSafeInteger(row.seq) || row.seq>seq+1) {
         retry(owner);
       } else if (row.seq===seq+1) {

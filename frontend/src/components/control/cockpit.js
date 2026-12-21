@@ -7,12 +7,6 @@ import {message} from '../shared/message.js';
 
 export { usePanelConnection as panelConnection } from '../../hooks/use-panel-connection.js';
 
-// A normal UP ends the input lock, not necessarily the robot's motion.
-export function panelLocks({localHeld,localReleased,remoteDrive,normalRelease,preset,face}) {
-  const held=!!(localHeld || (remoteDrive && !normalRelease && !localReleased));
-  return {drive:held, preset:!!(held || preset || face), face:!!(held || preset)};
-}
-
 export function actionNotice(mode, d) {
   const reason = d?.message;
   if (d?.end === 'dance_accepted' || d?.end === 'dance_played') return reason;
@@ -61,13 +55,13 @@ function connectionBadge(s, online) {
 
 // Media never submits an action or renews a direction key.
 const $=id=>document.getElementById(id);
-export function setupCockpit(post,onBusyChange){
+export function setupCockpit(post){
   if(!$('camera'))return null;
   const arenaMap=setupArenaMap($('arenaMap'));
-  let state,online=false,instance,session,tab='gestures',faceEpoch=0,faceBusy=false;
+  let state,online=false,instance,session,tab='gestures',faceEpoch=0;
   let revealFace=()=>{};
   const faceClipMs=3000;
-  let previewEpoch=0, motionBusy=false, clipTimer, previewTimer;
+  let previewEpoch=0, manualLocked=false, previewTimer;
   const camera = mountCameraView();
   const video=$('previewFilm'), preview=$('facePreview');
   const text=(el,value)=>{if(el.textContent!==t(value))el.textContent=value;};
@@ -87,7 +81,7 @@ export function setupCockpit(post,onBusyChange){
   }
   $('gestureTab').onclick=()=>pick('gestures');$('faceTab').onclick=()=>pick('faces');
   function faceLocked(){
-    return !online || motionBusy || faceBusy || state.face_busy || state.halted ||
+    return !online || manualLocked || state.halted ||
       (state.mode==='real' && (!state.session || !['ready','waiting'].includes(state.target_status) || state.wireless_connected===false));
   }
   function syncKeys(){
@@ -126,35 +120,29 @@ export function setupCockpit(post,onBusyChange){
     if (faceLocked()) return;
     const ticket = ++faceEpoch;
     const real = state.mode === 'real';
-    faceBusy = true; syncKeys(); onBusyChange();
-    let playing=false;
     try {
       const reply = await post('face', {face:item.key, language:getLocale(), session:state.session, ...(!real && {preview_only:true})});
       if (ticket !== faceEpoch) return;
       if (reply?.status !== (real?'accepted':'preview')) throw new FaceRequestError();
-      playing=true;
-      clipTimer=setTimeout(()=>{if(ticket===faceEpoch){faceBusy=false;syncKeys();onBusyChange();}},faceClipMs);
       if(tab==='faces')playPreview(item);
       if (real && reply.speech_accepted===false) message.info('表情已接收，语音未确认。',{key:'face'});
       else if (real) message.success('头屏已接收「' + item.label + '」。', {key:'face'});
     } catch (error) {
       if (ticket === faceEpoch) message.error(error instanceof FaceRequestError ? error.message :
         '表情状态未知，请先看一下机器人头屏。', {key:'face'});
-    } finally {
-      if (!playing && ticket === faceEpoch) { faceBusy = false; syncKeys(); onBusyChange(); }
     }
   }
   function mount(){
     revealFace=mountFaceShelf(state.faces||[],choose);
     pick('gestures');
   }
-  function sync(s,connected,bodyBusy=motionBusy){
+  function sync(s,connected,locked=manualLocked){
     arenaMap.sync(s,connected);
-    motionBusy=bodyBusy;
+    manualLocked=locked;
     const newSession=instance!==s.instance||session!==s.session;
     const changed=newSession||(!connected&&online);
     state=s;online=connected;
-    if(changed){clearTimeout(clipTimer);++faceEpoch;faceBusy=false;message.dismiss('face');}
+    if(changed){++faceEpoch;message.dismiss('face');}
     if(newSession&&!preview.hidden)closePreview();
     const badge=$('readiness'), [tone, caption, detail]=connectionBadge(s, connected);
     if(badge.dataset.state!==tone)badge.dataset.state=tone;
@@ -166,5 +154,5 @@ export function setupCockpit(post,onBusyChange){
   }
   const visibility=()=>{if(state)sync(state,online);};
   document.addEventListener('visibilitychange',visibility);
-  return {sync,agentPreview,get pending(){return faceBusy;},destroy(){arenaMap.destroy();clearTimeout(clipTimer);camera.destroy();++faceEpoch;if(!preview.hidden)closePreview();document.removeEventListener('visibilitychange',visibility);}};
+  return {sync,agentPreview,destroy(){arenaMap.destroy();camera.destroy();++faceEpoch;if(!preview.hidden)closePreview();document.removeEventListener('visibilitychange',visibility);}};
 }

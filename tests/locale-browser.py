@@ -31,7 +31,7 @@ def check():
     app = Screens()
     server = Server(0,app,agent_env="/nonexistent/locale-fixture.env")
     server.agent.cloud = True
-    server.agent._completion=lambda ctx,**_: "Pip fixture reply" if ctx["language"]=="en" else "点点测试答复"
+    server.agent._completion=lambda ctx,**_: "X fixture reply" if ctx["language"]=="en" else "X 测试答复"
     thread = Thread(target=server.serve_forever,daemon=True); thread.start()
     try:
         with base["browser"]() as (cdp, js, reload):
@@ -44,21 +44,24 @@ def check():
             until(lambda:js("panel.document?.querySelectorAll('.base-choice').length===4"),"control not ready")
             js(toggle+".click()")
             until(lambda:js("panel.document.documentElement.lang==='en' && panel.document.querySelector('#forward').innerText==='Forward'"),"screens did not sync")
-            assert js("voiceTitle.textContent==='Pip’s thoughts' && agentPrompt.placeholder==='Tap to type your question…'")
+            assert js("voiceTitle.textContent==='X’s thoughts' && agentPrompt.placeholder==='Tap to type your question…'")
             # A literal matching a UI label must never be translated as visitor input.
             def ask(question,lang,fragment):
                 js(f"agentPrompt.value='{question}';agentPrompt.dispatchEvent(new Event('input'));agentForm.requestSubmit()")
                 until(lambda:js(f"chat.lastElementChild?.querySelector('.chat-verbatim')?.textContent.includes('{fragment}')"),"wrong reply: "+question)
                 assert js(f"chat.lastElementChild.querySelector('[data-role=user] .chat-message').textContent==='{question}' && chat.lastElementChild.querySelector('.chat-ink').lang==='{lang}'")
             until(lambda:app.speech_language=="en","English speech preference not delivered")
-            ask("你是谁","en","Pip")
+            assert js("chatWelcome.querySelector('h3').textContent==='Chat with X' && agentVoice.getAttribute('aria-label')==='Talk to X'")
+            ask("你是谁","en","X fixture reply")
+            until(lambda:js("chat.querySelector('.guide-by').textContent==='Mysterious force · X'"),"English role label")
             js("panel.document.querySelector('[data-locale-toggle]').click()")
             until(lambda:js("document.documentElement.lang==='zh-CN' && voiceTitle.textContent==='思考过程'"),"reverse sync")
             until(lambda:app.speech_language=="zh","Chinese speech preference not restored")
-            ask("Who are you?","zh-CN","点点")
+            ask("Who are you?","zh-CN","X 测试答复")
+            assert js("chat.lastElementChild.querySelector('.guide-by').textContent==='神秘力量 · X'")
             js("panel.close();"+toggle+".click()");reload()
             until(lambda:js("chat.children.length===2 && document.documentElement.lang==='en' && document.querySelectorAll('.atlas-pin').length===4"),"reload lost language or history")
-            assert js("chat.firstElementChild.innerText.includes('你是谁') && chat.lastElementChild.innerText.includes('点点')")
+            assert js("chat.firstElementChild.innerText.includes('你是谁') && chat.lastElementChild.innerText.includes('X 测试答复')")
             print("PASS two-screen sync, both cross-language replies, unchanged chat history and reload")
             sizes=[(1440,900),(1024,768),(390,844)]
             def visit(page):

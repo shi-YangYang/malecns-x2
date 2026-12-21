@@ -13,6 +13,11 @@
       <canvas id="atlas" tabindex="0" aria-label="果蝇中枢总览，拖动或用方向键旋转，加减键缩放，双击或 Home 键复位"></canvas>
       <figure class="fly-window" aria-label="方位参照">
         <div class="fly-optics"><canvas id="flyPose" role="img" aria-label="与中枢总览同向旋转的三维果蝇"></canvas></div>
+        <div class="x-energy" id="xEnergyMeter" hidden>
+          <span id="xEnergyLabel"><svg aria-hidden="true" viewBox="0 0 16 20"><path d="M9 1 1 11h6l-1 8 9-11H9Z"/></svg>X 能量</span>
+          <strong id="xEnergyValue" aria-hidden="true"></strong>
+          <progress id="xEnergy" aria-labelledby="xEnergyLabel" max="100"></progress>
+        </div>
       </figure>
       <div id="regionPins" class="atlas-pins" aria-label="探索中枢区域"></div>
       <div class="brain-tools">
@@ -53,7 +58,7 @@
       <div id="chatWelcome" class="chat-empty">
         <div class="welcome-intro">
           <span class="pip-avatar welcome-avatar" aria-hidden="true"><svg viewBox="0 0 98 82"><use href="#pip-fly"/></svg></span>
-          <h3>和点点聊天</h3>
+          <h3>和 X 聊天</h3>
         </div>
         <div class="welcome-prompts" role="group" aria-label="试试这样问">
           <span class="prompt-caption" aria-hidden="true">试试这样问</span>
@@ -61,11 +66,11 @@
           <button type="button" class="starter-prompt" disabled hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use></use></svg><span></span></button>
         </div>
       </div>
-      <div id="chat" role="log" aria-label="你和小果蝇点点的对话" aria-live="polite" aria-relevant="additions" aria-atomic="false"></div>
+      <div id="chat" role="log" aria-label="你和 X 的对话" aria-live="polite" aria-relevant="additions" aria-atomic="false"></div>
     </div>
-    <form id="agentForm" class="agent-form" aria-label="和点点聊天">
+    <form id="agentForm" class="agent-form" aria-label="和 X 聊天">
       <div class="agent-composer">
-        <textarea id="agentPrompt" inputmode="text" virtualkeyboardpolicy="auto" aria-label="向点点提问" rows="2" autocomplete="off" enterkeyhint="send" placeholder="点这里，输入你的问题…" disabled></textarea>
+        <textarea id="agentPrompt" inputmode="text" virtualkeyboardpolicy="auto" aria-label="向 X 提问" rows="2" autocomplete="off" enterkeyhint="send" placeholder="点这里，输入你的问题…" disabled></textarea>
         <button id="agentVoice" aria-haspopup="dialog" aria-controls="voiceCapture" class="composer-voice" type="button" aria-label="语音提问" aria-pressed="false" hidden disabled>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3m-3 0h6"/></svg>
           <span aria-live="polite">语音提问</span>
@@ -132,9 +137,9 @@
       <span class="visitor-avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.3"/><path d="M5.5 20v-1.8A4.2 4.2 0 0 1 9.7 14h4.6a4.2 4.2 0 0 1 4.2 4.2V20"/></svg></span>
     </div>
     <div class="chat-entry" data-role="assistant">
-      <span class="pip-avatar" role="img" aria-label="点点"><svg viewBox="0 0 98 82" aria-hidden="true"><use href="#pip-fly"/></svg></span>
+      <span class="pip-avatar" role="img" aria-label="X"><svg viewBox="0 0 98 82" aria-hidden="true"><use href="#pip-fly"/></svg></span>
       <div class="reply-column">
-        <span class="chat-by guide-by">果蝇 · 点点</span>
+        <span class="chat-by guide-by">神秘力量 · X</span>
         <p class="chat-message" dir="auto"><span class="chat-pending"><span class="waiting-label"></span>…</span><span class="chat-ink" aria-hidden="true" hidden></span><span class="chat-verbatim"></span></p>
         <div class="chat-actions"></div>
       </div>
@@ -145,7 +150,7 @@
   <div class="voice-capture-content">
     <div class="voice-capture-mic" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5.5 10v1a6.5 6.5 0 0 0 13 0v-1M12 17.5V22m-3.5 0h7"/></svg></div>
     <h2 id="voiceCaptureTitle" aria-live="polite">正在唤醒</h2>
-    <p id="voiceCaptureHint">等点点应声后再说话</p>
+    <p id="voiceCaptureHint">等 X 应声后再说话</p>
     <button id="voiceCaptureCancel" type="button" autofocus>取消收音</button>
   </div>
 </dialog>
@@ -165,15 +170,5 @@
   <div id="guideText"></div>
 </dialog>
 <dialog id="credits" aria-labelledby="creditsTitle"><article><header><strong id="creditsTitle">关于作品</strong><button id="closeCredits" type="button" aria-label="关闭">×</button></header><div id="creditText"></div></article></dialog>
-<dialog id="agentSuggestion" class="motion-approval" aria-labelledby="suggestionTitle" aria-describedby="suggestionNote">
-  <section>
-    <p class="approval-kicker">点点请求</p>
-    <h2 id="suggestionTitle">执行这个动作？</h2>
-    <p id="suggestionNote"></p>
-    <div class="approval-time"><span>剩余确认时间</span><span role="timer" aria-live="off"><b id="approvalSeconds">60</b> 秒</span></div>
-    <progress id="approvalMeter" max="60" value="60" aria-hidden="true"></progress>
-    <div class="approval-buttons"><button id="skipSuggestion" type="button" autofocus>取消</button><button id="acceptSuggestion" type="button">执行</button></div>
-  </section>
-</dialog>
 <script type="module" async src="/static/shared/screen-transition.js"></script>
 </body></html>

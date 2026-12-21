@@ -12,6 +12,7 @@ from malecns_lab.exhibit.agent_receipts import position
 from malecns_lab.exhibit.agent_config import settings
 from malecns_lab.exhibit.agent_provider import ProviderError, VisitorGone
 from malecns_lab.exhibit.live import Unavailable
+from malecns_lab.exhibit.persona_energy import PersonaEnergy
 
 from ..chat_context import ContextBusy, ContextStale, ContextStore
 from ..chat_history import TurnFailure
@@ -27,7 +28,11 @@ class Server(ThreadingHTTPServer):
     def __init__(self, port, exhibit, *, agent_env=None, chat_db=None):
         self.app = exhibit
         self.mode_pin = settings(agent_env, keys=("X2_MODE_PIN",))["X2_MODE_PIN"]
-        self.agent = VisitorAgent(agent_env, read_position=self._agent_position)
+        # Production attaches LiveExhibit after binding the port; tests and
+        # embedded users may supply an already running exhibit.
+        meter = getattr(exhibit, "energy", None)
+        self.energy = meter if isinstance(meter, PersonaEnergy) else PersonaEnergy()
+        self.agent = VisitorAgent(agent_env, read_position=self._agent_position, energy=self.energy)
         self.chat_contexts = ContextStore(db_path=chat_db)
         self.assets = FrontendAssets()
         self.wall = WallView()

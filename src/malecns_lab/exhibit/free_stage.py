@@ -50,8 +50,10 @@ class FreeStage:
             live = bool(sid and not a.closing.is_set() and a.proc and a.proc.poll() is None
                         and a.simroot and not (a.simroot/"shutdown").exists() and
                         (bool(report) if real else a.state["sim"] in ("ready", "waiting")))
-            quiet = bool(live and not a.state["halted"] and observed and a._available(link) and not (a.active or a.change or a.state.get("face_busy"))
-                         and a._free_body_idle(link))
+            # Speech uses the media channel, not the locomotion readiness bit.
+            can_narrate = bool(live and observed and (not real or link) and a.state["brain"]=="ready"
+                               and not (a.state["halted"] or a.active or a.change or a.state.get("face_busy")))
+            quiet = can_narrate and a._available(link) and a._free_body_idle(link)
             cur = a.state.get("current") or {}
             result = cur.get("result") or {}
             receipt = None
@@ -60,7 +62,8 @@ class FreeStage:
                 for key in ("end","stopped","measured","forward_m","yaw_deg","operation_exit"):
                     if result.get(key) is not None: receipt[key] = result[key]
             allowed = {r["key"] for r in a.state["catalog"]}
-            return dict(stamp=stamp, live=live, owner_observed=observed, needs_center=tracking.get("needs_center") is True, pose=pose, idle=quiet, phase=cur.get("phase"),body_result=receipt,
+            return dict(stamp=stamp, live=live, owner_observed=observed, needs_center=tracking.get("needs_center") is True, pose=pose,
+                        idle=quiet, can_narrate=can_narrate, phase=cur.get("phase"), body_result=receipt,
                         playing_gesture=(cur.get("id") if cur.get("id")==a.active and cur.get("id")==getattr(a,"free_round",None)
                             and (cur.get("feedback") or {}).get("preset_playing") is True else None),
                         moves=sorted(k for k in DIRECTIONS & allowed if in_room(pose,k)),
@@ -74,7 +77,7 @@ class FreeStage:
             if not (v["idle"] and stamp == v["stamp"]
                     and (name == "expression" or in_room(v["pose"],key))
                     and key in v[{"move":"moves","gesture":"gestures","expression":"faces"}[name]]
-                    and a._suggestion_key(key) == stamp):
+                    and a._agent_origin(key) == stamp):
                 raise Unavailable("场地或执行端状态已变，未执行")
             if name != "expression":
                 result = a._begin_agent_move(key, stamp, autonomous=True)
@@ -101,4 +104,3 @@ class FreeStage:
             if reason == "authority_lost":
                 # FreeMode publishes the new manual profile with its ownership revision.
                 self.app._set_walk_profile("open", notify=False)
-            self.app._forget_suggestion()

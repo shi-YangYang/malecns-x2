@@ -83,4 +83,4 @@ class ChatSessionAPI(TestCase):
                 release.set(); visitor.join(5)
             self.assertEqual(replies[0][1][-1], {"type":"error", "code":"context_reset"})
             s.app.claim_agent_turn.assert_not_called()
-            s.app.offer_suggestion.assert_not_called()
+            s.app.execute_agent.assert_not_called()

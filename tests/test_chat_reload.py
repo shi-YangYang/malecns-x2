@@ -118,18 +118,19 @@ class Reload(TestCase):
             self.assertNotIn("private", json.dumps(p))
             self.assertEqual(post("follow",body,stream=True)[1][-1]["code"], "timeout")
 
-    def test_replaying_a_completed_suggestion_is_read_only(self):
+    def test_replaying_a_completed_action_is_read_only(self):
         with kiosk() as (s,post):
             s.agent.reply.return_value = {"text":"","lang":"zh","suggest":"forward"}
+            s.agent.describe.return_value={"text":"已提交。"}
             body={"session":SID,"turn":TURN,"text":"让机器人前进","resumable":True}
             status, frames=post("chat",body,stream=True)
             self.assertEqual((status,frames[-1]["type"]), (200,"done"))
             for _ in range(2):
                 self.assertEqual(post("history",{"session":SID})[1]["items"][0]["turn"],TURN)
                 reply=post("follow",body,stream=True)[1][-1]["reply"]
-                self.assertNotIn("suggest",reply); self.assertIn("60 秒",reply["text"])
+                self.assertNotIn("suggest",reply); self.assertEqual("已提交。",reply["text"])
             self.assertEqual(s.agent.reply.call_count,1)
-            s.app.offer_suggestion.assert_called_once_with("forward",1)
+            s.app.execute_agent.assert_called_once_with("forward",1,spoken=None)
             s.app.simulate_agent_action.assert_not_called()
 
     def test_thinking_is_not_idle_but_reset_still_revokes_the_reader_and_owner(self):

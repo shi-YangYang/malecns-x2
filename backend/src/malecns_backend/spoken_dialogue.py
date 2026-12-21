@@ -56,7 +56,10 @@ class Dialogue:
             if sid: guide.reset_context(self.server, {'session':sid})
 
     def _clear(self, *, keep_context=False):
-        self.revoked.set()
+        # A normal end of speech closes capture, not the bounded action that
+        # was just submitted. Cancellation and loss of the grant still revoke it.
+        if not keep_context:
+            self.revoked.set()
         if self.page is not None and not keep_context:
             self.server.voice.reset(self.grant)  # Stop only this grant's output, never erase page history.
         sid, self.sid = self.sid, None

@@ -8,6 +8,8 @@ def screen_snapshot(server):
             state = {**server.app.snapshot(), "operation":guard.state()}
     else:
         state = server.app.snapshot()
+    if meter := getattr(server, "energy", None):
+        state = {**state, "energy": meter.value}
     if getattr(server, "voice", None) and server.app.mode == "dev":
         return {**state, "voice_preview": True}
     return state
@@ -37,6 +39,7 @@ def events(handler, query):
     handler.close_connection = True
     dev_screen = app.mode == "dev" and query.get("view") == ["control"]
     real_panel = synced and app.mode == "real" and query.get("view") == ["control"]
+    meter = getattr(handler.server, "energy", None) if synced and query.get("view") != ["control"] else None
     reconcile = False
     if dev_screen:
         app.dev_screen(True)
@@ -45,6 +48,7 @@ def events(handler, query):
         if synced:
             state = screen_snapshot(handler.server)
             cursor = state["seq"]
+            last_energy = state.get("energy")
             payload = json.dumps({"kind":"snapshot", "seq":cursor, "data":state}, ensure_ascii=False)
             handler.wfile.write(f"id: {cursor}\ndata: {payload}\n\n".encode())
         handler.wfile.flush()
@@ -64,7 +68,13 @@ def events(handler, query):
                 cursor = row["seq"]
                 payload = json.dumps(row, ensure_ascii=False)
                 handler.wfile.write(f"id: {cursor}\ndata: {payload}\n\n".encode())
-            if not rows:
+            # Mood belongs to the screens, not the numbered robot journal.
+            # Heartbeats carry it during idle time and alongside a busy stream.
+            if meter and (value := meter.value) != last_energy:
+                payload = json.dumps({"kind": "heartbeat", "energy": value})
+                handler.wfile.write(f"data: {payload}\n\n".encode())
+                last_energy = value
+            elif not rows:
                 handler.wfile.write(b'data: {"kind":"heartbeat"}\n\n' if synced else b": heartbeat\n\n")
             handler.wfile.flush()
     except (BrokenPipeError, ConnectionResetError, OSError):

@@ -180,17 +180,16 @@ class SpeechRoutes(unittest.TestCase):
         self.assertTrue(self.server.agent.reply.call_args.kwargs["read_only"])
         self.assertEqual("writer:free_mode_declined",self.v.say.call_args.args[1])
 
-    def test_spoken_move_announces_confirmation_but_gestures_and_faces_keep_their_path(self):
+    def test_spoken_command_dispatches_once_without_second_tap(self):
         app=self.server.app
-        app.claim_agent_turn=Mock();app.offer_suggestion=Mock();app.execute_spoken=Mock(return_value={'status':'confirmation_required'})
+        app.claim_agent_turn=Mock();app.execute_agent=Mock(return_value={'status':'requested'})
         self.server.agent.reply.return_value={'text':'','suggest':'forward','lang':'zh'}
         self.tap();self.v.cue.reset_mock();self.turn('前进')
-        app.execute_spoken.assert_called_once_with('forward',app.spoken_permit.return_value,23);app.offer_suggestion.assert_not_called()
+        app.execute_agent.assert_called_once_with('forward',23,spoken=app.spoken_permit.return_value)
         self.assertRegex(app.claim_agent_turn.call_args.args[0],r'^[0-9a-f]{32}$')
-        self.assertEqual(self.v.say.call_args.args[1],'writer:awaiting_visitor_confirmation')
+        self.assertEqual(self.v.say.call_args.args[1],'writer:request_accepted')
         self.server.agent.reply.return_value={'text':'','suggest':'forward','lang':'zh'}
-        self.next_tap();self.turn('推荐前进');self.assertEqual(app.execute_spoken.call_count,1)
-        app.execute_spoken.return_value={'status':'requested'}
+        self.next_tap();self.turn('推荐前进');self.assertEqual(app.execute_agent.call_count,1)
         self.server.agent.reply.return_value={'text':'','suggest':'wave','lang':'zh'}
         self.next_tap();self.turn('挥挥手');self.assertEqual('writer:request_accepted',self.v.say.call_args.args[1])
         self.assertEqual([call.args[1] for call in self.v.cue.call_args_list],['wake','wake'])

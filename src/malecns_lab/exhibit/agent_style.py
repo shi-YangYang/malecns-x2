@@ -1,4 +1,4 @@
-"""Pip's spoken subset of remove-ai-feel@56e1c0c (DeepSeek contract and anti-patterns).
+"""Exhibit speech subset of remove-ai-feel@56e1c0c (DeepSeek contract and anti-patterns).
 
 See licenses/remove-ai-feel-MIT.txt. No second generation or rewriting of facts.
 """
@@ -9,15 +9,14 @@ from .pip_facts import relevant_facts
 
 
 # Adapted from dafeiyu-astrbot v2.1 (see licenses/dafeiyu-astrbot-MIT.txt).
-_PERSONA = (Path(__file__).with_name("prompts") / "pip.persona.txt").read_text(encoding="utf-8").strip()
+PERSONA = (Path(__file__).with_name("prompts") / "pip.persona.txt").read_text(encoding="utf-8").strip()
 
 
 def spoken_style(language):
-    delivery = ("In English, call yourself Pip. Keep your playful fly perspective. Use everyday words, "
-                "not a formal introduction, a recap or a routine offer to help."
-                if language == "en" else
-                "用自然的口语，不复述提问，不用排比、总结或客服套话。问数量就说数量，别添没依据的本领。")
-    return _PERSONA + "\n" + delivery
+    return ("In English, use everyday words, "
+            "not a formal introduction, a recap or a routine offer to help."
+            if language == "en" else
+            "用自然的口语，不复述提问，不用排比、总结或客服套话。问数量就说数量，别添没依据的本领。")
 
 
 def visitor_style(context, robot_event=None):

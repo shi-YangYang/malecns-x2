@@ -51,9 +51,9 @@ def asks_position(text):
         return False
     q = normal(text).strip(" ,，。.!?！？")
     return bool(re.fullmatch(
-        r"(?:点点[,， ]*)?(?:请问|告诉我)?(?:你|机器人|点点)?(?:现在|当前)?(?:的)?"
+        r"(?:(?:x|艾克斯|点点)[,， ]*)?(?:请问|告诉我)?(?:你|机器人|x|艾克斯|点点)?(?:现在|当前)?(?:的)?"
         r"(?:在哪(?:里|儿)?|在什么位置|位置在哪(?:里|儿)?|(?:位置|坐标)(?:是多少|是什么)?)"
-        r"|where (?:are you|is (?:pip|the robot))(?: (?:right )?now)?"
+        r"|where (?:are you|is (?:x|pip|the robot))(?: (?:right )?now)?"
         r"|what(?:'s| is) (?:your|the robot[’']s) (?:current )?(?:position|location)"
         r"|what are your (?:current )?coordinates", q))
 
@@ -66,7 +66,7 @@ _GENERAL = re.compile(r"刚才[呢？?]?$|发生了什么|刚才怎么样|what (
 
 
 _SCIENCE = re.compile(r"果蝇|昆虫|神经元|突触|\b(?:flies|fruit fly|insects?|neurons?|synapses?)\b")
-_ROBOT = re.compile(r"机器人|机身|点点|里程计|\b(?:robot|pip|odometry)\b")
+_ROBOT = re.compile(r"机器人|机身|点点|艾克斯|里程计|\b(?:robot|x|pip|odometry)\b")
 
 
 def related_event(state, visible, q):

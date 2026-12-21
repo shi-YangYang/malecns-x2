@@ -13,7 +13,6 @@
     "components/atlas/lens-map.js",
     "components/atlas/neurite-view.js",
     "components/control/action-menu.js",
-    "components/control/agent-confirm.js",
     "components/control/arena-map.js",
     "components/control/camera-view.js",
     "components/control/category-rail.js",
@@ -49,7 +48,6 @@
   ],
   "aliases": {
     "agent-chat.js": "components/display/agent-chat.js",
-    "agent-confirm.js": "components/control/agent-confirm.js",
     "atlas-explorer.js": "components/atlas/atlas-explorer.js",
     "atlas-guide.js": "components/atlas/atlas-guide.js",
     "atlas.js": "components/atlas/atlas.js",

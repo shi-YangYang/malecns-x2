@@ -1,16 +1,16 @@
 // Short enough for the touch display. Each topic owns its icon and both language versions.
 const topics = [
   ['fly', [
-    ['你落在香蕉上，是先闻还是先尝？', 'On a banana, do you smell or taste first?'],
-    ['你的脚也能尝味道吗？', 'Can your feet taste things?'],
-    ['拐弯时，你怎么稳住身体？', 'How do you stay steady in a turn?'],
+    ['被困在人类身体里是什么感觉？', 'What’s it like being in a human body?'],
+    ['果蝇的脚也能尝味道吗？', 'Can fruit flies taste with their feet?'],
+    ['能量不够时，你会变成什么样？', 'What happens when you run low on energy?'],
     ['一只复眼，看见的是一幅画面吗？', 'Does a compound eye see one picture?'],
   ]],
   ['pulse', [
     ['带我看看中央脑', 'Show me the central brain'],
     ['脑图上的一根线代表什么？', 'What does one line on the brain map mean?'],
-    ['你的六条腿怎么配合？', 'How do your six legs work together?'],
-    ['你怎么记住自己朝哪边？', 'How do you keep track of your heading?'],
+    ['果蝇的六条腿怎么配合？', 'How does a fly coordinate six legs?'],
+    ['你怎么用果蝇控制机器人？', 'How do you use a fly to control a robot?'],
   ]],
   ['spark', [
     ['来玩猜脑区，你先出题', 'Give me a brain-region riddle'],
@@ -22,6 +22,8 @@ const topics = [
     ['最近有什么有趣的科学新闻？', 'Any interesting science news?'],
     ['今天深圳要带伞吗？', 'Will I need an umbrella in Shenzhen today?'],
     ['上海明天天气怎么样？', 'What’s the forecast for Shanghai tomorrow?'],
+    ['脑机赛车也是你研究的？', 'Did you develop brain-controlled racing?'],
+    ['你的意念能控制阿刚和阿城吗？', 'Can your mind control A-Gang and A-Cheng?'],
     ['你最近好奇什么？', 'What are you curious about lately?'],
   ]],
 ];

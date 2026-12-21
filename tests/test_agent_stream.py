@@ -78,16 +78,16 @@ class GuideStream(TestCase):
                 self.assertNotIn("invisible", str(frames))
                 self.assertNotIn("not for visitors",str(frames))
                 server.app.claim_agent_turn.assert_not_called()
-                server.app.offer_suggestion.assert_not_called()
+                server.app.execute_agent.assert_not_called()
 
-    def test_motion_only_offers_one_confirmation_after_complete_tool(self):
+    def test_motion_dispatches_once_after_complete_tool(self):
         events = tool("request_motion",cue="forward")
         events.insert(0,chunk({"content":"I already moved."}))
-        with exhibit(events,words("请在弹窗中确认。")) as (server, seen, post):
+        with exhibit(events,words("已提交。")) as (server, seen, post):
             frames=[json.loads(line) for line in post("让机器人前进")]
             self.assertEqual([f["type"] for f in frames], ["status","status","delta","done"])
-            self.assertEqual(60,frames[-1]["reply"]["receipt"]["expires_in_seconds"])
-            self.assertEqual("请在弹窗中确认。",frames[-1]["reply"]["text"]);self.assertNotIn("tools",seen[-1])
+            self.assertEqual("request_accepted",frames[-1]["reply"]["receipt"]["status"])
+            self.assertEqual("已提交。",frames[-1]["reply"]["text"]);self.assertNotIn("tools",seen[-1])
             self.assertNotIn("I already moved.",str(frames))
-            server.app.offer_suggestion.assert_called_once_with("forward",1)
+            server.app.execute_agent.assert_called_once_with("forward",1,spoken=None)
             server.app.simulate_agent_action.assert_not_called()

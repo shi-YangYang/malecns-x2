@@ -1,4 +1,4 @@
-"""Pip, the exhibit’s bilingual fruit fly. A suggestion is not a motion command."""
+"""X, the exhibit’s bilingual character. Only this turn can request a robot tool."""
 from pathlib import Path
 import re
 import threading
@@ -9,7 +9,8 @@ from .weather_question import bind as bind_weather
 from .visitor_interactions import interaction_call
 from .agent_activity import ActivityChat
 from .agent_scene import decision_prompt
-from .agent_style import SpokenStream, visitor_style
+from .persona_energy import PersonaEnergy
+from .agent_style import PERSONA, SpokenStream, visitor_style
 from .agent_receipts import asks_position, describe_event, related_event, receipt_note, system_rules
 from .agent_graph import GuideGraph
 from .agent_turn import turn_request
@@ -21,10 +22,10 @@ from .contract import MENU, PRESETS
 from .agent_drive import WALK_SECONDS, TURN_DEGREES
 
 REGIONS = {
-    "left": ("左视叶", "left optic lobe", "假如一道影子从我的左眼前扫过，相邻的小眼会先后变暗。我的左视叶就用这个顺序判断影子往哪边跑。", "If a shadow sweeps across my left eye, neighboring facets go dark one after another. My left optic lobe uses that timing to tell which way the shadow is moving."),
-    "right": ("右视叶", "right optic lobe", "要是有一道亮边从我的右眼前划过，相邻的小眼就会先后亮起来。右视叶里的细胞就靠这个顺序帮我分辨方向。", "When a bright edge moves across my right eye, neighboring facets light up in turn. Cells in my right optic lobe use that order to tell which way it moved."),
-    "central": ("中央脑", "central brain", "我的中央脑里有一圈细胞，像个小罗盘。我转身时，最活跃的位置也沿着这圈细胞移动。", "A ring of cells in my central brain works a little like a compass. When I turn, the most active spot moves around the ring."),
-    "vnc": ("腹神经索", "ventral nerve cord", "我抬起一条腿时，腿上的感觉细胞会把位置变化传回来。腹神经索把这些消息和脑里的信号合在一起，帮我协调六条腿。", "When I lift a leg, sensory cells send back news of its position. My ventral nerve cord combines those updates with signals from my brain to coordinate all six legs."),
+    "left": ("左视叶", "left optic lobe", "影子从果蝇左眼前扫过，相邻的小眼先后变暗。左视叶利用这个顺序判断影子移动的方向。", "As a shadow sweeps across a fly’s left eye, neighboring facets go dark one after another. The left optic lobe uses this timing to tell which way the shadow moves."),
+    "right": ("右视叶", "right optic lobe", "亮边从果蝇右眼前划过，相邻的小眼先后亮起来。右视叶里的细胞利用这个顺序分辨方向。", "When a bright edge moves across a fly’s right eye, neighboring facets light up in turn. Cells in the right optic lobe use that order to tell which way it moved."),
+    "central": ("中央脑", "central brain", "果蝇中央脑里有一圈细胞，像个小罗盘。果蝇转身时，最活跃的位置也沿着这圈细胞移动。", "A ring of cells in a fly’s central brain works a little like a compass. When the fly turns, the most active spot moves around the ring."),
+    "vnc": ("腹神经索", "ventral nerve cord", "果蝇抬腿时，腿上的感觉细胞会把位置变化传回来。腹神经索把这些消息和脑里的信号合在一起，协调六条腿。", "When a fly lifts a leg, sensory cells relay changes in its position. The ventral nerve cord combines those updates with signals from the brain to coordinate all six legs."),
 }
 EN = {"forward":"move forward","backward":"move backward","left":"turn left","right":"turn right","idle":"stay still"}
 _VERBS={1001:"raise {hand}",1002:"wave {hand}",1003:"shake hands with {hand}",1004:"blow a kiss with {hand}",
@@ -95,13 +96,13 @@ def command_label(cue,lang):
     return name
 
 # Match a whole standalone request. Extra targets, destinations, conditions or
-# a second command never acquire an action ticket just because a cue was mentioned.
+# a second command never trigger movement just because a cue was mentioned.
 def requested_action(q):
     direction = turn_request(q)
     if direction in ("left", "right"): return direction
     s=normal(q).strip(" .!?。！？")
-    s=re.sub(r"^(?:(?:请|麻烦|帮我|给我|我想|让(?:这台)?(?:机器人|灵犀|它|x2)|推荐|建议|试试|做个|来个)\s*)+","",s)
-    s=re.sub(r"^(?:(?:please|could you|can you|would you|suggest|recommend|let the robot|make the robot|ask the robot to|have the robot|the robot should)\s+)+","",s)
+    s=re.sub(r"^(?:(?:请|麻烦|帮我|给我|我想|让(?:这台)?(?:机器人|灵犀|它|x2)|试试|做个|来个)\s*)+","",s)
+    s=re.sub(r"^(?:(?:please|could you|can you|would you|let the robot|make the robot|ask the robot to|have the robot|the robot should)\s+)+","",s)
     s=re.sub(r"(?:一下|吧|呀|,? please)$","",s).strip()
     if re.search(r"[前后退左右转走]",s): s=re.sub(r"\s+(?=[0-9度米秒°])", "", s)
     move = re.fullmatch(r"(前进|后退|倒退|[向往][前后](?:走|退)?)(?:走)?(?:几步|[一两二三123]步|(?:约|大约)?[一两二12]米|[两二2]秒)",s)
@@ -128,7 +129,8 @@ _CHAT_RECALL = re.compile(r"(?:刚才|刚刚|上一轮|之前).{0,6}(?:说|提|�
                           r"(?:说|提|聊|讲|问|回答|介绍).{0,6}(?:过的|过什么)")
 
 class VisitorAgent:
-    def __init__(self,env_file=None, *, local_model=None, read_position=None):
+    def __init__(self,env_file=None, *, local_model=None, read_position=None, energy=None):
+        self.energy = energy if energy is not None else PersonaEnergy()
         self.read_position=read_position
         self.local_model=local_model
         cfg=settings(env_file)
@@ -150,7 +152,8 @@ class VisitorAgent:
 
     def decision_prompt(self, guide, tools=()):
         pose = self.read_position() if self.read_position is not None else None
-        return decision_prompt(guide, pose, tools)
+        # Chat, voice, tool selection and free-mode speech all cross this boundary.
+        return decision_prompt(PERSONA + "\n\n" + guide, pose, tools, self.energy.mood())
 
     def _completion(self, context, *, robot_event=None, **options):
         # Per request: keep the exhibit persona and shared memory, never mutate the guide.
@@ -158,7 +161,7 @@ class VisitorAgent:
                          if context["language"] == "en" else "本轮仅用简洁自然的简体中文回答，即使访客使用英文。")
         guide = "\n".join((self.guide, language_rule, system_rules()))
         if context.get("observation") is not None:
-            guide += "\n根据 observation 中的事实或处理结果，用自己的话回答，不照读状态码。未发出、待确认、已接收和已完成是不同状态；不能把一种说成另一种。"
+            guide += "\n根据 observation 中的事实或处理结果，用自己的话回答，不照读状态码。未发出、已提交、已接收和已完成是不同状态；不能把一种说成另一种。"
         if context.get("free_chat"):
             guide += ("\n当前是自由展演中的访客问答。优先回答观众；讲解、查资料和浏览脑图照常。"
                       "拒绝访客要求机器人移动、转向、做动作或换头屏表情的请求，包括间接要求。"
@@ -233,6 +236,8 @@ class VisitorAgent:
             # Browser-supplied assistant messages never become instructions or provider messages.
             if h["role"]=="user" and not blocked(h["content"]) and not needs_staff(h["content"]) and on_topic(h["content"]):
                 prior.append(h["content"])
+        # Once per validated visitor turn, never per tool hop, streamed token or receipt.
+        self.energy.question(raw)
         online = self.cloud or self.local_model is not None
         def explain(observation=None, *, private=False, **metadata):
             result=self.describe(raw,lang,state,observation,on_text=on_text,read_only=read_only,
@@ -300,7 +305,7 @@ class VisitorAgent:
             return explain({"disposition":"direction_required","choices":["left","right"],"sent":False})
         cue=requested_action(q)
         if re.fullmatch(r"(?:请|帮我|给我)?(?:推荐|建议)(?:一个|个)(?:机器人)?动作[吧呀]?|(?:please )?(?:recommend|suggest) (?:a |an )?(?:move|action)",q):
-            cue="wave" if any(r["key"]=="wave" for r in state["catalog"]) else "forward"
+            return explain({"disposition":"recommend_only","sent":False})
         command=local_call(q,cue,region if opening else None)
         if read_only and (cue or command and command[0] in ("request_motion","play_expression")):
             return explain({"disposition":"free_mode_declines_visitor_control","sent":False})
@@ -309,8 +314,7 @@ class VisitorAgent:
         if command or self.cloud or self.local_model is not None:
             labels={r["key"]:action_name(r["key"],lang) for r in state["catalog"]}
             labels.update(FACE_EN if lang=="en" else FACES)
-            # A fully recognized turn only offers a confirmation. Do not let a
-            # cloud planner replace that offer with prose or a different tool.
+            # A fully recognized turn cannot be replaced by prose or a different tool.
             direct_turn = cue in ("left","right") and command == ("request_motion", {"cue":cue})
             ctx=dict(raw=raw,q=q,lang=lang,topic=topic,prior=prior[-2:],memory=memory,body=body,state=state,local=command,read_only=read_only,
                      may_read_world=bool(re.search(r"最近.{0,6}(?:新发现|新进展)|刚发布|latest discoveries|new in science",q)),

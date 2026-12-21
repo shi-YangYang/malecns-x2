@@ -33,7 +33,7 @@ def sample(path, value=700):
 
 def server(voice, agent=None):
     app = SimpleNamespace(mode="dev", snapshot=lambda: {"current":None, "session":"sim", "seq":1},
-                          expression=lambda face, sid: {"status":"preview"})
+                          speech_language="zh", expression=lambda face, sid, language: {"status":"preview"})
     return SimpleNamespace(app=app, agent=agent or Mock(), voice=voice, chat_contexts=ContextStore())
 
 
@@ -152,14 +152,12 @@ class NarrationRoutes(unittest.TestCase):
         s.app.mode="real"; s.app.expression=Mock(side_effect=AssertionError("hardware path called"))
         self.assertEqual(media.expression(s,{"face":"wink","preview_only":True})[0],409)
         s.app.expression.assert_not_called()
-        s.app.mode="dev"; s.app.offer_suggestion=Mock()
-        s.app.accept_suggestion=Mock(return_value={"status":"preview","face":"starry"})
+        s.app.mode="dev"; s.app.execute_agent=Mock(return_value={"status":"preview","face":"starry"})
         s.app.claim_agent_turn=Mock();s.agent.reply.return_value={"text":"预览","face":"starry","lang":"zh"}
-        guide.chat(s,{"text":"给我看看星星眼","session":SID})
-        s.app.offer_suggestion.assert_called_once_with("starry",1)
-        self.assertIn("60 秒",voice.say.call_args.args[1])
-        s.app.accept_suggestion.assert_not_called()
-        guide.accept(s,{"id":"test","session":"sim"})
+        s.agent.describe.return_value={"text":"已预览。"}
+        guide.chat(s,{"text":"播放星星眼","session":SID,"turn":"a"*32})
+        s.app.execute_agent.assert_called_once_with("starry",1,spoken=None)
+        voice.say.assert_not_called()
         voice.cue.assert_called_with(voice.begin.return_value,"starry")
 
 

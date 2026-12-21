@@ -82,8 +82,27 @@ def check(calibration_only=False):
                 p("operationSwitch.click();operationPin.value='0000';operationForm.requestSubmit()")
                 until(lambda:p("document.body.innerText.includes('模式密码不正确') && !operationPin.disabled"),"wrong PIN not rejected")
                 assert p("operationDialog.open && operationPin.value==='' && manualMask.hidden")
+                def connection(session, ready):
+                    status="ready" if ready else "waiting"
+                    with app.cv:
+                        app.state.update(session=session,sim=status)
+                        app._event("system",session=session,target_status=status,
+                                   arena_tracking="uncalibrated" if ready else "waiting")
+                    until(lambda:p("!forward.disabled" if ready else "forward.disabled"),"control connection did not change")
+                p("operationPin.value='38';operationPin.focus()")
+                connection(uuid4().hex,False)
+                assert p("operationDialog.open && operationPin.value==='38' && document.activeElement===operationPin")
                 p("operationPin.value='3857';operationForm.requestSubmit()")
                 until(lambda:p("!operationDialog.querySelector('[data-settings]').hidden && operationDialog.querySelectorAll('input[name=profile]').length===3"),"settings not unlocked")
+                assert p("operationDialog.open && operationDialog.querySelector('[data-center]').disabled")
+                connection(sid,True)
+                p("operationDialog.querySelector('[data-center]').click()")
+                assert p("operationDialog.open && !operationDialog.querySelector('[data-brief]').hidden")
+                connection(uuid4().hex,False)
+                assert p("operationDialog.open && !operationDialog.querySelector('[data-settings]').hidden && operationDialog.querySelector('[data-enable]').disabled")
+                connection(sid,True)
+                assert p("operationDialog.open && !operationDialog.querySelector('[data-center]').disabled")
+                print("Offline retry preserves PIN and unlocked menu; old calibration confirmation discarded on reconnect.")
                 import time
                 from malecns_lab.exhibit.live import atomic
                 from malecns_lab.exhibit.arena_view import observation

@@ -109,23 +109,73 @@ class VenueHandoff(unittest.TestCase):
         self.assertEqual((a.active,a.state["current"]["cue"]),(c,"left"))
         self.assertFalse((a.simroot/"requests"/b).exists())
 
-    def test_face_in_flight_admits_drive_but_not_another_preset(self):
+    def test_media_in_flight_only_serializes_its_own_transport(self):
         a=self.app; sid=a.state["session"]
         def on_face(*_,**kw):
-            with self.assertRaises(Unavailable):a.submit_from_panel(sid,"wave","f"*32)
-            self.assertTrue(a.submit_from_panel(sid,"forward_left","e"*32,grip="c"*32))
+            self.assertTrue(a.submit_from_panel(sid,"wave","f"*32))
             with self.assertRaises(Unavailable):a.expression("wink",sid)
             return True
         with patch.object(a.media,"request",side_effect=on_face):
             self.assertEqual(a.expression("wink",sid)["status"],"accepted")
+        with patch.object(a.media,"request",return_value=True):
+            self.assertEqual(a.expression("starry",sid)["status"],"accepted")
 
-    def test_held_drive_blocks_face_and_preset_but_release_unlocks_face(self):
+    def test_held_drive_accepts_face_but_no_delayed_body_command(self):
         self.press();a=self.app;sid=a.state["session"]
-        with self.assertRaises(Unavailable):a.expression("wink",sid)
-        with self.assertRaises(Unavailable):a.submit_from_panel(sid,"wave","f"*32)
-        a.release_drive(self.rid,self.key,"pointer_up")
         with patch.object(a.media,"request",return_value=True):
             self.assertEqual(a.expression("wink",sid)["status"],"accepted")
+            with self.assertRaises(Unavailable):a.submit_from_panel(sid,"wave","f"*32)
+            a.release_drive(self.rid,self.key,"pointer_up")
+            self.assertEqual(a.expression("starry",sid)["status"],"accepted")
+        self.assertNotIn("f"*32,a.seen)
+        self.assertIsNone(a.change)
+
+    def test_new_preset_after_acceptance_does_not_wait_for_playback(self):
+        a=self.app;sid=a.state["session"]
+        first,second="f"*32,"e"*32
+        self.assertTrue(a.submit_from_panel(sid,"wave",first))
+        with a.cv:
+            a._finish(first,"accepted","接单",end="preset_accepted",stopped=False)
+            a.active=a.case=None
+        with patch.object(a.cv,"wait_for",side_effect=AssertionError("waiting for completion")):
+            self.assertTrue(a.submit_from_panel(sid,"wave",second))
+            self.assertFalse(a.submit_from_panel(sid,"wave",second))
+        self.assertEqual([x["request_id"] for x in a.history if x["kind"]=="stimulus"],[first,second])
+
+    def test_tap_during_preset_dispatch_uses_receipt_not_player_idle(self):
+        a=self.app;sid=a.state["session"];first,second="1"*32,"2"*32
+        self.assertTrue(a.submit_from_panel(sid,"wave",first))
+        def acknowledge(released,timeout):
+            self.assertFalse(released())
+            a._finish(first,"accepted","接单",end="preset_accepted",stopped=False)
+            a.active=a.case=None
+            # The wire already carries the receipt's frame, but the monitor
+            # still displays the preceding busy frame. Playback has not ended.
+            a.state.update(sim="waiting",real_presets_ready=False)
+            atomic(self.link,dict(load(self.link),free_body_idle=False,t=time.monotonic()))
+            return released()
+        with patch.object(a.cv,"wait_for",side_effect=acknowledge) as slot:
+            self.assertFalse(a.submit_from_panel(sid,"wave",first))
+            self.assertTrue(a.submit_from_panel(sid,"preset_1003_2",second))
+            self.assertFalse(a.submit_from_panel(sid,"preset_1003_2",second))
+        self.assertEqual(slot.call_count,1)
+        self.assertEqual(a.active,second)
+        self.assertEqual([x["request_id"] for x in a.history if x["kind"]=="stimulus"],[first,second])
+
+    def test_tap_during_preset_exchange_does_not_cross_takeover_or_replay(self):
+        a=self.app;sid=a.state["session"];first,second="1"*32,"2"*32
+        a.submit_from_panel(sid,"wave",first)
+        with patch.object(a.cv,"wait_for",return_value=False), self.assertRaises(Unavailable):
+            a.submit_from_panel(sid,"wave",second)
+        self.assertEqual(a.active,first)
+        def takeover(released,timeout):
+            a.active=a.case=None
+            self.update(12)
+            return released()
+        with patch.object(a.cv,"wait_for",side_effect=takeover), self.assertRaises(Unavailable):
+            a.submit_from_panel(sid,"wave","3"*32)
+        self.assertEqual(a.seen,{first:"wave"})
+        self.assertFalse((a.simroot/"next.json").exists())
 
     def test_pressed_during_preset_dispatch_needs_own_renewal(self):
         a=self.app;sid=a.state["session"];first="1"*32

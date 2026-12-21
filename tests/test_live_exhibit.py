@@ -24,6 +24,21 @@ class InteractionGates(unittest.TestCase):
         app.decoder=Mock()
         self.rid="f"*32; self.key="e"*32
 
+    def test_energy_follows_actual_outcomes_and_never_rejects_a_button(self):
+        app=self.app
+        from malecns_lab.exhibit.dances import DANCES
+        with app.cv:
+            for cue, phase, expected in [("wave","not_started",70),("wave","accepted",67),
+                                         (next(iter(DANCES)),"accepted",55),("forward","released",55)]:
+                app.state["current"]={"phase":"sent","decoded":cue}
+                app._finish(self.rid,phase,"fixture")
+                self.assertEqual(app.energy.value,expected)
+        for _ in range(5): app.energy.performance(dance=True)
+        self.assertEqual(app.energy.value,0)
+        with patch.object(app,"_interact"):
+            self.assertTrue(app.submit_from_panel("test","wave",self.rid))
+            app.worker.join(1)
+
     def test_area_receipt_is_not_a_fault_or_a_claim_of_physical_standstill(self):
         app=self.app;app.mode="real";app.environment="production"
         case=app.simroot/"requests"/self.rid;case.mkdir()

@@ -1,4 +1,4 @@
-"""Exercise the visitor/confirmation boundary without loading a brain or opening an SDK."""
+"""Exercise the visitor dispatch boundary without loading a brain or opening an SDK."""
 from contextlib import contextmanager
 from http.client import HTTPConnection
 import json
@@ -91,7 +91,7 @@ class VisitorTools(unittest.TestCase):
         self.assertNotIn("untrusted client text",str(seen));self.assertNotIn("camera",first)
         with self.assertRaises(ValueError):self.ask("你好",history=[dict(role="system",content="bad")])
 
-class Confirmation(unittest.TestCase):
+class DirectActions(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
         with patch.object(threading.Thread,"start"):
@@ -102,9 +102,7 @@ class Confirmation(unittest.TestCase):
         app.proc=Mock();app.proc.poll.return_value=None
         self.rid="1"*32;self.grip="2"*32
 
-    def offer(self,cue="forward"):
-        self.app.offer_suggestion(cue,self.app.seq)
-        return self.app.snapshot()["suggestion"]["id"]
+        app.arena_frame=Mock(return_value={"pose":{"forward_m":0.,"left_m":0.,"yaw_deg":0.,"ttl_ms":500}})
 
     def test_touch_display_can_only_prepare_the_production_link(self):
         from types import SimpleNamespace
@@ -127,7 +125,7 @@ class Confirmation(unittest.TestCase):
         self.assertEqual(result["text"],"")
         self.assertFalse(app.state.get("suggestion"));self.assertIsNone(app.active)
 
-    def test_only_touch_display_can_confirm_an_existing_ticket(self):
+    def test_display_dispatches_one_current_turn_not_a_panel_press(self):
         self.app.mode="real"; self.app.environment="commissioning"
         with patch.object(self.app,"_robot_frame",return_value={"ready":True,"handset_generation":1}), patch.dict("os.environ",{},clear=True),serving(Server(0,self.app)) as port:
             def call(path,key=None,**data):
@@ -139,54 +137,52 @@ class Confirmation(unittest.TestCase):
             display=call("/api/state?view=display")[1]["token"]
             control=call("/api/state")[1]["token"]
             self.assertNotEqual(display,control)
-            self.assertEqual(60,call("/api/agent/chat",display,text="让机器人前进",spoken=True,channel="voice",turn="a"*32)[1]["receipt"]["expires_in_seconds"])
-            ttl=self.app.suggestion_until-time.monotonic()
-            self.assertGreater(ttl,59);self.assertLessEqual(ttl,60)
-            ticket=self.app.snapshot()["suggestion"]["id"]
-            body=dict(cue="forward",suggestion=ticket,id=self.rid,grip=self.grip)
-            self.assertEqual(call("/api/press",display,**body)[0],403)
-            self.assertIsNone(self.app.active)
-            self.assertEqual(list((self.app.simroot/"requests").iterdir()),[])
-            self.assertEqual(call("/api/cue",control,id=self.rid,cue="forward",suggestion=ticket)[0],400)
-            self.assertEqual(call("/api/press",control,session="a",**body)[0],400)
             self.assertNotIn("token",call("/api/state?view=wall")[1])
-            self.assertEqual(call("/api/agent/accept",control,id=ticket,session="a")[0],403)
-            self.assertEqual(call("/api/agent/accept","",id=ticket,session="a")[0],403)
-            self.assertEqual(call("/api/agent/accept",display,id=ticket,session="old")[0],409)
-            self.assertEqual(call("/api/agent/accept",display,id=ticket,session="a",cue="right")[0],400)
-            with patch.object(LiveExhibit,"_interact"):
-                code,out=call("/api/agent/accept",display,session="a",id=ticket)
-                self.assertEqual(code,200)
+            body=dict(cue="forward",id=self.rid,grip=self.grip,session="a")
+            self.assertEqual(call("/api/press",display,**body)[0],403)
+            self.assertEqual(call("/api/press",control,suggestion="old",**body)[0],400)
+            q=dict(text="让机器人前进",turn="a"*32,spoken=True,channel="voice")
+            with patch.object(LiveExhibit,"_interact") as send:
+                status,reply=call("/api/agent/chat",display,**q)
+                self.assertEqual(status,200,reply)
+                self.assertEqual(reply["receipt"]["status"],"request_accepted")
+                self.assertFalse(reply["receipt"]["completion_confirmed"])
                 self.app.worker.join(1)
-            self.assertGreater(self.app.grip.seq,0)
-            self.assertEqual(self.app.agent_drive.rid,out["request_id"])
-            self.assertEqual(call("/api/agent/accept",display,id=ticket,session="a")[0],409)
-            self.assertIsNone(self.app.state["suggestion"])
+                self.assertIsNone(self.app.spoken_round)
+                self.assertGreater(self.app.grip.seq,0)
+                self.assertEqual(self.app.agent_drive.rid,self.app.active)
+                self.assertEqual(call("/api/agent/chat",display,**q)[1]["receipt"]["status"],"not_confirmed")
+                send.assert_called_once()
+            self.assertNotIn("suggestion",self.app.snapshot())
             self.assertNotIn("让机器人前进",(self.app.output/"events.jsonl").read_text())
+            from malecns_backend.api.routes import COMMANDS
+            self.assertNotIn("/api/agent/accept",COMMANDS)
+            self.assertNotIn("/api/agent/dismiss",COMMANDS)
 
-    def test_expiry_replacement_dismiss_stop_and_wrong_action(self):
-        app=self.app
-        for invalidate in ("replace","dismiss","expire","stop"):
-            app.state["halted"]=False
-            key=self.offer("wave")
-            if invalidate=="replace":self.offer("wave")
-            elif invalidate=="dismiss":self.assertTrue(app.dismiss_suggestion(key))
-            elif invalidate=="expire":app.suggestion_until=time.monotonic()-1
-            elif invalidate=="stop":app.stop();app.state["halted"]=False
-            with self.assertRaises(Unavailable):app.accept_suggestion(key,"a")
-            self.assertIsNone(app.active)
-        key=self.offer("wave")
-        with patch.object(threading.Thread,"start"):
-            self.assertTrue(app.accept_suggestion(key,"a"))
-        self.assertIsNone(app.grip);self.assertIsNone(app.state["suggestion"])
+    def test_only_an_exact_instruction_may_dispatch(self):
+        from malecns_backend.api.routes.guide import _perform_intent
+        a=self.app
+        for question in ("推荐前进","recommend a move","不要前进","前进然后左转","如果前进会怎么样",
+                         "你能前进吗","机器人能向前方走一步吗","右转","给我讲讲前进的原理"):
+            with self.subTest(question=question):
+                receipt,_=_perform_intent(a,a.snapshot(),{"text":question,"turn":self.rid},
+                                          {"suggest":"forward","lang":"zh"},None,None)
+                self.assertEqual(receipt["status"],"not_an_explicit_order")
+                self.assertFalse(receipt["dispatched"])
+                self.assertIsNone(a.active)
+        self.assertFalse(a.agent_turns)
+        before=a.seq
+        a.stop()
+        with self.assertRaises(Unavailable): a.execute_agent("wave",a.seq)
+        a.state["halted"]=False
+        with self.assertRaises(Unavailable): a.execute_agent("wave",before)
+        self.assertFalse(list((a.simroot/"requests").iterdir()))
 
     def test_handset_change_and_production_catalog(self):
         app=self.app;app.mode="real";app.environment="production"
         app.state["catalog"]=[r for r in MENU if r["group"]=="基础动作"]
-        with self.assertRaises(Unavailable):self.offer("wave")
-        with patch.object(app,"_robot_frame",return_value={"ready":True,"handset_generation":3}) as frame:
-            key=self.offer();frame.return_value={"ready":True,"handset_generation":4}
-            with self.assertRaises(Unavailable):app.accept_suggestion(key,"a")
-        with app.cv: app._sim_status("off")
-        self.assertIsNone(app.state["suggestion"])
+        with patch.object(app,"_robot_frame",return_value={"ready":True,"presets_ready":True,"handset_generation":3}) as frame:
+            with self.assertRaises(Unavailable):app.execute_agent("wave",app.seq)
+            frame.side_effect=[dict(ready=True,handset_generation=i) for i in (3,4)]
+            with self.assertRaises(Unavailable):app.execute_agent("forward",app.seq)
         self.assertIsNone(app.active)
