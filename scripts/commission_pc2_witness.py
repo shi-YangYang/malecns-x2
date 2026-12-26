@@ -22,8 +22,20 @@ def fingerprint(key):
     return "SHA256:"+base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
 
 
-# The only supported upgrade is from our byte-verified previous *read-only* probe.
+# Only byte-verified previous read-only probes are eligible for upgrade.
 PRE_ARENA_SHA = "de3daacdd8cc6229f173e83788a7c45dae956ea90da1f4106ee9213d892bae24"
+
+
+PRE_ROTATION_SHA = "c7c5bc99491cea461570b49796198ac48bba419aac45eb3e6c69cdb9f047b486"
+
+
+def previous_probe(remote, target, line, found):
+    for digest in (PRE_ARENA_SHA, PRE_ROTATION_SHA):
+        previous = remote.parent/("source-proof-"+digest[:16])/"probe.py"
+        old = line.replace(str(target).encode(), str(previous).encode())
+        if found == [old]:
+            return previous, digest, old
+    raise ValueError("不改动其他用途的公钥")
 
 
 def swap_project_line(original, old, new):
@@ -79,6 +91,8 @@ def main():
             except FileNotFoundError: newfile(target,probe,0o500)
             require(read(target,len(probe))==probe, "已存在不同的只读核验器")
             private=CONF/"identity"
+            if args.upgrade_probe:
+                require(private.is_file() and private.with_suffix(".pub").is_file(), "升级需要原有登记")
             if not private.exists():
                 subprocess.run(["ssh-keygen","-q","-t","ed25519","-N","","-C","malecns-read-writers","-f",str(private)],check=True)
             pub=private.with_suffix(".pub").read_text().strip().split()
@@ -88,14 +102,16 @@ def main():
             directory(home/".ssh")
             auth=home/".ssh/authorized_keys"
             try: owned(auth,False); original=read(auth,1024*1024)
-            except FileNotFoundError: newfile(auth,b"",0o600); original=b""
+            except FileNotFoundError:
+                require(not args.upgrade_probe, "升级需要原有授权")
+                newfile(auth,b"",0o600); original=b""
             found=[x for x in original.splitlines() if pub[1].encode() in x.split()]
+            if args.upgrade_probe:
+                require(found, "升级需要原有只读公钥")
             if found and found!=[line] and args.upgrade_probe:
-                previous=remote.parent/("source-proof-"+PRE_ARENA_SHA[:16])/"probe.py"
-                old=line.replace(str(target).encode(),str(previous).encode())
-                require(found==[old],"不改动其他用途的公钥")
+                previous, digest, old = previous_probe(remote, target, line, found)
                 owned(previous,False)
-                require(hashlib.sha256(read(previous,65536)).hexdigest()==PRE_ARENA_SHA,"旧只读采样器字节不符")
+                require(hashlib.sha256(read(previous,65536)).hexdigest()==digest,"旧只读采样器字节不符")
                 backup=remote/"authorized_keys.before"
                 try: newfile(backup,original,0o600)
                 except OSError: require(read(backup,1024*1024)==original,"授权备份不匹配")

@@ -17,7 +17,7 @@ import uuid
 
 from malecns_lab.exhibit.http import Server
 from malecns_lab.exhibit.live import LiveExhibit, Unavailable
-from malecns_lab.exhibit.media import FACES, FRESH, FrameCache, MediaClient, PC3_DIR, local_socket, media_listener
+from malecns_lab.exhibit.media import BACKUP_CAMERA_TOPIC, CAMERA_TOPIC, FACES, FRESH, FrameCache, MediaClient, PC3_DIR, local_socket, media_listener
 from malecns_lab.exhibit.media_ros import RosMedia, receive_compressed
 from malecns_lab.exhibit.pc2_wire import site, tls
 from malecns_lab.exhibit.pc2_board import closed_receipt
@@ -71,6 +71,61 @@ def media_app(sid,media,root):
 
 
 class MediaTests(unittest.TestCase):
+    def test_interaction_camera_fallback_recovery_and_disposal(self):
+        # Independent sensor clocks: a later backup stamp must not block primary recovery.
+        media = RosMedia(threading.Event(), wireless=True)
+        media.wake = Mock()
+        media.encoder = Mock(side_effect=lambda jpeg, *, backup: b"rotated" if backup else jpeg)
+        cameras, live = media.cameras, {}
+        node = Mock()
+        def subscribe(_, topic, callback, qos):
+            self.assertNotIn(topic, live)
+            live[topic] = callback
+            return topic
+        node.create_subscription.side_effect = subscribe
+        node.destroy_subscription.side_effect = live.pop
+        def frame(topic, stamp):
+            node.get_clock.return_value.now.return_value.nanoseconds = stamp * 10**9
+            live[topic](NS(data=JPEG, header=NS(stamp=NS(sec=stamp, nanosec=0))))
+
+        with patch("time.monotonic") as clock:
+            def step(seconds, viewing=True):
+                clock.return_value = seconds
+                cameras.sync(node, object, None, viewing)
+            step(1)
+            self.assertEqual(set(live), {CAMERA_TOPIC})
+            step(2)
+            self.assertEqual(set(live), {CAMERA_TOPIC, BACKUP_CAMERA_TOPIC})
+            frame(BACKUP_CAMERA_TOPIC, 50)
+            self.assertEqual(media.frame()[0], b"rotated")
+            frame(CAMERA_TOPIC, 10)
+            self.assertEqual(media.frame()[0], JPEG)
+            step(2.1)
+            self.assertIn(BACKUP_CAMERA_TOPIC, live)  # a single sample is not stable
+            step(3)
+            self.assertIsNone(media.frame()[0])  # both stale
+            frame(BACKUP_CAMERA_TOPIC, 51)
+            self.assertEqual(media.frame()[0], b"rotated")
+            for i in range(6):
+                frame(CAMERA_TOPIC, 11 + i)
+                step(3.1 + i * .22)
+            self.assertEqual(set(live), {CAMERA_TOPIC})
+            self.assertEqual(media.frame()[0], JPEG)
+            step(5.5)
+            frame(BACKUP_CAMERA_TOPIC, 52)
+            self.assertEqual(media.frame()[0], b"rotated")
+            step(5.6, viewing=False)
+            self.assertFalse(live)
+            self.assertIsNone(media.frame()[0])
+
+    def test_backup_never_sends_an_upside_down_frame_on_codec_failure(self):
+        media = RosMedia(threading.Event(), wireless=True)
+        media.wake = Mock()
+        media.cameras.backup.put(JPEG, 1)
+        media.encoder = Mock(side_effect=ValueError("decode failed"))
+        self.assertIsNone(media.frame()[0])
+        media.encoder.assert_called_once_with(JPEG, backup=True)
+
     def test_overlapping_screens_share_one_fresh_capture_in_the_same_session(self):
         client=MediaClient()
         entered,joined,release=(threading.Event() for _ in range(3))

@@ -4,6 +4,7 @@ from threading import Lock
 import time
 
 
+_MAX_ENERGY = 100
 _INTEREST = re.compile(
     r"脑机|赛车|外星|意念|超能力|阿刚|阿城|果蝇|神经元|突触|脑图|"
     r"\b(?:racing|race cars?|brain[- ]computer|aliens?|telekinesis|superpowers?|a[- ]?gang|a[- ]?cheng|"
@@ -23,19 +24,12 @@ class PersonaEnergy:
         self._clock = clock
         self._lock = Lock()
         self._points = 70.
-        self._changed = self._contact = self._step = clock()
+        self._changed = self._step = clock()
 
     def _score(self, now):
-        # Rest restores up to 75. After 90 s without a visitor, settle toward
-        # a daydreaming 30 instead, recovering even from zero. One point per 6 s.
-        quiet = self._contact + 90
-        rest = self._changed + 10
-        points = self._points
-        if points < 75:
-            points = min(75, points + max(0, min(now, quiet) - rest) / 6)
-        if points > 30:
-            return max(30, points - max(0, now - max(self._changed, quiet)) / 6)
-        return min(30, points + max(0, now - max(quiet, rest)) / 6)
+        # Rest replenishes one point per six seconds after a ten-second pause.
+        rest = max(0, now - self._changed - 10)
+        return min(_MAX_ENERGY, self._points + rest / 6)
 
     @property
     def value(self):
@@ -49,10 +43,8 @@ class PersonaEnergy:
                 return {"value": value, "level": name, "expression": expression}
 
     def _change(self, now, delta):
-        self._points = max(0, min(100, self._score(now) + delta))
+        self._points = max(0, min(_MAX_ENERGY, self._score(now) + delta))
         self._changed = now
-        if delta > 0:
-            self._contact = now
 
     def question(self, text):
         points = 12 if _INTEREST.search(text) else 7

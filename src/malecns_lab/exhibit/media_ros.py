@@ -7,7 +7,7 @@ import threading
 import time
 
 from .speech import CUES, cue_text
-from .media import CAMERA_TOPIC, FACES, FRESH, PC3_DIR, FrameCache, media_listener
+from .media import BACKUP_CAMERA_TOPIC, CAMERA_TOPIC, FACES, FRESH, PC3_DIR, FrameCache, media_listener
 
 
 def receive_compressed(cache, msg, ros_now):
@@ -18,30 +18,91 @@ def receive_compressed(cache, msg, ros_now):
         cache.put(msg.data, stamp, time.monotonic()-lag)
 
 
+class FrontCameras:
+    """Always listen for the interaction camera while viewing. Use RGB-D color only for outages."""
+    def __init__(self):
+        self._reset()
+
+    def _reset(self):
+        self.primary, self.backup = FrameCache(), FrameCache()
+        self.sub = self.backup_sub = None
+        self.started = self.recovered = None
+
+    def sync(self, node, image_type, qos, viewing):
+        if not viewing:
+            if self.sub is not None:
+                node.destroy_subscription(self.sub)
+                if self.backup_sub is not None:
+                    node.destroy_subscription(self.backup_sub)
+                self._reset()
+            return
+
+        def subscribe(topic, cache):
+            def receive(msg):
+                receive_compressed(cache, msg, node.get_clock().now().nanoseconds)
+            return node.create_subscription(image_type, topic, receive, qos)
+
+        now = time.monotonic()
+        if self.sub is None:
+            self.sub = subscribe(CAMERA_TOPIC, self.primary)
+            self.started = now
+
+        # A discovered publisher can be silent. Decide from actual recent frames.
+        jpeg, age = self.primary.get()
+        if not jpeg or age > FRESH / 2:
+            self.recovered = None
+            if self.backup_sub is None and now - self.started >= FRESH:
+                self.backup_sub = subscribe(BACKUP_CAMERA_TOPIC, self.backup)
+        elif self.backup_sub is not None:
+            # Show the first good primary frame immediately, but don't churn the
+            # backup subscription if only one frame arrives and the feed stalls.
+            if self.recovered is None:
+                self.recovered = now
+            elif now - self.recovered >= FRESH:
+                node.destroy_subscription(self.backup_sub)
+                self.backup_sub = None
+                self.backup = FrameCache()
+
+    def latest(self):
+        jpeg, age = self.primary.get()
+        if jpeg:
+            return jpeg, age, False
+        jpeg, age = self.backup.get()
+        return jpeg, age, True
+
+
+def encode_frame(jpeg, *, backup=False):
+    import cv2
+    import numpy as np
+    # The interaction feed is 2688 × 1944. Decode it at half size. The backup
+    # is 1280 × 720 and mounted 180° apart; normalize before the shared UI mirror.
+    flag = cv2.IMREAD_COLOR if backup else cv2.IMREAD_REDUCED_COLOR_2
+    frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), flag)
+    if frame is None:
+        return None
+    h, w = frame.shape[:2]
+    if w > 960:
+        frame = cv2.resize(frame, (960, max(1, round(h * 960 / w))), interpolation=cv2.INTER_AREA)
+    if backup:
+        frame = cv2.rotate(frame, cv2.ROTATE_180)
+    ok, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 64])
+    if ok and (backup or data.size < len(jpeg)):
+        return data.tobytes()
+    return None if backup else jpeg
+
+
 class RosMedia:
     def __init__(self, stop, *, voice_enabled=False, wireless=False):
         from .voice.lane import BoardAudio
         self.audio = BoardAudio() if voice_enabled else None
         self.owns_touch = wireless or voice_enabled
         self.touch_events = (self.audio or BoardAudio()) if self.owns_touch else None
-        self.stop, self.cache = stop, FrameCache()
+        self.stop, self.cameras = stop, FrontCameras()
         self.lock, self.playing = threading.Lock(), threading.Lock()
         self.thread = self.ros = None
         self.language = "zh"
-        self.encoder = None
-        if wireless:
-            try:
-                import cv2, numpy as np
-                def pack(jpeg):
-                    frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
-                    if frame is None: return jpeg
-                    h,w = frame.shape[:2]
-                    if w > 960:
-                        frame = cv2.resize(frame, (960,max(1,round(h*960/w))), interpolation=cv2.INTER_AREA)
-                    ok, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 64])
-                    return data.tobytes() if ok and data.size < len(jpeg) else jpeg
-                self.encoder = pack
-            except ImportError: pass
+        self.wireless = wireless
+        self.encoder = encode_frame
         self.thought_request = None
         self.tts = None
         self.tts_lock = threading.Lock()
@@ -58,11 +119,16 @@ class RosMedia:
     def frame(self):
         self.last_view = time.monotonic()
         self.wake()
-        jpeg, age = self.cache.get()
-        if not jpeg or not self.encoder or len(jpeg) < 48*1024: return jpeg, age
+        jpeg, age, backup = self.cameras.latest()
+        if not jpeg or (not backup and (not self.wireless or len(jpeg) < 48 * 1024)):
+            return jpeg, age
         start = time.monotonic()
-        try: jpeg = self.encoder(jpeg)
-        except Exception: pass  # An optional JPEG codec must not take down the camera.
+        try:
+            jpeg = self.encoder(jpeg, backup=backup)
+        except Exception:
+            # Only the primary JPEG is already in display orientation.
+            if backup:
+                return None, 0.
         return jpeg, age + time.monotonic() - start
 
     def run(self):
@@ -104,16 +170,12 @@ class RosMedia:
                 from .voice.aimdk import HeadTouch
                 try: touch=HeadTouch(node,self.touch_events,qos_profile_sensor_data,self._head_touch)
                 except ImportError: pass  # Missing touch schema must not disable other media.
-            sub = None
-            def on_image(msg):
-                receive_compressed(self.cache, msg, node.get_clock().now().nanoseconds)
+            self.cameras = FrontCameras()
             while not self.stop.is_set() and ctx.ok():
                 if self.owns_touch:self._tick_thinking()
                 viewing = time.monotonic()-self.last_view < 2.5 and self.last_view > 0
-                if viewing and sub is None and CompressedImage is not None:
-                    sub = node.create_subscription(CompressedImage, CAMERA_TOPIC, on_image, qos_profile_sensor_data)
-                elif not viewing and sub is not None:
-                    node.destroy_subscription(sub); sub = None; self.cache.get()
+                if CompressedImage is not None:
+                    self.cameras.sync(node, CompressedImage, qos_profile_sensor_data, viewing)
                 if self.audio is not None:
                     if audio is None and time.monotonic()>=audio_retry:
                         from .voice.aimdk import AimAudio

@@ -119,6 +119,29 @@ class FactoryLog(unittest.TestCase):
         self.log+="\n".join(start+f"Adding 0.0.{e}.3 in topic rt{topic} (EDP) -> newLocalWriterProxyData"
                          for e,(topic,_) in zip(("1b","1c"),probe.TOPICS.values()))
 
+    def test_startup_declarations_survive_rotation_only_for_the_same_writer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            live = folder / "mc.log"
+            text = "[2026-11-29 16:09:14.100][Info][123][aimrt_core.cc:47]\n" + self.meta
+            live.write_text(text)
+            def read(pid=123, born=self.stamp):
+                return probe.startup_header(probe.metadata_files(folder), pid, born)
+            self.assertEqual(read(), text)
+            live.rename(folder / "mc.log_1_20261129_164900")
+            (folder / "mc.log_2_20261129_174900").write_text("regular status")
+            live.write_text("more status")
+            self.assertEqual(read(), text)
+            for pid, born in ((321, self.stamp), (123, self.stamp-300)):
+                with self.assertRaises(ValueError):
+                    read(pid, born)
+            (folder / "mc.log_3_20261129_184900").write_text(text)
+            with self.assertRaises(ValueError):
+                read()
+            live.write_text("robot_name: other")
+            with self.assertRaises(ValueError):
+                probe.writers(123, self.stamp, read(), self.log)
+
     def test_oem_local_writers_and_runtime_window(self):
         w=probe.writers(123,self.stamp-1,self.meta,self.log)
         self.assertEqual(w["mc"]["gid"],"010f3028780d2e730000000000001b03"+"00"*8)

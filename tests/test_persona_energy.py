@@ -40,9 +40,11 @@ class Energy(TestCase):
         now = 4
         meter.walking(first=False)
         self.assertEqual(meter.value, 81)
+        now = 20
+        self.assertEqual(meter.value, 82)
         now = 400
-        self.assertEqual((meter.value,meter.mood()["level"]), (30,"能量不足"))
-        for _ in range(4):
+        self.assertEqual((meter.value,meter.mood()["level"]), (100,"能量充沛"))
+        for _ in range(9):
             meter.performance(dance=True)
         self.assertEqual((meter.value,meter.mood()["level"]), (0,"极度虚弱"))
         now += 22
@@ -52,6 +54,8 @@ class Energy(TestCase):
         self.assertEqual((meter.value,meter.mood()["level"]), (50,"正常"))
         now += 16
         self.assertEqual(meter.value, 51)
+        now += 86400
+        self.assertEqual(meter.value, 100)
 
     def test_chat_voice_free_mode_and_screens_share_one_meter(self):
         with TemporaryDirectory() as tmp:

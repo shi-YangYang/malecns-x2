@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import time
 import uuid
@@ -82,9 +83,41 @@ def current():
     def inode(path):
         require(not path.is_symlink())
         st = path.stat()
+        require(stat.S_ISREG(st.st_mode))
         return st.st_dev, st.st_ino
+    logs = metadata_files(folder)
     return (boot, target, child, ticks, supervisor, supervisor_start, build[1], fw,
-            inode(source), inode(folder/"mc.log")), source, folder/"mc.log"
+            inode(source), tuple((p.name, inode(p)) for p in logs)), source, logs
+
+
+def metadata_files(folder):
+    # Rotation moves startup declarations into a numbered file in this run.
+    archived = sorted(p for p in folder.glob("mc.log_*")
+                      if re.fullmatch(r"mc\.log_[1-9]\d*_\d{8}_\d{6}", p.name))
+    return (folder / "mc.log", *archived)
+
+
+def startup_header(logs, pid, born):
+    active = header(logs[0])
+    if re.search(r"^\s*robot_name:", active, re.M):
+        return active
+    match = None
+    for path in logs[1:]:
+        with path.open("rb") as f:
+            first = f.readline(256).decode(errors="replace")
+            m = re.match(r"^\[([0-9-]{10} [0-9:]{8})(?:\.\d+)?\]\[\w+\]\[(\d+)\]", first)
+            if not m or int(m[2]) != pid:
+                continue
+            stamp = time.mktime(time.strptime(m[1], "%Y-%m-%d %H:%M:%S"))
+            if not -3 <= stamp - born <= 90:
+                continue
+            f.seek(0)
+            text = f.read(LIMIT).decode(errors="replace")
+            if re.search(r"^\s*robot_name:", text, re.M):
+                require(match is None)
+                match = text
+    require(match is not None)
+    return match
 
 
 def header(path):
@@ -131,13 +164,13 @@ def writers(pid, born, metadata, fastdds):
 
 
 def sample(cache):
-    epoch, dds, mc = current()
+    epoch, dds, logs = current()
     if epoch != cache.get("epoch"):
         boot, tag, pid, ticks, _, _, build, fw = epoch[:8]
         bt = re.search(r"^btime (\d+)$", small(PROC / "stat", 1024*1024), re.M)
         require(bt)
         born = int(bt[1]) + ticks / os.sysconf("SC_CLK_TCK")
-        pair = writers(pid, born, header(mc), header(dds))
+        pair = writers(pid, born, startup_header(logs, pid, born), header(dds))
         robot, board = machine()
         require(current()[0] == epoch)
         cache.update(epoch=epoch, proof=dict(robot=robot, board=board, firmware=fw, build=build,

@@ -12,7 +12,8 @@ from .face_catalog import FACES
 from .pc2_wire import ident, paired, receive, send, site, tls
 
 PC3_DIR = "/var/tmp/malecns-x2/faces"
-CAMERA_TOPIC = "/aima/hal/sensor/rgbd_head_front/rgb_image/compressed"
+CAMERA_TOPIC = "/aima/hal/sensor/rgb_head_front_center/rgb_image/compressed"
+BACKUP_CAMERA_TOPIC = "/aima/hal/sensor/rgbd_head_front/rgb_image/compressed"
 MAX_JPEG = 1024 * 1024
 FRESH = .85
 VERSION = "malecns.media.v1"

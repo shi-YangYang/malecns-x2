@@ -1,0 +1,35 @@
+[Unit]
+Description=MaleCNS PC2 onboard Ethernet receive recovery
+After=network.target local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=run
+ExecStart=/usr/bin/python3 -I -B -S /usr/local/libexec/malecns-x2/pc2_link_watch.py
+ExecStopPost=/usr/bin/python3 -I -B -S /usr/local/libexec/malecns-x2/pc2_link_watch.py --restore
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=15s
+UMask=0077
+RuntimeDirectory=malecns-pc2-link-watch
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/run/.local/state/malecns-pc2
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

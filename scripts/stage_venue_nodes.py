@@ -25,6 +25,7 @@ def stage(destination):
     for path in ('scripts/pc2_service.py','scripts/pc2_verify_publishers.py','scripts/real_x2.py',
                  'deploy/pc2-receiver-entrypoint.sh','deploy/install-pc2-autostart.sh',
                  'deploy/malecns-pc2-receiver.service','deploy/install-pc2-witness.sh',
+                 'deploy/pc2_link_watch.py','deploy/malecns-pc2-link-watch.service','deploy/install-pc2-link-watch.sh',
                  'deploy/malecns-pc2-witness.service','deploy/soc0_readonly_probe.py','scripts/commission_pc2_witness.py'):
         copy('pc2',path)
     for path in ('deploy/pc3-face-theme','scripts/pc3_face_skin.py'):
